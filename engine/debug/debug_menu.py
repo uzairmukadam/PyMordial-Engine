@@ -834,6 +834,20 @@ class DebugMenu:
                             if _ap is not None:
                                 _ap.invalidate_history()
                         imgui.text(f"Diffuse SSRT Rays: {int(getattr(et, 'amrgi_ray_count', 1))}")
+                        # Stage 8.1 experimental pipeline controls.
+                        c, v = imgui.checkbox("Temporal History", bool(getattr(et, "amrgi_temporal_enabled", True)))
+                        if c:
+                            et.amrgi_temporal_enabled = v
+                            et.mark_custom()
+                            _pipe = getattr(self.app, "pipeline", None) if self.app is not None else None
+                            _ap = getattr(_pipe, "amrgi_pass", None) if _pipe is not None else None
+                            if _ap is not None:
+                                # Re-enabling must start from a clean history.
+                                _ap.invalidate_history()
+                        c, v = imgui.checkbox("Denoiser", bool(getattr(et, "amrgi_denoise_enabled", False)))
+                        if c:
+                            et.amrgi_denoise_enabled = v
+                            et.mark_custom()
                         imgui.tree_pop()
                     if imgui.tree_node("AMRGI Range"):
                         c, v = imgui.slider_float("Near End", float(getattr(et, "amrgi_near_end", 3.0)), 0.5, 10.0, "%.1fm")

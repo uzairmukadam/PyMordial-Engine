@@ -57,6 +57,7 @@ uniform float u_MaxHistory;        // cap on effective temporal sample count
 uniform float u_MissDecay;         // per-frame history confidence decay on a miss
 uniform float u_MotionRejectStart; // px/frame below which history is fully trusted
 uniform float u_MotionRejectEnd;   // px/frame above which history is fully rejected
+uniform int u_TemporalEnabled;     // 0 = current-frame only, 1 = temporal history
 
 vec3 OctahedralDecode(vec2 f) {
     f = f * 2.0 - 1.0;
@@ -141,11 +142,15 @@ void main() {
     // effective sample count driving the running-mean weight alpha = 1/length.
     // A fixed EMA (the old behaviour) never converges: it keeps a constant
     // fraction of fresh noise forever, which is exactly the residual pulsing.
+    //
+    // Stage 8.1: `u_TemporalEnabled` gates the entire previous-frame path. When
+    // it is 0 the output is the current-frame reconstruction only -- no history
+    // sampling, no reprojection, no validation, no accumulation.
     float prevLen = 0.0;
     bool historyAccepted = false;
     vec3 historyRGB = vec3(0.0);
 
-    if (u_HistoryValid != 0) {
+    if (u_TemporalEnabled != 0 && u_HistoryValid != 0) {
         vec2 motion = texture(u_MotionVectors, uv).rg;
         vec2 prevUV = (uv + u_ScreenSize_Jitter.zw) - motion - u_PrevJitter;
         if (IsUVInBounds(prevUV)) {

@@ -151,6 +151,16 @@ class RenderConfig:
     amrgi_motion_reject_start: float = 2.0
     amrgi_motion_reject_end: float = 24.0
 
+    # Stage 8.1 experimental pipeline controls.
+    # `amrgi_temporal_enabled` gates the previous-frame history path. When False
+    # the reconstruction emits the current-frame result only (no history
+    # sampling, reprojection, validation or accumulation). Default True keeps
+    # the Stage 7 production behaviour.
+    amrgi_temporal_enabled: bool = True
+    # `amrgi_denoise_enabled` inserts the experimental denoiser hook after
+    # reconstruction. In Stage 8.1 the hook is an identity pass-through.
+    amrgi_denoise_enabled: bool = False
+
     # Image-Based Lighting & Screen-Space Reflections (SSR)
     ibl_enabled: bool = True
     ssr_enabled: bool = True

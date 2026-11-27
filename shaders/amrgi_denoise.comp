@@ -1,0 +1,29 @@
+#version 430 core
+// ============================================================================
+//  AMRGI — Experimental Denoiser Hook (Stage 8.1)
+//
+//  IDENTITY / PASS-THROUGH. This stage only establishes the pipeline hook and
+//  its runtime control; it performs no filtering whatsoever.
+//
+//  Contract:
+//    - exact texel read from u_InputGI (no filtering, no interpolation)
+//    - exact texel write to u_OutputGI
+//    - RGB copied verbatim, alpha (view depth) copied verbatim
+//
+//  No history, no motion vectors, no geometry sampling, no quality parameters.
+//  Stage 8.2 replaces the body with a real denoiser.
+// ============================================================================
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(rgba16f, binding = 0) writeonly uniform image2D u_OutputGI;
+layout(rgba16f, binding = 1) readonly uniform image2D u_InputGI;
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 outSize = imageSize(u_OutputGI);
+    if (pixel.x >= outSize.x || pixel.y >= outSize.y) return;
+
+    vec4 value = imageLoad(u_InputGI, pixel);
+    imageStore(u_OutputGI, pixel, value);
+}

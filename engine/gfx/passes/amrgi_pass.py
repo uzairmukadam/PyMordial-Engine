@@ -51,11 +51,14 @@ class AMRGIPass(RenderPass):
         "history_tex",
         "length_tex",
         "prev_length_tex",
+        "denoise_tex",
         "black_fallback",
         "trace_prog",
         "reconstruct_prog",
+        "denoise_prog",
         "_u_trace",
         "_u_recon",
+        "_u_denoise",
         "_first_frame",
         "_target_res_tuple",
         "_half_res_tuple",
@@ -93,6 +96,7 @@ class AMRGIPass(RenderPass):
 
         self.trace_prog = self.ctx.compute_shader(load_shader("amrgi_trace.comp"))
         self.reconstruct_prog = self.ctx.compute_shader(load_shader("amrgi_reconstruct.comp"))
+        self.denoise_prog = self.ctx.compute_shader(load_shader("amrgi_denoise.comp"))
 
         self._u_trace = {
             name: self.trace_prog.get(name, None)
@@ -112,7 +116,12 @@ class AMRGIPass(RenderPass):
                 "u_SpatialStrength", "u_DepthEdge", "u_NormalEdge",
                 "u_MaxHistory", "u_MissDecay",
                 "u_MotionRejectStart", "u_MotionRejectEnd",
+                "u_TemporalEnabled",
             )
+        }
+        self._u_denoise = {
+            name: self.denoise_prog.get(name, None)
+            for name in ("u_OutputGI", "u_InputGI")
         }
 
         self._first_frame = True
@@ -143,6 +152,8 @@ class AMRGIPass(RenderPass):
         self.history_tex = self._make_tex(self.full_width, self.full_height)
         self.length_tex = self._make_tex(self.full_width, self.full_height)
         self.prev_length_tex = self._make_tex(self.full_width, self.full_height)
+        # Stage 8.1: experimental denoiser output (identity pass-through).
+        self.denoise_tex = self._make_tex(self.full_width, self.full_height)
 
     def _release_targets(self) -> None:
         for tex in (
@@ -150,6 +161,7 @@ class AMRGIPass(RenderPass):
             self.visibility_tex,
             self.resolved_tex, self.history_tex,
             self.length_tex, self.prev_length_tex,
+            self.denoise_tex,
         ):
             tex.release()
 
@@ -228,7 +240,18 @@ class AMRGIPass(RenderPass):
             else:
                 self._reconstruct(context, g_buffer)
 
-            context.resources["amrgi_texture"] = self.resolved_tex
+            # Stage 8.1: optional identity denoiser hook. When disabled the
+            # reconstructed texture is published directly (Stage 7 behaviour).
+            published = self.resolved_tex
+            if bool(getattr(context.config, "amrgi_denoise_enabled", False)):
+                if profiler is not None:
+                    with profiler.region("AMRGI denoise"):
+                        self._denoise(context)
+                else:
+                    self._denoise(context)
+                published = self.denoise_tex
+
+            context.resources["amrgi_texture"] = published
             context.resources["amrgi_length_texture"] = self.length_tex
 
             # Ping-pong: resolved becomes next frame's history; aux becomes prev-aux.
@@ -351,13 +374,24 @@ class AMRGIPass(RenderPass):
         if u["u_MotionRejectEnd"] is not None:
             start = max(0.0, float(getattr(cfg, "amrgi_motion_reject_start", 2.0)))
             u["u_MotionRejectEnd"].value = max(start + 1e-3, float(getattr(cfg, "amrgi_motion_reject_end", 24.0)))
+        if u["u_TemporalEnabled"] is not None:
+            u["u_TemporalEnabled"].value = 1 if bool(getattr(cfg, "amrgi_temporal_enabled", True)) else 0
 
         gx = (self.full_width + 7) // 8
         gy = (self.full_height + 7) // 8
         self.reconstruct_prog.run(group_x=gx, group_y=gy, group_z=1)
+
+    def _denoise(self, context: RenderGraphContext) -> None:
+        """Stage 8.1 identity denoiser hook: exact texel copy, no filtering."""
+        self.denoise_tex.bind_to_image(0, read=False, write=True)
+        self.resolved_tex.bind_to_image(1, read=True, write=False)
+        gx = (self.full_width + 7) // 8
+        gy = (self.full_height + 7) // 8
+        self.denoise_prog.run(group_x=gx, group_y=gy, group_z=1)
 
     def destroy(self) -> None:
         self._release_targets()
         self.black_fallback.release()
         self.trace_prog.release()
         self.reconstruct_prog.release()
+        self.denoise_prog.release()

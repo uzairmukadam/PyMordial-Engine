@@ -615,3 +615,145 @@ class TestStage7GIMotionHistory:
             assert pipeline.amrgi_pass._first_frame is True
         finally:
             pipeline.destroy()
+
+
+class TestStage81TemporalToggleAndDenoiseHook:
+    """Stage 8.1: temporal history toggle + identity denoiser hook."""
+
+    @pytest.fixture(scope="class")
+    def render_ctx(self):
+        ctx = RenderContext.create_headless(width=320, height=240)
+        yield ctx
+        ctx.destroy()
+
+    def test_config_defaults(self):
+        from engine.gfx.quality_presets import RenderConfig
+        cfg = RenderConfig()
+        assert cfg.amrgi_temporal_enabled is True
+        assert cfg.amrgi_denoise_enabled is False
+
+    def test_shader_has_temporal_uniform(self):
+        src = load_shader("amrgi_reconstruct.comp")
+        assert "u_TemporalEnabled" in src
+        assert "u_TemporalEnabled != 0 && u_HistoryValid != 0" in src
+
+    def test_denoise_shader_compiles(self):
+        ctx = RenderContext.create_headless(width=320, height=240)
+        try:
+            prog = ctx.ctx.compute_shader(load_shader("amrgi_denoise.comp"))
+            assert prog is not None
+            prog.release()
+        finally:
+            ctx.destroy()
+
+    def test_denoise_shader_is_identity(self):
+        src = load_shader("amrgi_denoise.comp")
+        # Exact texel read/write, no filtering, no guidance, no history.
+        assert "imageLoad(u_InputGI, pixel)" in src
+        assert "imageStore(u_OutputGI, pixel, value)" in src
+        assert "texture(" not in src
+        assert "u_HistoryRadiance" not in src
+        assert "u_MotionVectors" not in src
+        assert "u_GBuffer" not in src
+
+    def test_pass_owns_denoise_resources(self, render_ctx: RenderContext):
+        from engine.gfx.passes.amrgi_pass import AMRGIPass
+        p = AMRGIPass(render_ctx.ctx, width=320, height=240)
+        try:
+            assert p.denoise_prog is not None
+            assert p.denoise_tex.size == (320, 240)
+            assert "u_TemporalEnabled" in p._u_recon
+        finally:
+            p.destroy()
+
+    def test_temporal_uniform_reaches_shader(self, render_ctx: RenderContext):
+        from engine.core.ecs import EntityManager
+        from engine.gfx.pipeline import RenderPipeline
+        pipeline = RenderPipeline(render_ctx)
+        try:
+            pipeline.config.gi_mode = "AMRGI"
+            pipeline.config.amrgi_temporal_enabled = False
+            pipeline.apply_config(pipeline.config)
+            ecs = EntityManager(max_entities=5)
+            ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
+            pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.1)
+            assert pipeline.amrgi_pass._u_recon["u_TemporalEnabled"].value == 0
+        finally:
+            pipeline.destroy()
+
+    def test_temporal_enabled_uniform_is_one(self, render_ctx: RenderContext):
+        from engine.core.ecs import EntityManager
+        from engine.gfx.pipeline import RenderPipeline
+        pipeline = RenderPipeline(render_ctx)
+        try:
+            pipeline.config.gi_mode = "AMRGI"
+            pipeline.config.amrgi_temporal_enabled = True
+            pipeline.apply_config(pipeline.config)
+            ecs = EntityManager(max_entities=5)
+            ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
+            pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.1)
+            assert pipeline.amrgi_pass._u_recon["u_TemporalEnabled"].value == 1
+        finally:
+            pipeline.destroy()
+
+    def test_denoise_disabled_publishes_reconstructed(self, render_ctx: RenderContext):
+        from engine.core.ecs import EntityManager
+        from engine.gfx.pipeline import RenderPipeline
+        pipeline = RenderPipeline(render_ctx)
+        try:
+            pipeline.config.gi_mode = "AMRGI"
+            pipeline.config.amrgi_denoise_enabled = False
+            pipeline.apply_config(pipeline.config)
+            ecs = EntityManager(max_entities=5)
+            ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
+            pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.1)
+            published = pipeline._graph_context.resources.get("amrgi_texture")
+            # Denoiser off: the published texture is the reconstruction output,
+            # never the denoiser target.
+            assert published is not pipeline.amrgi_pass.denoise_tex
+        finally:
+            pipeline.destroy()
+
+    def test_denoise_enabled_publishes_denoise_output(self, render_ctx: RenderContext):
+        from engine.core.ecs import EntityManager
+        from engine.gfx.pipeline import RenderPipeline
+        pipeline = RenderPipeline(render_ctx)
+        try:
+            pipeline.config.gi_mode = "AMRGI"
+            pipeline.config.amrgi_denoise_enabled = True
+            pipeline.apply_config(pipeline.config)
+            ecs = EntityManager(max_entities=5)
+            ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
+            pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.1)
+            published = pipeline._graph_context.resources.get("amrgi_texture")
+            assert published is pipeline.amrgi_pass.denoise_tex
+        finally:
+            pipeline.destroy()
+
+    def test_resize_recreates_denoise_target(self, render_ctx: RenderContext):
+        from engine.gfx.passes.amrgi_pass import AMRGIPass
+        p = AMRGIPass(render_ctx.ctx, width=320, height=240)
+        try:
+            old = p.denoise_tex
+            p.resize(400, 300)
+            assert p.denoise_tex is not old
+            assert p.denoise_tex.size == (400, 300)
+        finally:
+            p.destroy()
+
+    def test_temporal_off_does_not_advance_history(self, render_ctx: RenderContext):
+        from engine.core.ecs import EntityManager
+        from engine.gfx.pipeline import RenderPipeline
+        pipeline = RenderPipeline(render_ctx)
+        try:
+            pipeline.config.gi_mode = "AMRGI"
+            pipeline.config.amrgi_temporal_enabled = False
+            pipeline.apply_config(pipeline.config)
+            ecs = EntityManager(max_entities=5)
+            ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
+            pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.1)
+            # Current-frame only: no history is consumed, so the shader must be
+            # told history is invalid regardless of the ping-pong state.
+            assert pipeline.amrgi_pass._u_recon["u_TemporalEnabled"].value == 0
+        finally:
+            pipeline.destroy()

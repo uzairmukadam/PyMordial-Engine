@@ -130,6 +130,8 @@ class EngineTweaks:
         "amrgi_normal_edge",
         "amrgi_intensity",
         "amrgi_radiance_clamp",
+        "amrgi_temporal_enabled",
+        "amrgi_denoise_enabled",
         "ibl_enabled",
         "ssr_enabled",
         "ssr_steps",
@@ -393,6 +395,8 @@ class EngineTweaks:
         self.amrgi_normal_edge = 16.0
         self.amrgi_intensity = 1.0
         self.amrgi_radiance_clamp = 4.0
+        self.amrgi_temporal_enabled = True
+        self.amrgi_denoise_enabled = False
         self.energy_compensation_enabled = True
         self.specular_aa_enabled = True
         self.object_motion_vectors_enabled = True
@@ -801,6 +805,8 @@ class EngineTweaks:
             p_cfg.amrgi_normal_edge = float(self.amrgi_normal_edge)
             p_cfg.amrgi_intensity = float(self.amrgi_intensity)
             p_cfg.amrgi_radiance_clamp = float(self.amrgi_radiance_clamp)
+            p_cfg.amrgi_temporal_enabled = bool(self.amrgi_temporal_enabled)
+            p_cfg.amrgi_denoise_enabled = bool(self.amrgi_denoise_enabled)
             p_cfg.ao_mode = self.ao_mode
             p_cfg.ao_intensity = float(self.ao_intensity)
             p_cfg.ao_radius = float(self.ao_radius)
@@ -1093,6 +1099,8 @@ class EngineTweaks:
             "amrgi_normal_edge",
             "amrgi_intensity",
             "amrgi_radiance_clamp",
+            "amrgi_temporal_enabled",
+            "amrgi_denoise_enabled",
             "ao_mode",
             "ao_intensity",
             "ao_radius",
@@ -1336,6 +1344,8 @@ class EngineTweaks:
             "amrgi_normal_edge": float(self.amrgi_normal_edge),
             "amrgi_intensity": float(self.amrgi_intensity),
             "amrgi_radiance_clamp": float(self.amrgi_radiance_clamp),
+            "amrgi_temporal_enabled": bool(self.amrgi_temporal_enabled),
+            "amrgi_denoise_enabled": bool(self.amrgi_denoise_enabled),
             "ao_mode": str(self.ao_mode),
             "ao_intensity": float(self.ao_intensity),
             "ao_radius": float(self.ao_radius),
