@@ -1,29 +1,222 @@
 #version 430 core
 // ============================================================================
-//  AMRGI — Experimental Denoiser Hook (Stage 8.1)
+//  AMRGI — Modular Experimental Current-Frame Denoiser (Stage 8.2)
 //
-//  IDENTITY / PASS-THROUGH. This stage only establishes the pipeline hook and
-//  its runtime control; it performs no filtering whatsoever.
+//  ONE denoiser with independently selectable features. No temporal history,
+//  no motion vectors, no previous-frame state: every input is current-frame.
 //
-//  Contract:
-//    - exact texel read from u_InputGI (no filtering, no interpolation)
-//    - exact texel write to u_OutputGI
-//    - RGB copied verbatim, alpha (view depth) copied verbatim
+//  Neighbor mode (u_NeighborMode):
+//      0 = NONE      exact texel copy (identity reference)
+//      1 = SIMPLE    3x3, equal base weight for every accepted neighbor
+//      2 = WEIGHTED  3x3, base kernel [1 2 1; 2 4 2; 1 2 1]
 //
-//  No history, no motion vectors, no geometry sampling, no quality parameters.
-//  Stage 8.2 replaces the body with a real denoiser.
+//  Feature bitmask (u_DenoiseFeatures):
+//      bit 0 = GEOMETRY    surface ID + depth + normal (one grouped feature)
+//      bit 1 = CONFIDENCE  soft weight from current-frame SSRT confidence
+//      bit 2 = LUMINANCE   soft HDR luminance similarity
+//      bit 3 = VARIANCE    current-frame local variance modulates strength
+//
+//  Multi-scale: u_Step is 1, 2 or 4 for iterations 1, 2, 3. The same feature
+//  configuration is used for every iteration; only sample spacing changes.
+//
+//  Strength: u_ApplyStrength selects whether the final result is blended with
+//  u_OriginalGI (the pre-denoise input) by u_DenoiseStrength. Intermediate
+//  iterations write their full filtered result (u_ApplyStrength = 0).
+//
+//  Output contract (RGBA16F): rgb = denoised radiance, a = centre view depth
+//  copied verbatim from the input (never filtered).
 // ============================================================================
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(rgba16f, binding = 0) writeonly uniform image2D u_OutputGI;
 layout(rgba16f, binding = 1) readonly uniform image2D u_InputGI;
+layout(rgba16f, binding = 2) readonly uniform image2D u_OriginalGI;
+
+layout(binding = 3) uniform sampler2D u_GBufferDepth;
+layout(binding = 4) uniform sampler2D u_GBufferNormalMetallic;
+layout(binding = 5) uniform sampler2D u_GBufferSurfaceID;
+layout(binding = 6) uniform sampler2D u_RawConfidence;   // half-res raw radiance (a = confidence)
+
+layout(std140, binding = 0) uniform FrameData {
+    mat4 u_View;
+    mat4 u_Projection;
+    mat4 u_ViewProjection;
+    mat4 u_InvProjection;
+    mat4 u_InvView;
+    vec4 u_CameraPos_Time;
+    vec4 u_ScreenSize_Jitter;
+    vec4 u_SunDirection_Intensity;
+    vec4 u_SunColor_Ambient;
+    mat4 u_LightViewProjection[4];
+    vec4 u_CascadeSplits;
+    vec4 u_FogColor_Density;
+    vec4 u_FogParams;
+};
+
+#include "shaders/common/depth.glsl"
+
+#define DENOISE_GEOMETRY    (1u << 0)
+#define DENOISE_CONFIDENCE  (1u << 1)
+#define DENOISE_LUMINANCE   (1u << 2)
+#define DENOISE_VARIANCE    (1u << 3)
+
+uniform vec2 u_FullResolution;
+uniform vec2 u_HalfResolution;
+uniform int u_NeighborMode;
+uniform uint u_DenoiseFeatures;
+uniform float u_Step;
+uniform float u_DenoiseStrength;
+uniform int u_ApplyStrength;
+uniform float u_DepthStrength;
+uniform float u_NormalStrength;
+uniform float u_ConfidenceFloor;
+uniform float u_LuminanceSigma;
+uniform float u_VarianceStrength;
+
+vec3 OctahedralDecode(vec2 f) {
+    f = f * 2.0 - 1.0;
+    vec3 n = vec3(f.x, f.y, 1.0 - abs(f.x) - abs(f.y));
+    float t = clamp(-n.z, 0.0, 1.0);
+    n.x += n.x >= 0.0 ? -t : t;
+    n.y += n.y >= 0.0 ? -t : t;
+    return normalize(n);
+}
+
+float Luma(vec3 c) {
+    return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+// Base spatial weight for the 3x3 kernel at integer offset (x, y).
+float BaseWeight(int x, int y) {
+    if (u_NeighborMode == 2) {
+        // [1 2 1; 2 4 2; 1 2 1]
+        float wx = (x == 0) ? 2.0 : 1.0;
+        float wy = (y == 0) ? 2.0 : 1.0;
+        return wx * wy;
+    }
+    return 1.0;  // SIMPLE: equal base weight
+}
 
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     ivec2 outSize = imageSize(u_OutputGI);
     if (pixel.x >= outSize.x || pixel.y >= outSize.y) return;
 
-    vec4 value = imageLoad(u_InputGI, pixel);
-    imageStore(u_OutputGI, pixel, value);
+    vec4 center = imageLoad(u_InputGI, pixel);
+
+    // ---- NONE: exact identity ----
+    if (u_NeighborMode == 0) {
+        imageStore(u_OutputGI, pixel, center);
+        return;
+    }
+
+    vec2 uv = (vec2(pixel) + 0.5) / u_FullResolution;
+    float centerRawDepth = texture(u_GBufferDepth, uv).r;
+    bool centerBg = IsBackgroundDepth(centerRawDepth);
+
+    bool useGeom = (u_DenoiseFeatures & DENOISE_GEOMETRY) != 0u;
+    bool useConf = (u_DenoiseFeatures & DENOISE_CONFIDENCE) != 0u;
+    bool useLuma = (u_DenoiseFeatures & DENOISE_LUMINANCE) != 0u;
+    bool useVar  = (u_DenoiseFeatures & DENOISE_VARIANCE) != 0u;
+
+    vec3 centerPos = centerBg ? vec3(0.0) : ReconstructViewPosition(uv, centerRawDepth, u_InvProjection);
+    float centerZ = abs(centerPos.z);
+    vec3 centerN = normalize(mat3(u_View) * OctahedralDecode(texture(u_GBufferNormalMetallic, uv).rg));
+    float centerID = texture(u_GBufferSurfaceID, uv).r;
+    float centerLum = Luma(center.rgb);
+
+    float depthTol = max(0.10, centerZ * 0.02) * max(u_DepthStrength, 0.1);
+    float normalPow = max(u_NormalStrength, 1.0);
+
+    vec3 accum = center.rgb * BaseWeight(0, 0);
+    float wsum = BaseWeight(0, 0);
+
+    // Variance accumulation (current-frame luminance moments).
+    float lumSum = centerLum;
+    float lum2Sum = centerLum * centerLum;
+    float varCount = 1.0;
+
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            if (x == 0 && y == 0) continue;
+            vec2 suv = uv + vec2(float(x), float(y)) * u_Step / u_FullResolution;
+            if (!IsUVInBounds(suv)) continue;
+
+            ivec2 sp = pixel + ivec2(x, y) * int(u_Step);
+            if (sp.x < 0 || sp.y < 0 || sp.x >= outSize.x || sp.y >= outSize.y) continue;
+
+            vec4 s = imageLoad(u_InputGI, sp);
+            float sLum = Luma(s.rgb);
+
+            float w = BaseWeight(x, y);
+
+            if (useGeom) {
+                float sRawDepth = texture(u_GBufferDepth, suv).r;
+                bool sBg = IsBackgroundDepth(sRawDepth);
+                if (sBg != centerBg) continue;  // hard foreground/background reject
+                if (!sBg) {
+                    float sid = texture(u_GBufferSurfaceID, suv).r;
+                    if (abs(sid - centerID) >= 0.25 && centerID > 0.0) continue;  // hard surface reject
+
+                    vec3 sp3 = ReconstructViewPosition(suv, sRawDepth, u_InvProjection);
+                    float dz = abs(abs(sp3.z) - centerZ);
+                    if (dz > depthTol * 2.0) continue;  // hard depth reject
+                    w *= 1.0 - smoothstep(depthTol, depthTol * 2.0, dz);
+
+                    vec3 sn = normalize(mat3(u_View) * OctahedralDecode(texture(u_GBufferNormalMetallic, suv).rg));
+                    float nd = max(dot(centerN, sn), 0.0);
+                    if (nd < 0.5) continue;  // hard normal reject
+                    w *= pow(nd, normalPow);
+                }
+            }
+
+            if (useConf) {
+                float conf = clamp(texture(u_RawConfidence, suv).a, 0.0, 1.0);
+                w *= mix(clamp(u_ConfidenceFloor, 0.0, 1.0), 1.0, conf);
+            }
+
+            if (useLuma) {
+                float sigma = max(u_LuminanceSigma, 1e-4);
+                float dl = abs(centerLum - sLum) / sigma;
+                w *= exp(-min(dl * dl, 60.0));  // clamped exponential, stable for HDR
+            }
+
+            accum += s.rgb * w;
+            wsum += w;
+
+            lumSum += sLum;
+            lum2Sum += sLum * sLum;
+            varCount += 1.0;
+        }
+    }
+
+    vec3 filtered = wsum > 1e-6 ? accum / wsum : center.rgb;
+    if (any(isnan(filtered)) || any(isinf(filtered))) filtered = center.rgb;
+
+    // ---- Variance adaptation: modulate effective strength only ----
+    float strength = clamp(u_DenoiseStrength, 0.0, 1.0);
+    if (useVar) {
+        float meanL = lumSum / varCount;
+        float meanL2 = lum2Sum / varCount;
+        float variance = max(meanL2 - meanL * meanL, 0.0);
+        // Relative variance keeps bright-but-clean lighting from being
+        // maximally filtered purely because absolute luminance is large.
+        float relVar = variance / (meanL * meanL + 1e-3);
+        float adapt = clamp(relVar * max(u_VarianceStrength, 0.0), 0.0, 1.0);
+        // Low variance -> preserve centre; high variance -> move to filtered.
+        strength = mix(strength * 0.25, strength, adapt);
+    }
+
+    vec3 result = filtered;
+    if (u_ApplyStrength != 0) {
+        vec4 original = imageLoad(u_OriginalGI, pixel);
+        result = mix(original.rgb, filtered, strength);
+    }
+
+    if (any(isnan(result)) || any(isinf(result))) result = center.rgb;
+    result = max(result, vec3(0.0));
+
+    // Alpha carries the centre view depth; never filtered.
+    imageStore(u_OutputGI, pixel, vec4(result, center.a));
 }

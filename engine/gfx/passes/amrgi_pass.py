@@ -52,6 +52,7 @@ class AMRGIPass(RenderPass):
         "length_tex",
         "prev_length_tex",
         "denoise_tex",
+        "denoise_ping_tex",
         "black_fallback",
         "trace_prog",
         "reconstruct_prog",
@@ -121,7 +122,14 @@ class AMRGIPass(RenderPass):
         }
         self._u_denoise = {
             name: self.denoise_prog.get(name, None)
-            for name in ("u_OutputGI", "u_InputGI")
+            for name in (
+                "u_OutputGI", "u_InputGI", "u_OriginalGI",
+                "u_FullResolution", "u_HalfResolution",
+                "u_NeighborMode", "u_DenoiseFeatures", "u_Step",
+                "u_DenoiseStrength", "u_ApplyStrength",
+                "u_DepthStrength", "u_NormalStrength",
+                "u_ConfidenceFloor", "u_LuminanceSigma", "u_VarianceStrength",
+            )
         }
 
         self._first_frame = True
@@ -154,6 +162,8 @@ class AMRGIPass(RenderPass):
         self.prev_length_tex = self._make_tex(self.full_width, self.full_height)
         # Stage 8.1: experimental denoiser output (identity pass-through).
         self.denoise_tex = self._make_tex(self.full_width, self.full_height)
+        # Stage 8.2: second full-res target for multi-iteration ping-pong.
+        self.denoise_ping_tex = self._make_tex(self.full_width, self.full_height)
 
     def _release_targets(self) -> None:
         for tex in (
@@ -161,7 +171,7 @@ class AMRGIPass(RenderPass):
             self.visibility_tex,
             self.resolved_tex, self.history_tex,
             self.length_tex, self.prev_length_tex,
-            self.denoise_tex,
+            self.denoise_tex, self.denoise_ping_tex,
         ):
             tex.release()
 
@@ -246,9 +256,9 @@ class AMRGIPass(RenderPass):
             if bool(getattr(context.config, "amrgi_denoise_enabled", False)):
                 if profiler is not None:
                     with profiler.region("AMRGI denoise"):
-                        self._denoise(context)
+                        self._denoise(context, g_buffer)
                 else:
-                    self._denoise(context)
+                    self._denoise(context, g_buffer)
                 published = self.denoise_tex
 
             context.resources["amrgi_texture"] = published
@@ -381,13 +391,75 @@ class AMRGIPass(RenderPass):
         gy = (self.full_height + 7) // 8
         self.reconstruct_prog.run(group_x=gx, group_y=gy, group_z=1)
 
-    def _denoise(self, context: RenderGraphContext) -> None:
-        """Stage 8.1 identity denoiser hook: exact texel copy, no filtering."""
-        self.denoise_tex.bind_to_image(0, read=False, write=True)
-        self.resolved_tex.bind_to_image(1, read=True, write=False)
+    def _denoise(self, context: RenderGraphContext, g_buffer) -> None:
+        """Stage 8.2 modular denoiser: bounded multi-scale weighted-neighbor filter.
+
+        Iterations reuse the SAME feature configuration; only the sample step
+        changes (1, 2, 4). Strength is applied once, at the final iteration,
+        against the original pre-denoise input.
+        """
+        cfg = context.config
+        iterations = max(1, min(3, int(getattr(cfg, "amrgi_denoise_iterations", 1))))
+        neighbor_mode = max(0, min(2, int(getattr(cfg, "amrgi_denoise_neighbor_mode", 0))))
+
+        features = 0
+        if bool(getattr(cfg, "amrgi_denoise_geometry", False)):
+            features |= 1 << 0
+        if bool(getattr(cfg, "amrgi_denoise_confidence", False)):
+            features |= 1 << 1
+        if bool(getattr(cfg, "amrgi_denoise_luminance", False)):
+            features |= 1 << 2
+        if bool(getattr(cfg, "amrgi_denoise_variance", False)):
+            features |= 1 << 3
+
+        u = self._u_denoise
+        if u["u_FullResolution"] is not None:
+            u["u_FullResolution"].value = self._full_res_tuple
+        if u["u_HalfResolution"] is not None:
+            u["u_HalfResolution"].value = self._half_res_tuple
+        if u["u_NeighborMode"] is not None:
+            u["u_NeighborMode"].value = neighbor_mode
+        if u["u_DenoiseFeatures"] is not None:
+            u["u_DenoiseFeatures"].value = features
+        if u["u_DenoiseStrength"] is not None:
+            u["u_DenoiseStrength"].value = min(max(float(getattr(cfg, "amrgi_denoise_strength", 1.0)), 0.0), 1.0)
+        if u["u_DepthStrength"] is not None:
+            u["u_DepthStrength"].value = max(0.1, float(getattr(cfg, "amrgi_denoise_depth_strength", 1.0)))
+        if u["u_NormalStrength"] is not None:
+            u["u_NormalStrength"].value = max(1.0, float(getattr(cfg, "amrgi_denoise_normal_strength", 16.0)))
+        if u["u_ConfidenceFloor"] is not None:
+            u["u_ConfidenceFloor"].value = min(max(float(getattr(cfg, "amrgi_denoise_confidence_floor", 0.25)), 0.0), 1.0)
+        if u["u_LuminanceSigma"] is not None:
+            u["u_LuminanceSigma"].value = max(1e-4, float(getattr(cfg, "amrgi_denoise_luminance_sigma", 0.25)))
+        if u["u_VarianceStrength"] is not None:
+            u["u_VarianceStrength"].value = max(0.0, float(getattr(cfg, "amrgi_denoise_variance_strength", 4.0)))
+
         gx = (self.full_width + 7) // 8
         gy = (self.full_height + 7) // 8
-        self.denoise_prog.run(group_x=gx, group_y=gy, group_z=1)
+
+        # Bind the static guidance inputs once; they are re-sampled per pixel.
+        g_buffer.depth_texture.use(location=3)
+        g_buffer.normal_metallic_texture.use(location=4)
+        g_buffer.surface_id_texture.use(location=5)
+        self.raw_radiance_tex.use(location=6)
+
+        src = self.resolved_tex
+        for it in range(iterations):
+            step = float(1 << it)  # 1, 2, 4
+            last = it == iterations - 1
+            dst = self.denoise_tex if last else self.denoise_ping_tex
+
+            dst.bind_to_image(0, read=False, write=True)
+            src.bind_to_image(1, read=True, write=False)
+            self.resolved_tex.bind_to_image(2, read=True, write=False)
+
+            if u["u_Step"] is not None:
+                u["u_Step"].value = step
+            if u["u_ApplyStrength"] is not None:
+                u["u_ApplyStrength"].value = 1 if last else 0
+
+            self.denoise_prog.run(group_x=gx, group_y=gy, group_z=1)
+            src = dst
 
     def destroy(self) -> None:
         self._release_targets()

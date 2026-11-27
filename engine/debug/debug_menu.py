@@ -848,6 +848,8 @@ class DebugMenu:
                         if c:
                             et.amrgi_denoise_enabled = v
                             et.mark_custom()
+                        if bool(getattr(et, "amrgi_denoise_enabled", False)):
+                            self._draw_denoise_controls(et)
                         imgui.tree_pop()
                     if imgui.tree_node("AMRGI Range"):
                         c, v = imgui.slider_float("Near End", float(getattr(et, "amrgi_near_end", 3.0)), 0.5, 10.0, "%.1fm")
@@ -2033,6 +2035,72 @@ class DebugMenu:
             imgui.separator()
             imgui.text_disabled("[F2] Close Panel  |  [F9] Mouse Grab")
         imgui.end()
+
+    def _draw_denoise_controls(self, et) -> None:
+        """Stage 8.2 modular denoiser controls (experimental)."""
+        from engine.gfx.quality_presets import DENOISE_PRESET_NAMES, apply_denoise_preset
+
+        imgui.separator()
+        imgui.text_disabled("Denoiser Experiment")
+
+        # Preset selector. Selecting a preset overwrites the feature fields.
+        names = list(DENOISE_PRESET_NAMES)
+        cur = str(getattr(et, "amrgi_denoise_preset", "CUSTOM"))
+        idx = names.index(cur) if cur in names else 0
+        c, v = imgui.combo("Preset", idx, names)
+        if c:
+            et.amrgi_denoise_preset = names[v]
+            apply_denoise_preset(et, names[v])
+            et.mark_custom()
+
+        # Neighbor mode.
+        modes = ["NONE", "SIMPLE", "WEIGHTED"]
+        nm = int(getattr(et, "amrgi_denoise_neighbor_mode", 0))
+        nm = max(0, min(2, nm))
+        c, v = imgui.combo("Neighbor Mode", nm, modes)
+        if c:
+            et.amrgi_denoise_neighbor_mode = v
+            et.amrgi_denoise_preset = "CUSTOM"
+            et.mark_custom()
+
+        c, v = imgui.slider_float("Denoise Strength", float(getattr(et, "amrgi_denoise_strength", 1.0)), 0.0, 1.0, "%.2f")
+        if c:
+            et.amrgi_denoise_strength = v
+            et.amrgi_denoise_preset = "CUSTOM"
+            et.mark_custom()
+
+        for label, attr in (
+            ("Geometry Guidance", "amrgi_denoise_geometry"),
+            ("Confidence Guidance", "amrgi_denoise_confidence"),
+            ("Luminance Guidance", "amrgi_denoise_luminance"),
+            ("Variance Adaptive", "amrgi_denoise_variance"),
+        ):
+            c, v = imgui.checkbox(label, bool(getattr(et, attr, False)))
+            if c:
+                setattr(et, attr, v)
+                et.amrgi_denoise_preset = "CUSTOM"
+                et.mark_custom()
+
+        c, v = imgui.slider_int("Iterations", int(getattr(et, "amrgi_denoise_iterations", 1)), 1, 3)
+        if c:
+            et.amrgi_denoise_iterations = v
+            et.amrgi_denoise_preset = "CUSTOM"
+            et.mark_custom()
+
+        if imgui.tree_node("Denoiser Advanced"):
+            for label, attr, lo, hi, fmt in (
+                ("Depth Strength", "amrgi_denoise_depth_strength", 0.1, 4.0, "%.2f"),
+                ("Normal Strength", "amrgi_denoise_normal_strength", 1.0, 64.0, "%.1f"),
+                ("Confidence Floor", "amrgi_denoise_confidence_floor", 0.0, 1.0, "%.2f"),
+                ("Luminance Sigma", "amrgi_denoise_luminance_sigma", 0.01, 2.0, "%.3f"),
+                ("Variance Strength", "amrgi_denoise_variance_strength", 0.0, 16.0, "%.1f"),
+            ):
+                c, v = imgui.slider_float(label, float(getattr(et, attr, lo)), lo, hi, fmt)
+                if c:
+                    setattr(et, attr, v)
+                    et.amrgi_denoise_preset = "CUSTOM"
+                    et.mark_custom()
+            imgui.tree_pop()
 
     def _render_active_feature_state(self) -> None:
         """Renders the live requested-vs-active backend state for verification."""
