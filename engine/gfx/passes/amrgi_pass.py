@@ -47,6 +47,7 @@ class AMRGIPass(RenderPass):
         "aux_tex",
         "prev_aux_tex",
         "visibility_tex",
+        "support_tex",
         "resolved_tex",
         "history_tex",
         "length_tex",
@@ -156,6 +157,11 @@ class AMRGIPass(RenderPass):
         self.visibility_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
         self.visibility_tex.repeat_x = False
         self.visibility_tex.repeat_y = False
+        # Stage 8.3: current-frame sample support at trace resolution (R16F).
+        self.support_tex = self.ctx.texture((self.width, self.height), 1, dtype="f2")
+        self.support_tex.filter = (moderngl.NEAREST, moderngl.NEAREST)
+        self.support_tex.repeat_x = False
+        self.support_tex.repeat_y = False
         self.resolved_tex = self._make_tex(self.full_width, self.full_height)
         self.history_tex = self._make_tex(self.full_width, self.full_height)
         self.length_tex = self._make_tex(self.full_width, self.full_height)
@@ -168,7 +174,7 @@ class AMRGIPass(RenderPass):
     def _release_targets(self) -> None:
         for tex in (
             self.raw_radiance_tex, self.aux_tex, self.prev_aux_tex,
-            self.visibility_tex,
+            self.visibility_tex, self.support_tex,
             self.resolved_tex, self.history_tex,
             self.length_tex, self.prev_length_tex,
             self.denoise_tex, self.denoise_ping_tex,
@@ -242,6 +248,8 @@ class AMRGIPass(RenderPass):
         context.resources["amrgi_aux_texture"] = self.aux_tex
         # Shared local-diffuse visibility for SSRT AO (Stage 3).
         context.resources["ssrt_diffuse_visibility_raw"] = self.visibility_tex
+        # Stage 8.3: current-frame sample support (trace resolution).
+        context.resources["amrgi_support_texture"] = self.support_tex
 
         if radiance_requested:
             if profiler is not None:
@@ -281,6 +289,7 @@ class AMRGIPass(RenderPass):
         self.raw_radiance_tex.bind_to_image(0, read=False, write=True)
         self.aux_tex.bind_to_image(1, read=False, write=True)
         self.visibility_tex.bind_to_image(2, read=False, write=True)
+        self.support_tex.bind_to_image(3, read=False, write=True)
 
         g_buffer.depth_texture.use(location=1)
         g_buffer.normal_metallic_texture.use(location=2)

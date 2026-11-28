@@ -1166,6 +1166,9 @@ class RenderPipeline:
         # Shared local-diffuse visibility (Stage 3) for SSRT AO debug views.
         ssrt_vis_tex = ctx.resources.get("ssrt_diffuse_visibility_raw", self.amrgi_pass.black_fallback)
         ssrt_vis_tex.use(location=22)
+        # Stage 8.3: current-frame SSRT-GI sample support (debug view 32).
+        amrgi_support_tex = ctx.resources.get("amrgi_support_texture", self.amrgi_pass.black_fallback)
+        amrgi_support_tex.use(location=23)
 
         # Current-frame direct radiance (debug visualization).
         direct_radiance_tex = ctx.resources.get("direct_radiance_texture", None)

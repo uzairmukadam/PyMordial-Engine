@@ -32,6 +32,8 @@ layout (binding = 20) uniform sampler2D u_AMRGIRawTexture;
 layout (binding = 21) uniform sampler2D u_AMRGIAuxTexture;
 // Shared local-diffuse visibility (Stage 3), trace-res R16F. Bound to unit 22.
 layout (binding = 22) uniform sampler2D u_SSRTVIsibilityTexture;
+// Stage 8.3: current-frame SSRT-GI sample support (trace-res R16F). Bound to unit 23.
+layout (binding = 23) uniform sampler2D u_AMRGISupportTexture;
 // Current-frame direct diffuse + emissive radiance (GI source). Bound to unit 18.
 layout (binding = 18) uniform sampler2D u_DirectRadianceTexture;
 
@@ -599,6 +601,15 @@ void main() {
         // Final SSRT ambient occlusion (ao_texture): white=open, black=occluded.
         float v = texture(u_AOTexture, v_UV).r;
         out_HDRColor = vec4(vec3(v), 1.0);
+        return;
+    } else if (u_GBufferDebug == 32) {
+        // Stage 8.3 SSRT-GI sample support heatmap:
+        //   red = zero/low support (no current-frame evidence)
+        //   yellow = partial support
+        //   green = high support (strong current-frame evidence)
+        float s = clamp(texture(u_AMRGISupportTexture, v_UV).r, 0.0, 1.0);
+        vec3 col = vec3(1.0 - s, s, 0.0);
+        out_HDRColor = vec4(col, 1.0);
         return;
     }
     float sky_intensity = max(u_SunColor_Ambient.w * 3.5, 0.12);

@@ -33,6 +33,9 @@ layout(rgba16f, binding = 1) writeonly uniform image2D u_OutputAux;
 // Shared local-diffuse visibility (Stage 3). Accumulated from the SAME near-range
 // SSRT hit that produces GI radiance, so no second traversal is required.
 layout(r16f, binding = 2) writeonly uniform image2D u_OutputVisibility;
+// Stage 8.3: current-frame sample support = usefulHits / rayCount, in [0, 1].
+// Derived from the SAME traversal that produces radiance -- no extra rays.
+layout(r16f, binding = 3) writeonly uniform image2D u_OutputSupport;
 
 layout(binding = 1) uniform sampler2D u_GBufferDepth;
 layout(binding = 2) uniform sampler2D u_GBufferNormalMetallic;
@@ -112,6 +115,7 @@ void main() {
         imageStore(u_OutputRadiance, pixel, vec4(0.0));
         imageStore(u_OutputAux, pixel, vec4(0.0));
         imageStore(u_OutputVisibility, pixel, vec4(1.0));  // open sky = fully visible
+        imageStore(u_OutputSupport, pixel, vec4(0.0));
         return;
     }
 
@@ -284,4 +288,11 @@ void main() {
     // reconstruction never darkens from missing data.
     float visibility = visCount > 0 ? (visSum / float(visCount)) : 1.0;
     imageStore(u_OutputVisibility, pixel, vec4(clamp(visibility, 0.0, 1.0)));
+
+    // Stage 8.3 sample support: fraction of launched rays that produced a usable
+    // GI hit. This is evidence quantity, NOT brightness and NOT confidence.
+    // A dark surface with many hits has high support; a bright surface with no
+    // hits has zero support.
+    float support = float(hits) / float(rayCount);
+    imageStore(u_OutputSupport, pixel, vec4(clamp(support, 0.0, 1.0)));
 }

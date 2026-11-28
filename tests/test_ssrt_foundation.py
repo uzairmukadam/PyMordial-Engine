@@ -988,3 +988,110 @@ class TestStage82ModularDenoiser:
             assert published is not pipeline.amrgi_pass.denoise_tex
         finally:
             pipeline.destroy()
+
+
+class TestStage83SupportInstrumentation:
+    """Stage 8.3: current-frame SSRT-GI sample support (diagnostic only).
+
+    The dark-hole hypothesis was REJECTED, so no support-aware reconstruction
+    was implemented. These tests cover the support instrumentation that proved
+    the rejection and remains available for future diagnosis.
+    """
+
+    @pytest.fixture(scope="class")
+    def render_ctx(self):
+        ctx = RenderContext.create_headless(width=320, height=240)
+        yield ctx
+        ctx.destroy()
+
+    def test_trace_shader_emits_support(self):
+        src = load_shader("amrgi_trace.comp")
+        assert "u_OutputSupport" in src
+        assert "float support = float(hits) / float(rayCount);" in src
+        # Support must be evidence-based, never radiance-based.
+        assert "support = dot(" not in src
+        assert "support = length(" not in src
+
+    def test_support_is_bounded(self):
+        src = load_shader("amrgi_trace.comp")
+        assert "clamp(support, 0.0, 1.0)" in src
+
+    def test_support_zero_on_background(self):
+        src = load_shader("amrgi_trace.comp")
+        # Background early-out writes zero support.
+        assert "imageStore(u_OutputSupport, pixel, vec4(0.0));" in src
+
+    def test_support_requires_no_extra_traversal(self):
+        src = load_shader("amrgi_trace.comp")
+        # Support is derived from the existing `hits` counter, not a new trace.
+        assert "hits += 1;" in src
+        # Exactly three real traversal *calls* (near, mid, far). The shared
+        # header also defines the function, so match call sites only.
+        calls = [ln for ln in src.splitlines()
+                 if "SSRT_TraceLinear(" in ln
+                 and not ln.strip().startswith("//")
+                 and "SSRT_Hit SSRT_TraceLinear" not in ln]
+        assert len(calls) == 3
+
+    def test_pass_owns_support_texture(self, render_ctx: RenderContext):
+        from engine.gfx.passes.amrgi_pass import AMRGIPass
+        p = AMRGIPass(render_ctx.ctx, width=320, height=240)
+        try:
+            assert p.support_tex is not None
+            # Trace resolution, single channel.
+            assert p.support_tex.size == (p.width, p.height)
+            assert p.support_tex.components == 1
+        finally:
+            p.destroy()
+
+    def test_support_published_as_resource(self, render_ctx: RenderContext):
+        from engine.core.ecs import EntityManager
+        from engine.gfx.pipeline import RenderPipeline
+        pipeline = RenderPipeline(render_ctx)
+        try:
+            pipeline.config.gi_mode = "AMRGI"
+            pipeline.apply_config(pipeline.config)
+            ecs = EntityManager(max_entities=5)
+            ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
+            pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.1)
+            assert pipeline._graph_context.resources.get("amrgi_support_texture") is pipeline.amrgi_pass.support_tex
+        finally:
+            pipeline.destroy()
+
+    def test_support_resize_recreates(self, render_ctx: RenderContext):
+        from engine.gfx.passes.amrgi_pass import AMRGIPass
+        p = AMRGIPass(render_ctx.ctx, width=320, height=240)
+        try:
+            old = p.support_tex
+            p.resize(400, 300)
+            assert p.support_tex is not old
+            assert p.support_tex.size == (p.width, p.height)
+        finally:
+            p.destroy()
+
+    def test_debug_view_32_exists(self):
+        src = load_shader("deferred_resolve.frag")
+        assert "u_AMRGISupportTexture" in src
+        assert "u_GBufferDebug == 32" in src
+
+    def test_no_support_aware_reconstruction_added(self):
+        """Hypothesis rejected: the denoiser must NOT gain a support feature."""
+        from engine.gfx.quality_presets import RenderConfig
+        cfg = RenderConfig()
+        assert not hasattr(cfg, "amrgi_denoise_support")
+        src = load_shader("amrgi_denoise.comp")
+        assert "DENOISE_SUPPORT" not in src
+        assert "u_SupportTexture" not in src
+
+    def test_presets_unchanged(self):
+        from engine.gfx.quality_presets import DENOISE_PRESETS
+        assert "H_SUPPORT" not in DENOISE_PRESETS
+        assert set(DENOISE_PRESETS.keys()) == {
+            "CUSTOM", "A_SIMPLE", "B_WEIGHTED", "C_GEOMETRY",
+            "D_CONFIDENCE", "E_LUMINANCE", "F_VARIANCE", "G_MULTISCALE",
+        }
+
+    def test_temporal_path_untouched(self):
+        src = load_shader("amrgi_reconstruct.comp")
+        assert "u_TemporalEnabled" in src
+        assert "u_HistoryRadiance" in src
