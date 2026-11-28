@@ -280,15 +280,16 @@ class TestStage31IndependentSSRTAO:
         src = inspect.getsource(amrgi_mod)
         assert "u_RadianceRequested" in src
         assert "u_VisibilityRequested" in src
-        assert 'radiance_requested = gi_mode == "AMRGI"' in src
-        assert 'visibility_requested = ao_mode == "SSRT"' in src
+        # Stage 11: request flags come from the active SSRT plan, not config strings.
+        assert "plan.has(SSRTCapability.DIFFUSE_RADIANCE)" in src
+        assert "plan.has(SSRTCapability.DIFFUSE_VISIBILITY)" in src
 
     def test_visibility_only_does_not_advance_history(self):
         import inspect
         from engine.gfx.passes import amrgi_pass as amrgi_mod
         src = inspect.getsource(amrgi_mod)
         # Reconstruction (and thus history ping-pong) is gated on radiance.
-        assert "if radiance_requested:" in src
+        assert "if radiance_requested and self.gi_state is not SSRTResourceState.ABSENT:" in src
         # Visibility-only path keeps history invalid.
         assert "Visibility-only" in src
 
@@ -297,7 +298,7 @@ class TestStage31IndependentSSRTAO:
         from engine.gfx import pipeline as pipeline_mod
         src = inspect.getsource(pipeline_mod)
         assert 'self.config.gi_mode != "AMRGI"' in src
-        assert '"SSRT"' in src
+        assert "ssrt_plan.has(SSRTCapability.DIFFUSE_VISIBILITY)" in src
 
     def test_ao_pass_uses_ssrt_intensity(self):
         import inspect

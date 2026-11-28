@@ -2092,6 +2092,23 @@ class DebugMenu:
         imgui.text_disabled(f"Fog: {'ON' if fog['enabled'] else 'OFF'} ({fog['froxel_resolution']})")
         env = state["environment"]
         imgui.text_disabled(f"Environment: {env['provider']}")
+        ssrt = state.get("ssrt")
+        if ssrt:
+            imgui.text_disabled(
+                f"SSRT req={','.join(ssrt['requested_consumers']) or 'none'} "
+                f"active={','.join(ssrt['active_consumers']) or 'none'}"
+            )
+            imgui.text_disabled(
+                f"  diffuse={'ON' if ssrt['diffuse_active'] else 'off'} "
+                f"specular={'ON' if ssrt['specular_active'] else 'off'} "
+                f"shared={'yes' if ssrt['shares_diffuse'] else 'no'}"
+            )
+            imgui.text_disabled(
+                f"  bundles trace={ssrt['diffuse_bundle']} gi={ssrt['gi_bundle']} "
+                f"spec={ssrt['specular_bundle']}"
+            )
+            if ssrt["plan_error"]:
+                imgui.text_colored(imgui.ImVec4(1.0, 0.55, 0.35, 1.0), f"  {ssrt['plan_error']}")
 
     def _render_f3_game_tweaks(self) -> None:
         """Renders independent F3 Gameplay Developer Tweaks & Inspector panel."""

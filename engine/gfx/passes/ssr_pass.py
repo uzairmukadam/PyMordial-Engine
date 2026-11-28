@@ -11,12 +11,19 @@ import moderngl
 
 from engine.gfx.render_graph import RenderGraphContext, RenderPass
 from engine.gfx.shader_utils import get_shader_dir, load_shader
+from engine.gfx.ssrt_plan import SSRTPlan, SSRTResourceState, resolve_ssrt_plan
 
 SHADER_DIR = get_shader_dir()
 
 
 class SSRPass(RenderPass):
-    """Computes screen-space specular reflections with edge-preserving bilateral blur."""
+    """Computes screen-space specular reflections with edge-preserving bilateral blur.
+
+    Stage 11: the specular resource bundle (raw/blur targets, their framebuffers
+    and the temporal history ping-pong) is demand-driven. It is ``ABSENT`` until
+    SSR is first enabled, ``ACTIVE`` while the active SSRT plan requires specular
+    transport, and ``READY`` (retained, never written) after SSR is disabled.
+    """
 
     def __init__(
         self,
@@ -24,6 +31,7 @@ class SSRPass(RenderPass):
         width: int,
         height: int,
         resolution_scale: float = 0.5,
+        plan: SSRTPlan | None = None,
     ) -> None:
         super().__init__(name="SSRPass", enabled=True)
         self.ctx = ctx
@@ -35,37 +43,20 @@ class SSRPass(RenderPass):
         self.width = max(int(round(width * self.resolution_scale)), 1)
         self.height = max(int(round(height * self.resolution_scale)), 1)
 
-        # 1. Ping-pong textures for raw SSR raymarching & bilateral filtering (RGBA16F)
-        self.raw_ssr_tex = self.ctx.texture((self.width, self.height), 4, dtype="f2")
-        self.raw_ssr_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
-        self.raw_ssr_tex.repeat_x = False
-        self.raw_ssr_tex.repeat_y = False
-
-        self.blur_ssr_tex = self.ctx.texture((self.width, self.height), 4, dtype="f2")
-        self.blur_ssr_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
-        self.blur_ssr_tex.repeat_x = False
-        self.blur_ssr_tex.repeat_y = False
-
-        self.raw_fbo = self.ctx.framebuffer(color_attachments=[self.raw_ssr_tex])
-        self.blur_fbo = self.ctx.framebuffer(color_attachments=[self.blur_ssr_tex])
-
-        # Temporal history ping-pong (RGBA16F): RGB = accumulated radiance,
-        # A = accumulated confidence. Distinct from the trace/blur targets so
-        # there is never read/write feedback.
-        self.hist_a = self.ctx.texture((self.width, self.height), 4, dtype="f2")
-        self.hist_b = self.ctx.texture((self.width, self.height), 4, dtype="f2")
-        for t in (self.hist_a, self.hist_b):
-            t.filter = (moderngl.LINEAR, moderngl.LINEAR)
-            t.repeat_x = False
-            t.repeat_y = False
-        self.hist_fbo_a = self.ctx.framebuffer(color_attachments=[self.hist_a])
-        self.hist_fbo_b = self.ctx.framebuffer(color_attachments=[self.hist_b])
-        self._read_hist = self.hist_a
-        self._write_hist = self.hist_b
-        self._write_hist_fbo = self.hist_fbo_b
-        self._history_valid = False
-
         self.black_fallback = self.ctx.texture((1, 1), 4, data=b"\x00" * 8, dtype="f2")
+
+        # Stage 11: demand-driven specular bundle. ``plan=None`` preserves the
+        # historical eager allocation for direct construction in tests/tooling.
+        self.raw_ssr_tex = None
+        self.blur_ssr_tex = None
+        self.hist_a = None
+        self.hist_b = None
+        self.resource_state = SSRTResourceState.ABSENT
+        if plan is None:
+            self._allocate_bundle()
+            self.resource_state = SSRTResourceState.ACTIVE
+        else:
+            self._apply_plan(plan)
 
         # 2. Compile Shaders
         quad_vert = load_shader("fullscreen_quad.vert")
@@ -105,27 +96,20 @@ class SSRPass(RenderPass):
         """Exposes primary SSR texture for backward-compatibility with tests."""
         return self.raw_ssr_tex
 
-    def resize(self, width: int, height: int, resolution_scale: float | None = None) -> None:
-        new_scale = self.resolution_scale if resolution_scale is None else min(max(resolution_scale, 0.25), 1.0)
-        new_w = max(int(round(width * new_scale)), 1)
-        new_h = max(int(round(height * new_scale)), 1)
-        if new_w == self.width and new_h == self.height and new_scale == self.resolution_scale:
-            return
+    # ------------------------------------------------------------------
+    # Stage 11: demand-driven specular bundle
+    # ------------------------------------------------------------------
 
-        self.resolution_scale = new_scale
-        self.width = new_w
-        self.height = new_h
-        self._target_res_tuple = (float(self.width), float(self.height))
+    def _clear_tex(self, tex: moderngl.Texture, r: float, g: float, b: float, a: float) -> None:
+        """Clears a texture to a neutral value via a throwaway framebuffer."""
+        fbo = self.ctx.framebuffer(color_attachments=[tex])
+        try:
+            fbo.clear(r, g, b, a)
+        finally:
+            fbo.release()
 
-        self.raw_fbo.release()
-        self.blur_fbo.release()
-        self.raw_ssr_tex.release()
-        self.blur_ssr_tex.release()
-        self.hist_fbo_a.release()
-        self.hist_fbo_b.release()
-        self.hist_a.release()
-        self.hist_b.release()
-
+    def _allocate_bundle(self) -> None:
+        """Allocates the specular trace/blur/history bundle and clears it."""
         self.raw_ssr_tex = self.ctx.texture((self.width, self.height), 4, dtype="f2")
         self.raw_ssr_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
         self.raw_ssr_tex.repeat_x = False
@@ -152,14 +136,79 @@ class SSRPass(RenderPass):
         self._write_hist_fbo = self.hist_fbo_b
         self._history_valid = False
 
+        # Neutral value: zero reflected radiance, zero confidence.
+        for t in (self.raw_ssr_tex, self.blur_ssr_tex, self.hist_a, self.hist_b):
+            self._clear_tex(t, 0.0, 0.0, 0.0, 0.0)
+
         self._blur_dir_h = (1.0 / self.width, 0.0)
         self._blur_dir_v = (0.0, 1.0 / self.height)
+
+    def _release_bundle(self) -> None:
+        self.raw_fbo.release()
+        self.blur_fbo.release()
+        self.raw_ssr_tex.release()
+        self.blur_ssr_tex.release()
+        self.hist_fbo_a.release()
+        self.hist_fbo_b.release()
+        self.hist_a.release()
+        self.hist_b.release()
+        self.raw_ssr_tex = None
+        self.blur_ssr_tex = None
+        self.hist_a = None
+        self.hist_b = None
+
+    def _apply_plan(self, plan: SSRTPlan) -> None:
+        """Reconciles the specular bundle with the plan's requirements."""
+        if plan.needs_specular_bundle:
+            if self.resource_state is SSRTResourceState.ABSENT:
+                self._allocate_bundle()
+            self.resource_state = SSRTResourceState.ACTIVE
+        elif self.resource_state is SSRTResourceState.ACTIVE:
+            self.resource_state = SSRTResourceState.READY
+            # Dormant history must not be reprojected on reactivation.
+            self._history_valid = False
+
+    def apply_plan(self, plan: SSRTPlan) -> None:
+        """Public entry point for the pipeline's atomic plan activation."""
+        self._apply_plan(plan)
+
+    def resize(self, width: int, height: int, resolution_scale: float | None = None) -> None:
+        new_scale = self.resolution_scale if resolution_scale is None else min(max(float(resolution_scale), 0.25), 1.0)
+        new_w = max(int(round(width * new_scale)), 1)
+        new_h = max(int(round(height * new_scale)), 1)
+        if new_w == self.width and new_h == self.height and new_scale == self.resolution_scale:
+            return
+
+        self.resolution_scale = new_scale
+        self.width = new_w
+        self.height = new_h
+        self._target_res_tuple = (float(self.width), float(self.height))
+
+        # An ABSENT bundle stays ABSENT: a resize must not allocate a family
+        # that was never enabled.
+        if self.resource_state is SSRTResourceState.ABSENT:
+            self._blur_dir_h = (1.0 / self.width, 0.0)
+            self._blur_dir_v = (0.0, 1.0 / self.height)
+            return
+
+        self._release_bundle()
+        self._allocate_bundle()
 
     def execute(self, context: RenderGraphContext) -> None:
         self.requested_backend = "LEGACY"
         self.fallback_reason = None
-        if not getattr(context.config, "ssr_enabled", True):
+        # Stage 11: the active SSRT plan is authoritative for specular work.
+        plan = getattr(context, "ssrt_plan", None)
+        if plan is None:
+            plan = resolve_ssrt_plan(context.config)
+        if not plan.needs_specular_bundle:
             self.active_backend = "OFF"
+            context.resources["ssr_texture"] = self.black_fallback
+            return
+
+        if self.resource_state is SSRTResourceState.ABSENT:
+            self.active_backend = "OFF"
+            self.fallback_reason = "specular bundle unavailable"
             context.resources["ssr_texture"] = self.black_fallback
             return
 
@@ -326,14 +375,8 @@ class SSRPass(RenderPass):
         self.vao.render(moderngl.TRIANGLES, vertices=3)
 
     def destroy(self) -> None:
-        self.raw_fbo.release()
-        self.blur_fbo.release()
-        self.raw_ssr_tex.release()
-        self.blur_ssr_tex.release()
-        self.hist_fbo_a.release()
-        self.hist_fbo_b.release()
-        self.hist_a.release()
-        self.hist_b.release()
+        if self.resource_state is not SSRTResourceState.ABSENT:
+            self._release_bundle()
         self.black_fallback.release()
         self.vao.release()
         self.blur_vao.release()

@@ -31,10 +31,25 @@ import moderngl
 
 from engine.gfx.render_graph import RenderGraphContext, RenderPass
 from engine.gfx.shader_utils import load_shader
+from engine.gfx.ssrt_plan import SSRTCapability, SSRTPlan, SSRTResourceState, resolve_ssrt_plan
 
 
 class AMRGIPass(RenderPass):
-    """Adaptive Multi-Range Global Illumination (experimental)."""
+    """Adaptive Multi-Range Global Illumination (experimental).
+
+    Stage 11: the pass owns two independently allocatable resource bundles.
+
+    ``trace bundle``  half-resolution diffuse trace outputs (raw radiance, aux,
+                      previous aux, shared visibility, support). One atomic
+                      producer, so it is allocated and released as a unit.
+    ``GI bundle``     full-resolution reconstruction/denoise outputs (resolved,
+                      history, length, previous length, denoise ping-pong, lone
+                      reject). Only required when GI radiance is consumed.
+
+    A bundle is ``ABSENT`` until first required, ``ACTIVE`` while the active
+    SSRT plan needs it, and ``READY`` (dormant, retained, never written) after
+    the consumer is disabled so runtime toggles do not churn allocations.
+    """
 
     __slots__ = (
         "ctx",
@@ -71,6 +86,8 @@ class AMRGIPass(RenderPass):
         "requested_backend",
         "active_backend",
         "fallback_reason",
+        "trace_state",
+        "gi_state",
     )
 
     def __init__(
@@ -79,6 +96,7 @@ class AMRGIPass(RenderPass):
         width: int,
         height: int,
         resolution_scale: float = 0.5,
+        plan: SSRTPlan | None = None,
     ) -> None:
         super().__init__(name="AMRGIPass", enabled=True)
         self.ctx = ctx
@@ -95,7 +113,30 @@ class AMRGIPass(RenderPass):
         self._half_res_tuple = (float(self.width), float(self.height))
         self._full_res_tuple = (float(self.full_width), float(self.full_height))
 
-        self._create_targets()
+        # ``plan=None`` keeps the historical behaviour (allocate everything) so
+        # direct construction in tests and tooling is unchanged. The pipeline
+        # always passes the resolved plan, which makes allocation demand-driven.
+        self.raw_radiance_tex = None
+        self.aux_tex = None
+        self.prev_aux_tex = None
+        self.visibility_tex = None
+        self.support_tex = None
+        self.resolved_tex = None
+        self.history_tex = None
+        self.length_tex = None
+        self.prev_length_tex = None
+        self.denoise_tex = None
+        self.denoise_ping_tex = None
+        self.lone_reject_tex = None
+        self.trace_state = SSRTResourceState.ABSENT
+        self.gi_state = SSRTResourceState.ABSENT
+        if plan is None:
+            self._create_trace_targets()
+            self._create_gi_targets()
+            self.trace_state = SSRTResourceState.ACTIVE
+            self.gi_state = SSRTResourceState.ACTIVE
+        else:
+            self._apply_plan(plan)
 
         self.black_fallback = self.ctx.texture((1, 1), 4, data=b"\x00" * 8, dtype="f2")
 
@@ -155,7 +196,8 @@ class AMRGIPass(RenderPass):
         tex.repeat_y = False
         return tex
 
-    def _create_targets(self) -> None:
+    def _create_trace_targets(self) -> None:
+        """Allocates the half-resolution diffuse trace bundle (atomic unit)."""
         self.raw_radiance_tex = self._make_tex(self.width, self.height)
         self.aux_tex = self._make_tex(self.width, self.height)
         self.prev_aux_tex = self._make_tex(self.width, self.height)
@@ -171,6 +213,9 @@ class AMRGIPass(RenderPass):
         self.support_tex.filter = (moderngl.NEAREST, moderngl.NEAREST)
         self.support_tex.repeat_x = False
         self.support_tex.repeat_y = False
+
+    def _create_gi_targets(self) -> None:
+        """Allocates the full-resolution GI reconstruction/denoise bundle."""
         self.resolved_tex = self._make_tex(self.full_width, self.full_height)
         self.history_tex = self._make_tex(self.full_width, self.full_height)
         self.length_tex = self._make_tex(self.full_width, self.full_height)
@@ -182,16 +227,102 @@ class AMRGIPass(RenderPass):
         # Stage 10: full-res target for lone-sample rejection (pre-denoise).
         self.lone_reject_tex = self._make_tex(self.full_width, self.full_height)
 
-    def _release_targets(self) -> None:
+    def _release_trace_targets(self) -> None:
         for tex in (
             self.raw_radiance_tex, self.aux_tex, self.prev_aux_tex,
             self.visibility_tex, self.support_tex,
+        ):
+            if tex is not None:
+                tex.release()
+        self.raw_radiance_tex = None
+        self.aux_tex = None
+        self.prev_aux_tex = None
+        self.visibility_tex = None
+        self.support_tex = None
+
+    def _release_gi_targets(self) -> None:
+        for tex in (
             self.resolved_tex, self.history_tex,
             self.length_tex, self.prev_length_tex,
             self.denoise_tex, self.denoise_ping_tex,
             self.lone_reject_tex,
         ):
-            tex.release()
+            if tex is not None:
+                tex.release()
+        self.resolved_tex = None
+        self.history_tex = None
+        self.length_tex = None
+        self.prev_length_tex = None
+        self.denoise_tex = None
+        self.denoise_ping_tex = None
+        self.lone_reject_tex = None
+
+    def _create_targets(self) -> None:
+        """Allocates both bundles (legacy entry point used by resize)."""
+        self._create_trace_targets()
+        self._create_gi_targets()
+
+    def _release_targets(self) -> None:
+        """Releases both bundles (legacy entry point used by destroy)."""
+        self._release_trace_targets()
+        self._release_gi_targets()
+
+    def _apply_plan(self, plan: SSRTPlan) -> None:
+        """Reconciles allocated bundles with the plan's requirements.
+
+        Never-enabled bundles stay ``ABSENT``; disabled bundles are retained as
+        ``READY`` so repeated runtime toggles do not reallocate. Newly allocated
+        bundles are cleared to their neutral value and history is invalidated.
+        """
+        if plan.needs_diffuse_trace:
+            if self.trace_state is SSRTResourceState.ABSENT:
+                self._create_trace_targets()
+                self._clear_trace_targets()
+                self._first_frame = True
+            self.trace_state = SSRTResourceState.ACTIVE
+        elif self.trace_state is SSRTResourceState.ACTIVE:
+            self.trace_state = SSRTResourceState.READY
+
+        if plan.needs_gi_bundle:
+            if self.gi_state is SSRTResourceState.ABSENT:
+                self._create_gi_targets()
+                self._clear_gi_targets()
+                self._first_frame = True
+            self.gi_state = SSRTResourceState.ACTIVE
+        elif self.gi_state is SSRTResourceState.ACTIVE:
+            self.gi_state = SSRTResourceState.READY
+            # A dormant GI bundle must not resume from stale history.
+            self._first_frame = True
+
+    def _clear_tex(self, tex: moderngl.Texture, r: float, g: float, b: float, a: float) -> None:
+        """Clears a texture to a neutral value via a throwaway framebuffer."""
+        fbo = self.ctx.framebuffer(color_attachments=[tex])
+        try:
+            fbo.clear(r, g, b, a)
+        finally:
+            fbo.release()
+
+    def _clear_trace_targets(self) -> None:
+        """Initialises the trace bundle to neutral values (no undefined reads)."""
+        for tex in (self.raw_radiance_tex, self.aux_tex, self.prev_aux_tex):
+            self._clear_tex(tex, 0.0, 0.0, 0.0, 0.0)
+        # Open sky / no occluder is fully visible.
+        self._clear_tex(self.visibility_tex, 1.0, 0.0, 0.0, 0.0)
+        self._clear_tex(self.support_tex, 0.0, 0.0, 0.0, 0.0)
+
+    def _clear_gi_targets(self) -> None:
+        """Initialises the GI bundle to zero radiance / zero depth."""
+        for tex in (
+            self.resolved_tex, self.history_tex,
+            self.length_tex, self.prev_length_tex,
+            self.denoise_tex, self.denoise_ping_tex,
+            self.lone_reject_tex,
+        ):
+            self._clear_tex(tex, 0.0, 0.0, 0.0, 0.0)
+
+    def apply_plan(self, plan: SSRTPlan) -> None:
+        """Public entry point for the pipeline's atomic plan activation."""
+        self._apply_plan(plan)
 
     def invalidate_history(self) -> None:
         """Forces the next frame to discard temporal history."""
@@ -215,8 +346,14 @@ class AMRGIPass(RenderPass):
         self._half_res_tuple = (float(self.width), float(self.height))
         self._full_res_tuple = (float(self.full_width), float(self.full_height))
 
-        self._release_targets()
-        self._create_targets()
+        # Only reallocate bundles that exist. ABSENT bundles stay ABSENT so a
+        # resize never pays for a family that was never enabled.
+        if self.trace_state is not SSRTResourceState.ABSENT:
+            self._release_trace_targets()
+            self._create_trace_targets()
+        if self.gi_state is not SSRTResourceState.ABSENT:
+            self._release_gi_targets()
+            self._create_gi_targets()
         self._first_frame = True
 
     # ------------------------------------------------------------------
@@ -224,17 +361,26 @@ class AMRGIPass(RenderPass):
     # ------------------------------------------------------------------
 
     def execute(self, context: RenderGraphContext) -> None:
-        gi_mode = str(getattr(context.config, "gi_mode", "AMRGI")).upper()
-        ao_mode = str(getattr(context.config, "ao_mode", "OFF")).upper()
-        # Stage 3.1: the diffuse SSRT trace is a shared workload. AMRGI requests
-        # radiance; SSRT AO requests local visibility. Either (or both) may be
-        # active, and when both are active the SAME rays feed both consumers.
-        radiance_requested = gi_mode == "AMRGI"
-        visibility_requested = ao_mode == "SSRT"
+        # Stage 11: the active SSRT plan is authoritative. The pass never
+        # re-derives requirements from config strings, so a requested-but-not-
+        # activated feature cannot dispatch work.
+        plan = getattr(context, "ssrt_plan", None)
+        if plan is None:
+            plan = resolve_ssrt_plan(context.config)
+        radiance_requested = plan.has(SSRTCapability.DIFFUSE_RADIANCE)
+        visibility_requested = plan.has(SSRTCapability.DIFFUSE_VISIBILITY)
         self.requested_backend = "ADAPTIVE"
         self.fallback_reason = None
         if not radiance_requested and not visibility_requested:
             self.active_backend = "OFF"
+            context.resources["amrgi_texture"] = self.black_fallback
+            self.invalidate_history()
+            return
+
+        if self.trace_state is SSRTResourceState.ABSENT:
+            # The plan requires the trace but the bundle was never prepared.
+            self.active_backend = "OFF"
+            self.fallback_reason = "diffuse trace bundle unavailable"
             context.resources["amrgi_texture"] = self.black_fallback
             self.invalidate_history()
             return
@@ -263,7 +409,7 @@ class AMRGIPass(RenderPass):
         # Stage 8.3: current-frame sample support (trace resolution).
         context.resources["amrgi_support_texture"] = self.support_tex
 
-        if radiance_requested:
+        if radiance_requested and self.gi_state is not SSRTResourceState.ABSENT:
             if profiler is not None:
                 with profiler.region("AMRGI reconstruct"):
                     self._reconstruct(context, g_buffer)

@@ -56,6 +56,7 @@ from engine.gfx.render_graph import RenderGraph, RenderGraphContext, RenderPass
 from engine.gfx.render_services import RenderServices
 from engine.gfx.shadow_csm import CascadedShadowMap
 from engine.gfx.spot_shadows import SpotLightShadowMap
+from engine.gfx.ssrt_plan import SSRTCapability, SSRTPlan, SSRTResourceState, resolve_ssrt_plan
 from engine.gfx.texture_atlas import TextureArrayAtlas
 
 try:
@@ -90,6 +91,9 @@ class RenderPipeline:
         "ctx_wrapper",
         "ctx",
         "config",
+        "_requested_ssrt_plan",
+        "_active_ssrt_plan",
+        "_ssrt_plan_error",
         "frame_context",
         "mega_buffer",
         "mdi",
@@ -284,6 +288,13 @@ class RenderPipeline:
         self.debug = DebugDraw(self.ctx)
         self._prev_time = 0.0
 
+        # Stage 11: demand-driven SSRT planning. The requested plan is derived
+        # from configuration; the active plan is what rendering actually uses.
+        # Both start identical so the first frame is fully consistent.
+        self._requested_ssrt_plan = resolve_ssrt_plan(self.config)
+        self._active_ssrt_plan = self._requested_ssrt_plan
+        self._ssrt_plan_error: str | None = None
+
         w, h = self.ctx_wrapper.width, self.ctx_wrapper.height
 
         # 1. Initialize UBO 0 (std140 binding 0)
@@ -357,6 +368,7 @@ class RenderPipeline:
             w,
             h,
             resolution_scale=getattr(self.config, "amrgi_resolution_scale", 0.5),
+            plan=self._active_ssrt_plan,
         )
         self.lights_pass = ClusteredLightingPass(
             self.ctx,
@@ -372,6 +384,7 @@ class RenderPipeline:
             w,
             h,
             resolution_scale=getattr(self.config, "ssr_resolution_scale", 1.0),
+            plan=self._active_ssrt_plan,
         )
         self.ssr_compose_pass = SSRSpecularComposePass(self.ctx, w, h)
         self.taa_pass = TAAPass(self.ctx, w, h)
@@ -674,6 +687,7 @@ class RenderPipeline:
             height=h,
             config=self.config,
             frame_context=self.frame_context,
+            ssrt_plan=self._active_ssrt_plan,
         )
 
         # Render extension graph: describes the built-in frame so ordering and
@@ -968,6 +982,73 @@ class RenderPipeline:
             )
         if self.volumetric_fog_pass is not None:
             self.volumetric_fog_pass.enabled = getattr(new_config, "volumetric_fog_enabled", True)
+
+        # Stage 11: resolve and atomically activate the SSRT plan. This is the
+        # engine's existing safe configuration boundary, so no second
+        # synchronization framework is introduced. Multiple config changes
+        # before this call collapse into the latest requested state.
+        self._activate_ssrt_plan()
+
+    def _activate_ssrt_plan(self) -> None:
+        """Resolves the requested SSRT plan and commits it atomically.
+
+        Candidate preparation happens first; the active plan is only replaced
+        once every required bundle is ready. On failure the previous active plan
+        is preserved and the unavailable capability is skipped safely.
+        """
+        requested = resolve_ssrt_plan(self.config)
+        self._requested_ssrt_plan = requested
+        previous = self._active_ssrt_plan
+        try:
+            if self.amrgi_pass is not None:
+                self.amrgi_pass.apply_plan(requested)
+            if self.ssr_pass is not None:
+                self.ssr_pass.apply_plan(requested)
+        except Exception as exc:  # noqa: BLE001 - optional SSRT must never crash the graph
+            self._ssrt_plan_error = f"SSRT plan activation failed: {exc}"
+            # Roll back to the previous plan so the renderer is never left in a
+            # half-transitioned state.
+            try:
+                if self.amrgi_pass is not None:
+                    self.amrgi_pass.apply_plan(previous)
+                if self.ssr_pass is not None:
+                    self.ssr_pass.apply_plan(previous)
+            except Exception:  # noqa: BLE001 - rollback is best-effort
+                pass
+            self._active_ssrt_plan = previous
+            return
+
+        self._ssrt_plan_error = None
+        self._active_ssrt_plan = requested
+        # Publish the plan on the graph context so passes never re-derive it.
+        if getattr(self, "_graph_context", None) is not None:
+            self._graph_context.ssrt_plan = requested
+            self._purge_inactive_ssrt_resources(requested)
+
+    def _purge_inactive_ssrt_resources(self, plan: SSRTPlan) -> None:
+        """Drops published SSRT resources that the active plan no longer needs.
+
+        Without this, a resource published before a resize or a feature toggle
+        would remain in the blackboard pointing at a released texture, and the
+        deferred resolve would bind a dead object.
+        """
+        resources = self._graph_context.resources
+        if not plan.diffuse_active:
+            for key in (
+                "amrgi_texture",
+                "amrgi_raw_texture",
+                "amrgi_aux_texture",
+                "amrgi_support_texture",
+                "amrgi_length_texture",
+                "ssrt_diffuse_visibility_raw",
+            ):
+                resources.pop(key, None)
+        elif not plan.needs_gi_bundle:
+            # Visibility-only: no GI reconstruction output is produced.
+            resources.pop("amrgi_texture", None)
+            resources.pop("amrgi_length_texture", None)
+        if not plan.specular_active:
+            resources.pop("ssr_texture", None)
 
     def resize(self, width: int, height: int) -> None:
         """Resizes MRT G-Buffer and all post-processing/intermediate pass buffers."""
@@ -1724,6 +1805,13 @@ class RenderPipeline:
             getattr(self.post_process, "hdr_texture", None) or self.g_buffer.albedo_roughness_texture
         )
         ctx.resources["sky_view_lut"] = env.sky_view_lut
+        # Stage 11: dispatch is driven by the active SSRT plan, not by config
+        # strings. A requested-but-not-activated feature cannot run.
+        # Re-resolve here so direct config mutation (scripts, debug UI) is
+        # honoured at the frame boundary without a second sync framework.
+        self._activate_ssrt_plan()
+        ssrt_plan = self._active_ssrt_plan
+        ctx.ssrt_plan = ssrt_plan
         if self.config.gi_mode == "RMGI":
             ctx.resources["prev_view"] = self._prev_view_mat
             self.ssgi_pass.invalidate_history()
@@ -1749,11 +1837,11 @@ class RenderPipeline:
             self.ssgi_pass.invalidate_history()
             self.amrgi_pass.invalidate_history()
 
-        # Stage 3.1: SSRT AO needs the shared diffuse visibility trace even when
-        # AMRGI is not the active GI backend. The AMRGI pass runs a
+        # Stage 3.1 / Stage 11: SSRT AO needs the shared diffuse visibility trace
+        # even when AMRGI is not the active GI backend. The AMRGI pass runs a
         # visibility-only trace in that case (no GI reconstruction, no history
         # advance). When AMRGI is active it already ran above with both outputs.
-        if self.config.gi_mode != "AMRGI" and str(getattr(self.config, "ao_mode", "OFF")).upper() == "SSRT":
+        if self.config.gi_mode != "AMRGI" and ssrt_plan.has(SSRTCapability.DIFFUSE_VISIBILITY):
             with profiler.region("AMRGI total"):
                 self.amrgi_pass.execute(ctx)
 
@@ -1780,7 +1868,7 @@ class RenderPipeline:
         # frame's radiance. Resolve once into the base HDR target, run SSR
         # against that, then compose only the specular delta into the final
         # HDR target (no second full deferred resolve).
-        ssr_active = bool(getattr(self.config, "ssr_enabled", False))
+        ssr_active = ssrt_plan.needs_specular_bundle
         if ssr_active:
             self._run_deferred_resolve(
                 ctx, w, h, env, true_sun_dir,
@@ -2068,6 +2156,32 @@ class RenderPipeline:
                 "provider": type(self.environment).__name__,
                 "atmosphere_enabled": bool(getattr(self.environment, "enabled", False)),
             },
+            "ssrt": self._ssrt_state(),
+        }
+
+    def _ssrt_state(self) -> dict[str, object]:
+        """Stage 11: demand-driven SSRT plan and resource-bundle diagnostics."""
+        requested = self._requested_ssrt_plan
+        active = self._active_ssrt_plan
+        return {
+            "requested_consumers": sorted(requested.consumers),
+            "active_consumers": sorted(active.consumers),
+            "requested_capabilities": requested.capability_names(),
+            "active_capabilities": active.capability_names(),
+            "diffuse_active": active.diffuse_active,
+            "specular_active": active.specular_active,
+            "directed_active": active.directed_active,
+            "shares_diffuse": active.shares_diffuse,
+            "diffuse_bundle": getattr(
+                getattr(self, "amrgi_pass", None), "trace_state", SSRTResourceState.ABSENT
+            ).value,
+            "gi_bundle": getattr(
+                getattr(self, "amrgi_pass", None), "gi_state", SSRTResourceState.ABSENT
+            ).value,
+            "specular_bundle": getattr(
+                getattr(self, "ssr_pass", None), "resource_state", SSRTResourceState.ABSENT
+            ).value,
+            "plan_error": self._ssrt_plan_error,
         }
 
     def destroy(self) -> None:
