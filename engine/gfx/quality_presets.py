@@ -157,28 +157,23 @@ class RenderConfig:
     # sampling, reprojection, validation or accumulation). Default True keeps
     # the Stage 7 production behaviour.
     amrgi_temporal_enabled: bool = True
-    # `amrgi_denoise_enabled` inserts the experimental denoiser hook after
-    # reconstruction. In Stage 8.1 the hook is an identity pass-through.
-    amrgi_denoise_enabled: bool = False
 
-    # Stage 8.2 modular experimental denoiser. ONE implementation with
-    # independently selectable features. All values are inert while
-    # `amrgi_denoise_enabled` is False.
-    #   neighbor mode: 0 = NONE (identity), 1 = SIMPLE (3x3 equal), 2 = WEIGHTED
-    amrgi_denoise_neighbor_mode: int = 0
-    amrgi_denoise_geometry: bool = False     # surface ID + depth + normal (grouped)
-    amrgi_denoise_confidence: bool = False
-    amrgi_denoise_luminance: bool = False
-    amrgi_denoise_variance: bool = False
-    amrgi_denoise_iterations: int = 1        # 1..3 -> step widths 1, 2, 4
+    # Stage 9/10 production SSRT denoiser.
+    # The Stage 8.2 experiment concluded that Weighted + Geometry-Guided
+    # filtering is the preferred configuration, so it is now the only path.
+    # `amrgi_denoise_iterations` = 0 disables spatial denoising entirely and
+    # leaves the lone-sample-cleaned raw result as a permanent debug baseline.
+    # The hard maximum is 5 (step 16). Wider steps (32/64/128) introduce
+    # large-scale patterns and are not reachable at runtime.
+    amrgi_denoise_iterations: int = 2        # 0..5 -> step widths 1, 2, 4, 8, 16
     amrgi_denoise_strength: float = 1.0      # 0 = input, 1 = full filtered result
     amrgi_denoise_depth_strength: float = 1.0
     amrgi_denoise_normal_strength: float = 16.0
-    amrgi_denoise_confidence_floor: float = 0.25
-    amrgi_denoise_luminance_sigma: float = 0.25
-    amrgi_denoise_variance_strength: float = 4.0
-    # Experimental preset label (informational; CUSTOM after manual edits).
-    amrgi_denoise_preset: str = "CUSTOM"
+
+    # Stage 10 lone-sample rejection (runs BEFORE denoising).
+    amrgi_lone_reject_enabled: bool = True
+    amrgi_lone_reject_min_support: int = 2   # compatible neighbours required
+    amrgi_lone_reject_debug: int = 0         # 0 off, 1 rejected mask
 
     # Image-Based Lighting & Screen-Space Reflections (SSR)
     ibl_enabled: bool = True
@@ -695,83 +690,3 @@ def get_quality_preset(quality: GraphicsQuality | str) -> RenderConfig:
     return replace(cfg)
 
 
-# ---------------------------------------------------------------------------
-# Stage 8.2 experimental denoiser presets
-# ---------------------------------------------------------------------------
-# Each preset is a plain dict of denoiser feature settings. They change ONLY
-# denoiser configuration -- never ray count, temporal state, resolution, GI
-# intensity, AO, SSR or camera. "CUSTOM" means "whatever the user set".
-DENOISE_PRESETS: dict[str, dict] = {
-    "CUSTOM": {},
-    "A_SIMPLE": {
-        "amrgi_denoise_neighbor_mode": 1,
-        "amrgi_denoise_geometry": False,
-        "amrgi_denoise_confidence": False,
-        "amrgi_denoise_luminance": False,
-        "amrgi_denoise_variance": False,
-        "amrgi_denoise_iterations": 1,
-    },
-    "B_WEIGHTED": {
-        "amrgi_denoise_neighbor_mode": 2,
-        "amrgi_denoise_geometry": False,
-        "amrgi_denoise_confidence": False,
-        "amrgi_denoise_luminance": False,
-        "amrgi_denoise_variance": False,
-        "amrgi_denoise_iterations": 1,
-    },
-    "C_GEOMETRY": {
-        "amrgi_denoise_neighbor_mode": 2,
-        "amrgi_denoise_geometry": True,
-        "amrgi_denoise_confidence": False,
-        "amrgi_denoise_luminance": False,
-        "amrgi_denoise_variance": False,
-        "amrgi_denoise_iterations": 1,
-    },
-    "D_CONFIDENCE": {
-        "amrgi_denoise_neighbor_mode": 2,
-        "amrgi_denoise_geometry": True,
-        "amrgi_denoise_confidence": True,
-        "amrgi_denoise_luminance": False,
-        "amrgi_denoise_variance": False,
-        "amrgi_denoise_iterations": 1,
-    },
-    "E_LUMINANCE": {
-        "amrgi_denoise_neighbor_mode": 2,
-        "amrgi_denoise_geometry": True,
-        "amrgi_denoise_confidence": True,
-        "amrgi_denoise_luminance": True,
-        "amrgi_denoise_variance": False,
-        "amrgi_denoise_iterations": 1,
-    },
-    "F_VARIANCE": {
-        "amrgi_denoise_neighbor_mode": 2,
-        "amrgi_denoise_geometry": True,
-        "amrgi_denoise_confidence": True,
-        "amrgi_denoise_luminance": True,
-        "amrgi_denoise_variance": True,
-        "amrgi_denoise_iterations": 1,
-    },
-    "G_MULTISCALE": {
-        "amrgi_denoise_neighbor_mode": 2,
-        "amrgi_denoise_geometry": True,
-        "amrgi_denoise_confidence": True,
-        "amrgi_denoise_luminance": True,
-        "amrgi_denoise_variance": True,
-        "amrgi_denoise_iterations": 2,
-    },
-}
-
-DENOISE_PRESET_NAMES: tuple[str, ...] = tuple(DENOISE_PRESETS.keys())
-
-
-def apply_denoise_preset(cfg: RenderConfig, name: str) -> None:
-    """Applies a Stage 8.2 denoiser preset to ``cfg`` in place.
-
-    Only denoiser fields are touched. Unknown names are ignored.
-    """
-    settings = DENOISE_PRESETS.get(name)
-    if settings is None:
-        return
-    for key, value in settings.items():
-        setattr(cfg, key, value)
-    cfg.amrgi_denoise_preset = name

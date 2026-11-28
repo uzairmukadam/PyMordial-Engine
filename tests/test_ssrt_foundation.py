@@ -1,4 +1,4 @@
-"""Stage 1 tests: shared SSRT shader foundation and AMRGI migration.
+﻿"""Stage 1 tests: shared SSRT shader foundation and AMRGI migration.
 
 These verify the extraction contract without duplicating whole shader sources:
 
@@ -630,7 +630,8 @@ class TestStage81TemporalToggleAndDenoiseHook:
         from engine.gfx.quality_presets import RenderConfig
         cfg = RenderConfig()
         assert cfg.amrgi_temporal_enabled is True
-        assert cfg.amrgi_denoise_enabled is False
+        # Stage 9 replaced the boolean denoiser toggle with an iteration count.
+        assert cfg.amrgi_denoise_iterations == 2
 
     def test_shader_has_temporal_uniform(self):
         src = load_shader("amrgi_reconstruct.comp")
@@ -646,12 +647,20 @@ class TestStage81TemporalToggleAndDenoiseHook:
         finally:
             ctx.destroy()
 
-    def test_denoise_shader_is_identity(self):
+    def test_denoise_shader_is_production_weighted_geometry(self):
         src = load_shader("amrgi_denoise.comp")
-        # Stage 8.2: NONE mode is the exact identity reference path.
-        assert "u_NeighborMode == 0" in src
-        assert "imageLoad(u_InputGI, pixel)" in src
-        assert "imageStore(u_OutputGI, pixel, center)" in src
+        # Stage 9: Weighted + Geometry is the only path; experimental branches gone.
+        assert "u_NeighborMode" not in src
+        assert "u_DenoiseFeatures" not in src
+        assert "DENOISE_CONFIDENCE" not in src
+        assert "DENOISE_LUMINANCE" not in src
+        assert "DENOISE_VARIANCE" not in src
+        assert "u_RawConfidence" not in src
+        # Weighted kernel and geometry guidance remain.
+        assert "float BaseWeight(int x, int y)" in src
+        assert "u_GBufferSurfaceID" in src
+        assert "u_GBufferDepth" in src
+        assert "u_GBufferNormalMetallic" in src
         assert "u_HistoryRadiance" not in src
         assert "u_MotionVectors" not in src
 
@@ -701,15 +710,16 @@ class TestStage81TemporalToggleAndDenoiseHook:
         pipeline = RenderPipeline(render_ctx)
         try:
             pipeline.config.gi_mode = "AMRGI"
-            pipeline.config.amrgi_denoise_enabled = False
+            pipeline.config.amrgi_denoise_iterations = 0
+            pipeline.config.amrgi_lone_reject_enabled = False
             pipeline.apply_config(pipeline.config)
             ecs = EntityManager(max_entities=5)
             ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.1)
             published = pipeline._graph_context.resources.get("amrgi_texture")
-            # Denoiser off: the published texture is the reconstruction output,
-            # never the denoiser target.
+            # Iteration 0 + no lone reject: raw reconstruction is published.
             assert published is not pipeline.amrgi_pass.denoise_tex
+            assert published is not pipeline.amrgi_pass.lone_reject_tex
         finally:
             pipeline.destroy()
 
@@ -719,7 +729,7 @@ class TestStage81TemporalToggleAndDenoiseHook:
         pipeline = RenderPipeline(render_ctx)
         try:
             pipeline.config.gi_mode = "AMRGI"
-            pipeline.config.amrgi_denoise_enabled = True
+            pipeline.config.amrgi_denoise_iterations = 2
             pipeline.apply_config(pipeline.config)
             ecs = EntityManager(max_entities=5)
             ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
@@ -757,237 +767,6 @@ class TestStage81TemporalToggleAndDenoiseHook:
         finally:
             pipeline.destroy()
 
-
-class TestStage82ModularDenoiser:
-    """Stage 8.2: one modular denoiser with selectable features."""
-
-    @pytest.fixture(scope="class")
-    def render_ctx(self):
-        ctx = RenderContext.create_headless(width=320, height=240)
-        yield ctx
-        ctx.destroy()
-
-    # ---- configuration ----
-
-    def test_config_defaults(self):
-        from engine.gfx.quality_presets import RenderConfig
-        cfg = RenderConfig()
-        assert cfg.amrgi_denoise_neighbor_mode == 0
-        assert cfg.amrgi_denoise_geometry is False
-        assert cfg.amrgi_denoise_confidence is False
-        assert cfg.amrgi_denoise_luminance is False
-        assert cfg.amrgi_denoise_variance is False
-        assert cfg.amrgi_denoise_iterations == 1
-        assert cfg.amrgi_denoise_strength == 1.0
-        assert cfg.amrgi_denoise_preset == "CUSTOM"
-        # Production defaults unchanged.
-        assert cfg.amrgi_temporal_enabled is True
-        assert cfg.amrgi_denoise_enabled is False
-
-    def test_feature_flags_independent(self):
-        from engine.gfx.quality_presets import RenderConfig
-        cfg = RenderConfig()
-        cfg.amrgi_denoise_geometry = True
-        assert cfg.amrgi_denoise_confidence is False
-        assert cfg.amrgi_denoise_luminance is False
-        assert cfg.amrgi_denoise_variance is False
-
-    # ---- presets ----
-
-    def test_preset_mappings(self):
-        from engine.gfx.quality_presets import RenderConfig, apply_denoise_preset
-        expected = {
-            "A_SIMPLE": (1, False, False, False, False, 1),
-            "B_WEIGHTED": (2, False, False, False, False, 1),
-            "C_GEOMETRY": (2, True, False, False, False, 1),
-            "D_CONFIDENCE": (2, True, True, False, False, 1),
-            "E_LUMINANCE": (2, True, True, True, False, 1),
-            "F_VARIANCE": (2, True, True, True, True, 1),
-            "G_MULTISCALE": (2, True, True, True, True, 2),
-        }
-        for name, exp in expected.items():
-            cfg = RenderConfig()
-            apply_denoise_preset(cfg, name)
-            got = (cfg.amrgi_denoise_neighbor_mode, cfg.amrgi_denoise_geometry,
-                   cfg.amrgi_denoise_confidence, cfg.amrgi_denoise_luminance,
-                   cfg.amrgi_denoise_variance, cfg.amrgi_denoise_iterations)
-            assert got == exp, f"{name}: {got} != {exp}"
-            assert cfg.amrgi_denoise_preset == name
-
-    def test_custom_preset_is_noop(self):
-        from engine.gfx.quality_presets import RenderConfig, apply_denoise_preset
-        cfg = RenderConfig()
-        cfg.amrgi_denoise_neighbor_mode = 2
-        cfg.amrgi_denoise_geometry = True
-        apply_denoise_preset(cfg, "CUSTOM")
-        assert cfg.amrgi_denoise_neighbor_mode == 2
-        assert cfg.amrgi_denoise_geometry is True
-
-    def test_preset_does_not_touch_non_denoise_fields(self):
-        from engine.gfx.quality_presets import RenderConfig, apply_denoise_preset
-        cfg = RenderConfig()
-        cfg.amrgi_ray_count = 7
-        cfg.amrgi_resolution_scale = 0.75
-        cfg.amrgi_temporal_enabled = False
-        apply_denoise_preset(cfg, "G_MULTISCALE")
-        assert cfg.amrgi_ray_count == 7
-        assert cfg.amrgi_resolution_scale == 0.75
-        assert cfg.amrgi_temporal_enabled is False
-
-    # ---- shader ----
-
-    def test_shader_compiles(self):
-        ctx = RenderContext.create_headless(width=320, height=240)
-        try:
-            prog = ctx.ctx.compute_shader(load_shader("amrgi_denoise.comp"))
-            assert prog is not None
-            prog.release()
-        finally:
-            ctx.destroy()
-
-    def test_shader_has_no_temporal_inputs(self):
-        src = load_shader("amrgi_denoise.comp")
-        assert "u_HistoryRadiance" not in src
-        assert "u_HistoryLength" not in src
-        assert "u_MotionVectors" not in src
-        assert "u_PrevView" not in src
-        assert "u_PrevJitter" not in src
-
-    def test_shader_feature_bitmask(self):
-        src = load_shader("amrgi_denoise.comp")
-        assert "DENOISE_GEOMETRY" in src
-        assert "DENOISE_CONFIDENCE" in src
-        assert "DENOISE_LUMINANCE" in src
-        assert "DENOISE_VARIANCE" in src
-        assert "u_DenoiseFeatures" in src
-
-    def test_shader_neighbor_modes(self):
-        src = load_shader("amrgi_denoise.comp")
-        assert "u_NeighborMode == 0" in src
-        assert "u_NeighborMode == 2" in src
-        # Bounded 3x3 neighborhood only.
-        assert "for (int y = -1; y <= 1; ++y)" in src
-        assert "y <= 2" not in src
-
-    def test_shader_preserves_alpha(self):
-        src = load_shader("amrgi_denoise.comp")
-        assert "vec4(result, center.a)" in src
-
-    def test_shader_geometry_grouped(self):
-        src = load_shader("amrgi_denoise.comp")
-        # One grouped feature covering surface ID, depth and normal.
-        assert "u_GBufferSurfaceID" in src
-        assert "u_GBufferDepth" in src
-        assert "u_GBufferNormalMetallic" in src
-        assert "abs(sid - centerID) >= 0.25" in src
-
-    def test_shader_variance_is_current_frame(self):
-        src = load_shader("amrgi_denoise.comp")
-        assert "meanL2 - meanL * meanL" in src
-        # Variance modulates strength only.
-        assert "strength = mix(" in src
-
-    # ---- pass wiring ----
-
-    def test_pass_owns_pingpong_targets(self, render_ctx: RenderContext):
-        from engine.gfx.passes.amrgi_pass import AMRGIPass
-        p = AMRGIPass(render_ctx.ctx, width=320, height=240)
-        try:
-            assert p.denoise_tex is not p.denoise_ping_tex
-            assert p.denoise_tex.size == (320, 240)
-            assert p.denoise_ping_tex.size == (320, 240)
-            for name in ("u_NeighborMode", "u_DenoiseFeatures", "u_Step",
-                         "u_ApplyStrength", "u_OriginalGI"):
-                assert name in p._u_denoise
-        finally:
-            p.destroy()
-
-    def test_iterations_clamped(self, render_ctx: RenderContext):
-        from engine.core.ecs import EntityManager
-        from engine.gfx.pipeline import RenderPipeline
-        for iters in (0, 1, 2, 3, 99):
-            pipeline = RenderPipeline(render_ctx)
-            try:
-                pipeline.config.gi_mode = "AMRGI"
-                pipeline.config.amrgi_denoise_enabled = True
-                pipeline.config.amrgi_denoise_neighbor_mode = 2
-                pipeline.config.amrgi_denoise_iterations = iters
-                pipeline.apply_config(pipeline.config)
-                ecs = EntityManager(max_entities=5)
-                ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
-                pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.1)
-                assert pipeline.amrgi_pass.denoise_tex is not None
-            finally:
-                pipeline.destroy()
-
-    def test_strength_clamped(self, render_ctx: RenderContext):
-        from engine.core.ecs import EntityManager
-        from engine.gfx.pipeline import RenderPipeline
-        for strength in (-1.0, 0.0, 0.5, 1.0, 5.0):
-            pipeline = RenderPipeline(render_ctx)
-            try:
-                pipeline.config.gi_mode = "AMRGI"
-                pipeline.config.amrgi_denoise_enabled = True
-                pipeline.config.amrgi_denoise_neighbor_mode = 2
-                pipeline.config.amrgi_denoise_strength = strength
-                pipeline.apply_config(pipeline.config)
-                ecs = EntityManager(max_entities=5)
-                ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
-                pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.1)
-                v = pipeline.amrgi_pass._u_denoise["u_DenoiseStrength"].value
-                assert 0.0 <= v <= 1.0
-            finally:
-                pipeline.destroy()
-
-    def test_feature_bitmask_reaches_shader(self, render_ctx: RenderContext):
-        from engine.core.ecs import EntityManager
-        from engine.gfx.pipeline import RenderPipeline
-        pipeline = RenderPipeline(render_ctx)
-        try:
-            pipeline.config.gi_mode = "AMRGI"
-            pipeline.config.amrgi_denoise_enabled = True
-            pipeline.config.amrgi_denoise_neighbor_mode = 2
-            pipeline.config.amrgi_denoise_geometry = True
-            pipeline.config.amrgi_denoise_confidence = True
-            pipeline.config.amrgi_denoise_luminance = False
-            pipeline.config.amrgi_denoise_variance = False
-            pipeline.apply_config(pipeline.config)
-            ecs = EntityManager(max_entities=5)
-            ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
-            pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.1)
-            # GEOMETRY (bit0) | CONFIDENCE (bit1) = 3
-            assert pipeline.amrgi_pass._u_denoise["u_DenoiseFeatures"].value == 3
-        finally:
-            pipeline.destroy()
-
-    def test_resize_recreates_pingpong(self, render_ctx: RenderContext):
-        from engine.gfx.passes.amrgi_pass import AMRGIPass
-        p = AMRGIPass(render_ctx.ctx, width=320, height=240)
-        try:
-            old_a, old_b = p.denoise_tex, p.denoise_ping_tex
-            p.resize(400, 300)
-            assert p.denoise_tex is not old_a
-            assert p.denoise_ping_tex is not old_b
-            assert p.denoise_ping_tex.size == (400, 300)
-        finally:
-            p.destroy()
-
-    def test_denoise_disabled_preserves_stage81_behavior(self, render_ctx: RenderContext):
-        from engine.core.ecs import EntityManager
-        from engine.gfx.pipeline import RenderPipeline
-        pipeline = RenderPipeline(render_ctx)
-        try:
-            pipeline.config.gi_mode = "AMRGI"
-            pipeline.config.amrgi_denoise_enabled = False
-            pipeline.config.amrgi_denoise_neighbor_mode = 2
-            pipeline.apply_config(pipeline.config)
-            ecs = EntityManager(max_entities=5)
-            ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
-            pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.1)
-            published = pipeline._graph_context.resources.get("amrgi_texture")
-            assert published is not pipeline.amrgi_pass.denoise_tex
-        finally:
-            pipeline.destroy()
 
 
 class TestStage83SupportInstrumentation:
@@ -1083,15 +862,328 @@ class TestStage83SupportInstrumentation:
         assert "DENOISE_SUPPORT" not in src
         assert "u_SupportTexture" not in src
 
-    def test_presets_unchanged(self):
-        from engine.gfx.quality_presets import DENOISE_PRESETS
-        assert "H_SUPPORT" not in DENOISE_PRESETS
-        assert set(DENOISE_PRESETS.keys()) == {
-            "CUSTOM", "A_SIMPLE", "B_WEIGHTED", "C_GEOMETRY",
-            "D_CONFIDENCE", "E_LUMINANCE", "F_VARIANCE", "G_MULTISCALE",
-        }
+    def test_presets_retired(self):
+        """Stage 9 retired the experimental preset machinery entirely."""
+        import engine.gfx.quality_presets as qp
+        assert not hasattr(qp, "DENOISE_PRESETS")
+        assert not hasattr(qp, "apply_denoise_preset")
 
     def test_temporal_path_untouched(self):
         src = load_shader("amrgi_reconstruct.comp")
         assert "u_TemporalEnabled" in src
         assert "u_HistoryRadiance" in src
+
+
+class TestStage9ProductionDenoiser:
+    """Stage 9: Weighted + Geometry is the production denoiser, 0-8 iterations."""
+
+    @pytest.fixture(scope="class")
+    def render_ctx(self):
+        ctx = RenderContext.create_headless(width=320, height=240)
+        yield ctx
+        ctx.destroy()
+
+    def test_config_defaults(self):
+        from engine.gfx.quality_presets import RenderConfig
+        cfg = RenderConfig()
+        assert cfg.amrgi_denoise_iterations == 2
+        assert cfg.amrgi_denoise_strength == 1.0
+        assert cfg.amrgi_denoise_depth_strength == 1.0
+        assert cfg.amrgi_denoise_normal_strength == 16.0
+        # Experimental fields are gone.
+        for gone in ("amrgi_denoise_enabled", "amrgi_denoise_neighbor_mode",
+                     "amrgi_denoise_geometry", "amrgi_denoise_confidence",
+                     "amrgi_denoise_luminance", "amrgi_denoise_variance",
+                     "amrgi_denoise_preset", "amrgi_denoise_confidence_floor",
+                     "amrgi_denoise_luminance_sigma", "amrgi_denoise_variance_strength"):
+            assert not hasattr(cfg, gone), gone
+
+    def test_shader_compiles(self):
+        ctx = RenderContext.create_headless(width=320, height=240)
+        try:
+            prog = ctx.ctx.compute_shader(load_shader("amrgi_denoise.comp"))
+            assert prog is not None
+            prog.release()
+        finally:
+            ctx.destroy()
+
+    def test_shader_has_no_experimental_branches(self):
+        src = load_shader("amrgi_denoise.comp")
+        for gone in ("u_NeighborMode", "u_DenoiseFeatures", "u_ConfidenceFloor",
+                     "u_LuminanceSigma", "u_VarianceStrength", "u_RawConfidence",
+                     "DENOISE_GEOMETRY", "DENOISE_CONFIDENCE",
+                     "DENOISE_LUMINANCE", "DENOISE_VARIANCE"):
+            assert gone not in src, gone
+
+    def test_shader_keeps_weighted_kernel_and_geometry(self):
+        src = load_shader("amrgi_denoise.comp")
+        assert "float BaseWeight(int x, int y)" in src
+        assert "float wx = (x == 0) ? 2.0 : 1.0;" in src
+        assert "abs(sid - centerID) >= 0.25" in src
+        assert "nd < 0.5" in src
+        assert "sBg != centerBg" in src
+
+    def test_shader_preserves_alpha(self):
+        src = load_shader("amrgi_denoise.comp")
+        assert "vec4(result, center.a)" in src
+
+    def test_iterations_clamped_0_to_5(self, render_ctx: RenderContext):
+        from engine.core.ecs import EntityManager
+        from engine.gfx.pipeline import RenderPipeline
+        for iters, expected in ((-5, 0), (0, 0), (1, 1), (2, 2), (4, 4), (5, 5), (6, 5), (8, 5), (99, 5)):
+            pipeline = RenderPipeline(render_ctx)
+            try:
+                pipeline.config.gi_mode = "AMRGI"
+                pipeline.config.amrgi_denoise_iterations = iters
+                pipeline.apply_config(pipeline.config)
+                # apply_config enforces the hard runtime bound.
+                assert pipeline.config.amrgi_denoise_iterations == expected, iters
+                ecs = EntityManager(max_entities=5)
+                ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
+                pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.1)
+                assert pipeline.amrgi_pass.denoise_tex is not None
+            finally:
+                pipeline.destroy()
+
+    def test_max_step_is_16(self):
+        """Iteration 5 -> step 16; no production path reaches step 32+."""
+        import inspect
+        from engine.gfx.passes.amrgi_pass import AMRGIPass
+        src = inspect.getsource(AMRGIPass._denoise)
+        assert "step = float(1 << it)" in src
+        # The only clamp on the iteration count must be 0..5.
+        exec_src = inspect.getsource(AMRGIPass.execute)
+        assert "min(5, int(getattr(context.config, \"amrgi_denoise_iterations\"" in exec_src
+        assert "min(8, int(getattr(context.config, \"amrgi_denoise_iterations\"" not in exec_src
+        # 5 iterations -> steps 1,2,4,8,16 (max 16).
+        assert max(1 << it for it in range(5)) == 16
+
+    def test_debug_slider_range_ends_at_5(self):
+        import inspect
+        from engine.debug import debug_menu
+        src = inspect.getsource(debug_menu)
+        assert 'imgui.slider_int("Denoiser Iterations"' in src
+        line = next(ln for ln in src.splitlines() if 'imgui.slider_int("Denoiser Iterations"' in ln)
+        assert line.rstrip().endswith("0, 5)"), line
+
+    def test_iteration_zero_skips_denoise(self, render_ctx: RenderContext):
+        from engine.core.ecs import EntityManager
+        from engine.gfx.pipeline import RenderPipeline
+        pipeline = RenderPipeline(render_ctx)
+        try:
+            pipeline.config.gi_mode = "AMRGI"
+            pipeline.config.amrgi_denoise_iterations = 0
+            pipeline.config.amrgi_lone_reject_enabled = False
+            pipeline.apply_config(pipeline.config)
+            ecs = EntityManager(max_entities=5)
+            ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
+            pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.1)
+            published = pipeline._graph_context.resources.get("amrgi_texture")
+            assert published is not pipeline.amrgi_pass.denoise_tex
+        finally:
+            pipeline.destroy()
+
+    def test_step_widths_double(self):
+        """Iteration N uses step 2^N (1, 2, 4, 8, ...)."""
+        import inspect
+        from engine.gfx.passes.amrgi_pass import AMRGIPass
+        src = inspect.getsource(AMRGIPass._denoise)
+        assert "step = float(1 << it)" in src
+
+    def test_pingpong_targets_owned(self, render_ctx: RenderContext):
+        from engine.gfx.passes.amrgi_pass import AMRGIPass
+        p = AMRGIPass(render_ctx.ctx, width=320, height=240)
+        try:
+            assert p.denoise_tex is not p.denoise_ping_tex
+            assert p.denoise_tex.size == (320, 240)
+            assert p.denoise_ping_tex.size == (320, 240)
+        finally:
+            p.destroy()
+
+
+class TestStage10LoneSampleRejection:
+    """Stage 10: conservative geometry-aware lone-sample rejection."""
+
+    @pytest.fixture(scope="class")
+    def render_ctx(self):
+        ctx = RenderContext.create_headless(width=320, height=240)
+        yield ctx
+        ctx.destroy()
+
+    def test_config_defaults(self):
+        from engine.gfx.quality_presets import RenderConfig
+        cfg = RenderConfig()
+        assert cfg.amrgi_lone_reject_enabled is True
+        assert cfg.amrgi_lone_reject_min_support == 2
+        assert cfg.amrgi_lone_reject_debug == 0
+
+    def test_shader_compiles(self):
+        ctx = RenderContext.create_headless(width=320, height=240)
+        try:
+            prog = ctx.ctx.compute_shader(load_shader("amrgi_lone_reject.comp"))
+            assert prog is not None
+            prog.release()
+        finally:
+            ctx.destroy()
+
+    def test_shader_uses_geometry_not_radiance(self):
+        src = load_shader("amrgi_lone_reject.comp")
+        # Geometry guidance present.
+        assert "u_GBufferSurfaceID" in src
+        assert "u_GBufferDepth" in src
+        assert "u_GBufferNormalMetallic" in src
+        assert "abs(sid - centerID) >= 0.25" in src
+        assert "dot(centerN, sn), 0.0) < 0.5" in src
+        # No radiance/luminance-based classification.
+        assert "Luma(" not in src
+        assert "u_RawConfidence" not in src
+
+    def test_support_requires_valid_ssrt_sample(self):
+        """Geometry alone is not support: the neighbour must hold a real sample."""
+        src = load_shader("amrgi_lone_reject.comp")
+        assert "u_SupportTexture" in src
+        assert "bool HasSSRTSample(vec2 uv)" in src
+        assert "texture(u_SupportTexture, uv).r > 0.0" in src
+        # The validity gate must be applied to neighbours before geometry.
+        body = src[src.index("for (int y = -1; y <= 1; ++y)"):]
+        assert body.index("HasSSRTSample(suv)") < body.index("abs(sid - centerID)")
+
+    def test_only_valid_samples_are_candidates(self):
+        """Empty/missing pixels must pass through untouched."""
+        src = load_shader("amrgi_lone_reject.comp")
+        assert "!HasSSRTSample(uv)" in src
+        # Early-out before any support counting.
+        early = src[src.index("if (IsBackgroundDepth(centerRawDepth) || !HasSSRTSample(uv))"):]
+        assert "imageStore(u_OutputGI, pixel, center);" in early.split("return;")[0]
+
+    def test_shader_invalidates_instead_of_averaging(self):
+        """Rejected samples are zeroed, never replaced with a neighbour mean."""
+        src = load_shader("amrgi_lone_reject.comp")
+        assert "imageStore(u_OutputGI, pixel, vec4(0.0));" in src
+        # No accumulation / averaging machinery at all.
+        assert "accum" not in src
+        assert "wsum" not in src
+        assert "result = accum" not in src
+
+    def test_shader_preserves_alpha_for_kept_samples(self):
+        src = load_shader("amrgi_lone_reject.comp")
+        # Kept samples are written back verbatim (alpha = view depth).
+        assert "imageStore(u_OutputGI, pixel, center);" in src
+
+    def test_shader_has_no_temporal_inputs(self):
+        src = load_shader("amrgi_lone_reject.comp")
+        assert "u_HistoryRadiance" not in src
+        assert "u_MotionVectors" not in src
+        assert "u_PrevView" not in src
+
+    def test_pass_owns_lone_reject_resources(self, render_ctx: RenderContext):
+        from engine.gfx.passes.amrgi_pass import AMRGIPass
+        p = AMRGIPass(render_ctx.ctx, width=320, height=240)
+        try:
+            assert p.lone_reject_prog is not None
+            assert p.lone_reject_tex.size == (320, 240)
+            assert "u_MinSupport" in p._u_lone
+        finally:
+            p.destroy()
+
+    def test_lone_reject_runs_before_denoise(self):
+        """Ordering contract: lone rejection precedes denoising in execute()."""
+        import inspect
+        from engine.gfx.passes.amrgi_pass import AMRGIPass
+        src = inspect.getsource(AMRGIPass.execute)
+        assert src.index("_lone_reject(") < src.index("_denoise(")
+
+    def test_lone_reject_publishes_when_denoise_off(self, render_ctx: RenderContext):
+        from engine.core.ecs import EntityManager
+        from engine.gfx.pipeline import RenderPipeline
+        pipeline = RenderPipeline(render_ctx)
+        try:
+            pipeline.config.gi_mode = "AMRGI"
+            pipeline.config.amrgi_denoise_iterations = 0
+            pipeline.config.amrgi_lone_reject_enabled = True
+            pipeline.apply_config(pipeline.config)
+            ecs = EntityManager(max_entities=5)
+            ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
+            pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.1)
+            published = pipeline._graph_context.resources.get("amrgi_texture")
+            assert published is pipeline.amrgi_pass.lone_reject_tex
+        finally:
+            pipeline.destroy()
+
+    def test_lone_reject_disabled_publishes_raw(self, render_ctx: RenderContext):
+        from engine.core.ecs import EntityManager
+        from engine.gfx.pipeline import RenderPipeline
+        pipeline = RenderPipeline(render_ctx)
+        try:
+            pipeline.config.gi_mode = "AMRGI"
+            pipeline.config.amrgi_denoise_iterations = 0
+            pipeline.config.amrgi_lone_reject_enabled = False
+            pipeline.apply_config(pipeline.config)
+            ecs = EntityManager(max_entities=5)
+            ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
+            pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.1)
+            published = pipeline._graph_context.resources.get("amrgi_texture")
+            assert published is not pipeline.amrgi_pass.lone_reject_tex
+        finally:
+            pipeline.destroy()
+
+    def test_resize_recreates_lone_reject_target(self, render_ctx: RenderContext):
+        from engine.gfx.passes.amrgi_pass import AMRGIPass
+        p = AMRGIPass(render_ctx.ctx, width=320, height=240)
+        try:
+            old = p.lone_reject_tex
+            p.resize(400, 300)
+            assert p.lone_reject_tex is not old
+            assert p.lone_reject_tex.size == (400, 300)
+        finally:
+            p.destroy()
+
+    def test_support_texture_bound_to_lone_reject(self):
+        """The validity source must be bound for the pass to work."""
+        import inspect
+        from engine.gfx.passes.amrgi_pass import AMRGIPass
+        src = inspect.getsource(AMRGIPass._lone_reject)
+        assert "self.support_tex.use(location=5)" in src
+
+    def test_functional_removal_is_monotonic(self):
+        """Higher min_support must invalidate at least as many samples.
+
+        This is the end-to-end proof that support is counted from real SSRT
+        samples: if geometry-only neighbours counted, raising the threshold
+        would have almost no effect (every neighbour on a flat wall matches).
+        """
+        from engine.core.ecs import EntityManager
+        from engine.gfx.pipeline import RenderPipeline
+        import numpy as np
+
+        def invalidated(min_support):
+            ctx = RenderContext.create_headless(width=320, height=240)
+            pipeline = RenderPipeline(ctx)
+            try:
+                pipeline.config.gi_mode = "AMRGI"
+                pipeline.config.amrgi_denoise_iterations = 0
+                pipeline.config.amrgi_lone_reject_enabled = True
+                pipeline.config.amrgi_lone_reject_min_support = min_support
+                pipeline.apply_config(pipeline.config)
+                ecs = EntityManager(max_entities=12)
+                # A floor plus several occluders at different depths so the
+                # trace produces a mix of hits and misses (a single flat plane
+                # would give every pixel full support and hide the gate).
+                ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
+                ecs.create_entity(position=(0.0, 1.0, -4.0), scale=(8.0, 4.0, 0.2), color=(0.6, 0.6, 0.6))
+                ecs.create_entity(position=(-2.0, 0.0, -1.0), scale=(0.4, 2.0, 0.4), color=(0.8, 0.2, 0.2))
+                ecs.create_entity(position=(1.5, 0.2, -2.0), scale=(0.3, 1.2, 0.3), color=(0.2, 0.8, 0.2))
+                ecs.create_entity(position=(0.5, 0.5, -3.0), scale=(1.5, 0.3, 1.5), color=(0.9, 0.9, 0.9))
+                for _ in range(3):
+                    pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 1.5, 4.0), time_elapsed=0.1)
+                tex = pipeline._graph_context.resources.get("amrgi_texture")
+                w, h = tex.size
+                img = np.frombuffer(tex.read(), dtype=np.float16).astype(np.float32).reshape(h, w, 4)
+                return int(((img[..., 3] <= 0) & (img[..., :3].max(axis=2) <= 0)).sum())
+            finally:
+                pipeline.destroy()
+
+        counts = [invalidated(m) for m in (1, 2, 4, 8)]
+        assert counts == sorted(counts), f"not monotonic: {counts}"
+        # A real validity gate must remove strictly more as the bar rises.
+        assert counts[-1] > counts[0], f"no effect from threshold: {counts}"

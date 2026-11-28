@@ -888,6 +888,12 @@ class RenderPipeline:
     def apply_config(self, new_config: RenderConfig) -> None:
         """Applies dynamic graphics quality configuration changes."""
         self.config = new_config
+        # Hard runtime bound on the SSRT denoiser iteration count. Guards
+        # against stale saved settings, scripts or direct assignment; the
+        # à-trous step widths above 5 (32/64/128) are not production-safe.
+        new_config.amrgi_denoise_iterations = max(
+            0, min(5, int(getattr(new_config, "amrgi_denoise_iterations", 2)))
+        )
         self._enforce_aa_exclusivity(new_config)
         self.csm.resize_atlas(new_config.shadow_resolution)
         self.spot_shadow_map.resize_atlas(getattr(new_config, "spot_shadow_resolution", 2048))

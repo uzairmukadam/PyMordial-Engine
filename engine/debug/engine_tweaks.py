@@ -131,20 +131,13 @@ class EngineTweaks:
         "amrgi_intensity",
         "amrgi_radiance_clamp",
         "amrgi_temporal_enabled",
-        "amrgi_denoise_enabled",
-        "amrgi_denoise_neighbor_mode",
-        "amrgi_denoise_geometry",
-        "amrgi_denoise_confidence",
-        "amrgi_denoise_luminance",
-        "amrgi_denoise_variance",
         "amrgi_denoise_iterations",
         "amrgi_denoise_strength",
         "amrgi_denoise_depth_strength",
         "amrgi_denoise_normal_strength",
-        "amrgi_denoise_confidence_floor",
-        "amrgi_denoise_luminance_sigma",
-        "amrgi_denoise_variance_strength",
-        "amrgi_denoise_preset",
+        "amrgi_lone_reject_enabled",
+        "amrgi_lone_reject_min_support",
+        "amrgi_lone_reject_debug",
         "ibl_enabled",
         "ssr_enabled",
         "ssr_steps",
@@ -409,20 +402,13 @@ class EngineTweaks:
         self.amrgi_intensity = 1.0
         self.amrgi_radiance_clamp = 4.0
         self.amrgi_temporal_enabled = True
-        self.amrgi_denoise_enabled = False
-        self.amrgi_denoise_neighbor_mode = 0
-        self.amrgi_denoise_geometry = False
-        self.amrgi_denoise_confidence = False
-        self.amrgi_denoise_luminance = False
-        self.amrgi_denoise_variance = False
-        self.amrgi_denoise_iterations = 1
+        self.amrgi_denoise_iterations = 2
         self.amrgi_denoise_strength = 1.0
         self.amrgi_denoise_depth_strength = 1.0
         self.amrgi_denoise_normal_strength = 16.0
-        self.amrgi_denoise_confidence_floor = 0.25
-        self.amrgi_denoise_luminance_sigma = 0.25
-        self.amrgi_denoise_variance_strength = 4.0
-        self.amrgi_denoise_preset = "CUSTOM"
+        self.amrgi_lone_reject_enabled = True
+        self.amrgi_lone_reject_min_support = 2
+        self.amrgi_lone_reject_debug = 0
         self.energy_compensation_enabled = True
         self.specular_aa_enabled = True
         self.object_motion_vectors_enabled = True
@@ -832,20 +818,13 @@ class EngineTweaks:
             p_cfg.amrgi_intensity = float(self.amrgi_intensity)
             p_cfg.amrgi_radiance_clamp = float(self.amrgi_radiance_clamp)
             p_cfg.amrgi_temporal_enabled = bool(self.amrgi_temporal_enabled)
-            p_cfg.amrgi_denoise_enabled = bool(self.amrgi_denoise_enabled)
-            p_cfg.amrgi_denoise_neighbor_mode = int(self.amrgi_denoise_neighbor_mode)
-            p_cfg.amrgi_denoise_geometry = bool(self.amrgi_denoise_geometry)
-            p_cfg.amrgi_denoise_confidence = bool(self.amrgi_denoise_confidence)
-            p_cfg.amrgi_denoise_luminance = bool(self.amrgi_denoise_luminance)
-            p_cfg.amrgi_denoise_variance = bool(self.amrgi_denoise_variance)
             p_cfg.amrgi_denoise_iterations = int(self.amrgi_denoise_iterations)
             p_cfg.amrgi_denoise_strength = float(self.amrgi_denoise_strength)
             p_cfg.amrgi_denoise_depth_strength = float(self.amrgi_denoise_depth_strength)
             p_cfg.amrgi_denoise_normal_strength = float(self.amrgi_denoise_normal_strength)
-            p_cfg.amrgi_denoise_confidence_floor = float(self.amrgi_denoise_confidence_floor)
-            p_cfg.amrgi_denoise_luminance_sigma = float(self.amrgi_denoise_luminance_sigma)
-            p_cfg.amrgi_denoise_variance_strength = float(self.amrgi_denoise_variance_strength)
-            p_cfg.amrgi_denoise_preset = str(self.amrgi_denoise_preset)
+            p_cfg.amrgi_lone_reject_enabled = bool(self.amrgi_lone_reject_enabled)
+            p_cfg.amrgi_lone_reject_min_support = int(self.amrgi_lone_reject_min_support)
+            p_cfg.amrgi_lone_reject_debug = int(self.amrgi_lone_reject_debug)
             p_cfg.ao_mode = self.ao_mode
             p_cfg.ao_intensity = float(self.ao_intensity)
             p_cfg.ao_radius = float(self.ao_radius)
@@ -1139,20 +1118,13 @@ class EngineTweaks:
             "amrgi_intensity",
             "amrgi_radiance_clamp",
             "amrgi_temporal_enabled",
-            "amrgi_denoise_enabled",
-            "amrgi_denoise_neighbor_mode",
-            "amrgi_denoise_geometry",
-            "amrgi_denoise_confidence",
-            "amrgi_denoise_luminance",
-            "amrgi_denoise_variance",
             "amrgi_denoise_iterations",
             "amrgi_denoise_strength",
             "amrgi_denoise_depth_strength",
             "amrgi_denoise_normal_strength",
-            "amrgi_denoise_confidence_floor",
-            "amrgi_denoise_luminance_sigma",
-            "amrgi_denoise_variance_strength",
-            "amrgi_denoise_preset",
+            "amrgi_lone_reject_enabled",
+            "amrgi_lone_reject_min_support",
+            "amrgi_lone_reject_debug",
             "ao_mode",
             "ao_intensity",
             "ao_radius",
@@ -1397,20 +1369,13 @@ class EngineTweaks:
             "amrgi_intensity": float(self.amrgi_intensity),
             "amrgi_radiance_clamp": float(self.amrgi_radiance_clamp),
             "amrgi_temporal_enabled": bool(self.amrgi_temporal_enabled),
-            "amrgi_denoise_enabled": bool(self.amrgi_denoise_enabled),
-            "amrgi_denoise_neighbor_mode": int(self.amrgi_denoise_neighbor_mode),
-            "amrgi_denoise_geometry": bool(self.amrgi_denoise_geometry),
-            "amrgi_denoise_confidence": bool(self.amrgi_denoise_confidence),
-            "amrgi_denoise_luminance": bool(self.amrgi_denoise_luminance),
-            "amrgi_denoise_variance": bool(self.amrgi_denoise_variance),
             "amrgi_denoise_iterations": int(self.amrgi_denoise_iterations),
             "amrgi_denoise_strength": float(self.amrgi_denoise_strength),
             "amrgi_denoise_depth_strength": float(self.amrgi_denoise_depth_strength),
             "amrgi_denoise_normal_strength": float(self.amrgi_denoise_normal_strength),
-            "amrgi_denoise_confidence_floor": float(self.amrgi_denoise_confidence_floor),
-            "amrgi_denoise_luminance_sigma": float(self.amrgi_denoise_luminance_sigma),
-            "amrgi_denoise_variance_strength": float(self.amrgi_denoise_variance_strength),
-            "amrgi_denoise_preset": str(self.amrgi_denoise_preset),
+            "amrgi_lone_reject_enabled": bool(self.amrgi_lone_reject_enabled),
+            "amrgi_lone_reject_min_support": int(self.amrgi_lone_reject_min_support),
+            "amrgi_lone_reject_debug": int(self.amrgi_lone_reject_debug),
             "ao_mode": str(self.ao_mode),
             "ao_intensity": float(self.ao_intensity),
             "ao_radius": float(self.ao_radius),
