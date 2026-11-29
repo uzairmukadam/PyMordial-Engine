@@ -2,7 +2,7 @@
 // ============================================================================
 //  SSRT AO — Visibility Reconstruction
 //
-//  Upsamples the shared local-diffuse visibility (produced by the AMRGI trace at
+//  Upsamples the shared local-diffuse visibility (produced by the SSRTGI trace at
 //  trace resolution) to the AO target resolution with a depth-aware bilateral
 //  gather, so AO does not bleed across silhouettes or from background onto
 //  foreground. The result is written to the AO raw target and then filtered by

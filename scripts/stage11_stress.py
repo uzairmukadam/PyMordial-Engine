@@ -31,20 +31,20 @@ def _cfg(gi: str, ao: str, ssr: bool) -> RenderConfig:
     cfg.gi_mode = gi
     cfg.ao_mode = ao
     cfg.ssr_enabled = ssr
-    cfg.amrgi_ray_count = 4
-    cfg.amrgi_denoise_iterations = 2
+    cfg.ssrtgi_ray_count = 4
+    cfg.ssrtgi_denoise_iterations = 2
     return cfg
 
 
 COMBOS = [
     ("OFF", "OFF", False),
-    ("AMRGI", "OFF", False),
+    ("SSRTGI", "OFF", False),
     ("OFF", "SSRT", False),
     ("OFF", "OFF", True),
-    ("AMRGI", "SSRT", False),
-    ("AMRGI", "OFF", True),
+    ("SSRTGI", "SSRT", False),
+    ("SSRTGI", "OFF", True),
     ("OFF", "SSRT", True),
-    ("AMRGI", "SSRT", True),
+    ("SSRTGI", "SSRT", True),
 ]
 
 
@@ -77,28 +77,28 @@ def main() -> int:
                 )
             plan = pipeline._active_ssrt_plan
             label = f"GI={gi} AO={ao} SSR={ssr}"
-            if not _read_finite(pipeline.amrgi_pass.resolved_tex):
+            if not _read_finite(pipeline.ssrtgi_pass.resolved_tex):
                 failures.append(f"{label}: non-finite GI")
             if not _read_finite(pipeline.ssr_pass.raw_ssr_tex):
                 failures.append(f"{label}: non-finite SSR")
             print(
                 f"  {label:28s} diffuse={plan.diffuse_active!s:5s} "
                 f"specular={plan.specular_active!s:5s} shared={plan.shares_diffuse!s:5s} "
-                f"trace={pipeline.amrgi_pass.trace_state.value:6s} "
-                f"gi={pipeline.amrgi_pass.gi_state.value:6s} "
+                f"trace={pipeline.ssrtgi_pass.trace_state.value:6s} "
+                f"gi={pipeline.ssrtgi_pass.gi_state.value:6s} "
                 f"spec={pipeline.ssr_pass.resource_state.value}"
             )
 
         # 2. Repeated toggling must not churn allocations.
-        pipeline.config.gi_mode = "AMRGI"
+        pipeline.config.gi_mode = "SSRTGI"
         pipeline.config.ao_mode = "SSRT"
         pipeline.config.ssr_enabled = True
         pipeline.apply_config(pipeline.config)
         pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=1.0)
         baseline = {
-            id(pipeline.amrgi_pass.raw_radiance_tex),
-            id(pipeline.amrgi_pass.resolved_tex),
-            id(pipeline.amrgi_pass.history_tex),
+            id(pipeline.ssrtgi_pass.raw_radiance_tex),
+            id(pipeline.ssrtgi_pass.resolved_tex),
+            id(pipeline.ssrtgi_pass.history_tex),
             id(pipeline.ssr_pass.raw_ssr_tex),
             id(pipeline.ssr_pass.hist_a),
             id(pipeline.ssr_pass.hist_b),
@@ -112,16 +112,16 @@ def main() -> int:
             pipeline.render_frame(
                 ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=1.0 + 0.016 * i
             )
-        pipeline.config.gi_mode = "AMRGI"
+        pipeline.config.gi_mode = "SSRTGI"
         pipeline.config.ao_mode = "SSRT"
         pipeline.config.ssr_enabled = True
         pipeline.apply_config(pipeline.config)
         pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=2.0)
         # resolved/history ping-pong by design, so compare the whole set.
         after = {
-            id(pipeline.amrgi_pass.raw_radiance_tex),
-            id(pipeline.amrgi_pass.resolved_tex),
-            id(pipeline.amrgi_pass.history_tex),
+            id(pipeline.ssrtgi_pass.raw_radiance_tex),
+            id(pipeline.ssrtgi_pass.resolved_tex),
+            id(pipeline.ssrtgi_pass.history_tex),
             id(pipeline.ssr_pass.raw_ssr_tex),
             id(pipeline.ssr_pass.hist_a),
             id(pipeline.ssr_pass.hist_b),
@@ -133,15 +133,15 @@ def main() -> int:
 
         # 3. Temporal / ray-count / resolution changes while enabled.
         for temporal in (True, False, True):
-            pipeline.config.amrgi_temporal_enabled = temporal
+            pipeline.config.ssrtgi_temporal_enabled = temporal
             pipeline.apply_config(pipeline.config)
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=3.0)
         for rays in (1, 2, 4, 8, 16, 32):
-            pipeline.config.amrgi_ray_count = rays
+            pipeline.config.ssrtgi_ray_count = rays
             pipeline.apply_config(pipeline.config)
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=4.0)
         for scale in (0.25, 0.5, 1.0, 0.5):
-            pipeline.config.amrgi_resolution_scale = scale
+            pipeline.config.ssrtgi_resolution_scale = scale
             pipeline.config.ssr_resolution_scale = scale
             pipeline.apply_config(pipeline.config)
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=5.0)

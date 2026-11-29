@@ -35,7 +35,7 @@ from engine.gfx.passes.decal_pass import DecalPass
 from engine.gfx.passes.direct_radiance_pass import DirectRadiancePass
 from engine.gfx.passes.exposure_pass import ExposurePass
 from engine.gfx.passes.fxaa_pass import FXAAPass
-from engine.gfx.passes.amrgi_pass import AMRGIPass
+from engine.gfx.passes.ssrtgi_pass import SSRTGIPass
 from engine.gfx.passes.ibl import IBLPass
 from engine.gfx.passes.motion_blur_pass import MotionBlurPass
 from engine.gfx.passes.particle_pass import ParticleSystemPass
@@ -108,7 +108,7 @@ class RenderPipeline:
         "ao_pass",
         "ssgi_pass",
         "rmgi_pass",
-        "amrgi_pass",
+        "ssrtgi_pass",
         "lights_pass",
         "ssr_pass",
         "ssr_compose_pass",
@@ -374,11 +374,11 @@ class RenderPipeline:
             h,
             resolution_scale=getattr(self.config, "rmgi_resolution_scale", 1.0),
         )
-        self.amrgi_pass = AMRGIPass(
+        self.ssrtgi_pass = SSRTGIPass(
             self.ctx,
             w,
             h,
-            resolution_scale=getattr(self.config, "amrgi_resolution_scale", 0.5),
+            resolution_scale=getattr(self.config, "ssrtgi_resolution_scale", 0.5),
             plan=self._active_ssrt_plan,
         )
         self.lights_pass = ClusteredLightingPass(
@@ -934,8 +934,8 @@ class RenderPipeline:
         # Hard runtime bound on the SSRT denoiser iteration count. Guards
         # against stale saved settings, scripts or direct assignment; the
         # à-trous step widths above 5 (32/64/128) are not production-safe.
-        new_config.amrgi_denoise_iterations = max(
-            0, min(5, int(getattr(new_config, "amrgi_denoise_iterations", 2)))
+        new_config.ssrtgi_denoise_iterations = max(
+            0, min(5, int(getattr(new_config, "ssrtgi_denoise_iterations", 2)))
         )
         self._enforce_aa_exclusivity(new_config)
         self.csm.resize_atlas(new_config.shadow_resolution)
@@ -991,11 +991,11 @@ class RenderPipeline:
                 self.ctx_wrapper.height,
                 getattr(new_config, "rmgi_resolution_scale", 1.0),
             )
-        if self.amrgi_pass is not None:
-            self.amrgi_pass.resize(
+        if self.ssrtgi_pass is not None:
+            self.ssrtgi_pass.resize(
                 self.ctx_wrapper.width,
                 self.ctx_wrapper.height,
-                getattr(new_config, "amrgi_resolution_scale", 0.5),
+                getattr(new_config, "ssrtgi_resolution_scale", 0.5),
             )
         if self.camera_optics_pass is not None:
             self.camera_optics_pass.resize(
@@ -1029,8 +1029,8 @@ class RenderPipeline:
         self._requested_ssrt_plan = requested
         previous = self._active_ssrt_plan
         try:
-            if self.amrgi_pass is not None:
-                self.amrgi_pass.apply_plan(requested)
+            if self.ssrtgi_pass is not None:
+                self.ssrtgi_pass.apply_plan(requested)
             if self.ssr_pass is not None:
                 self.ssr_pass.apply_plan(requested)
             if self.ssrt_refraction_pass is not None:
@@ -1042,8 +1042,8 @@ class RenderPipeline:
             # Roll back to the previous plan so the renderer is never left in a
             # half-transitioned state.
             try:
-                if self.amrgi_pass is not None:
-                    self.amrgi_pass.apply_plan(previous)
+                if self.ssrtgi_pass is not None:
+                    self.ssrtgi_pass.apply_plan(previous)
                 if self.ssr_pass is not None:
                     self.ssr_pass.apply_plan(previous)
                 if self.ssrt_refraction_pass is not None:
@@ -1072,16 +1072,16 @@ class RenderPipeline:
         resources = self._graph_context.resources
         if not plan.diffuse_active:
             for key in (
-                "amrgi_texture",
-                "amrgi_raw_texture",
-                "amrgi_aux_texture",
-                "amrgi_support_texture",
+                "ssrtgi_texture",
+                "ssrtgi_raw_texture",
+                "ssrtgi_aux_texture",
+                "ssrtgi_support_texture",
                 "ssrt_diffuse_visibility_raw",
             ):
                 resources.pop(key, None)
         elif not plan.needs_gi_bundle:
             # Visibility-only: no GI reconstruction output is produced.
-            resources.pop("amrgi_texture", None)
+            resources.pop("ssrtgi_texture", None)
         if not plan.needs_direction:
             resources.pop("ssrt_diffuse_direction_raw", None)
         if not plan.needs_specular_visibility:
@@ -1116,10 +1116,10 @@ class RenderPipeline:
             height,
             getattr(self.config, "rmgi_resolution_scale", 1.0),
         )
-        self.amrgi_pass.resize(
+        self.ssrtgi_pass.resize(
             width,
             height,
-            getattr(self.config, "amrgi_resolution_scale", 0.5),
+            getattr(self.config, "ssrtgi_resolution_scale", 0.5),
         )
         self.ssr_pass.resize(
             width,
@@ -1294,20 +1294,20 @@ class RenderPipeline:
         rc_tex = ctx.resources.get("rmgi_texture", self.rmgi_pass.black_fallback)
         rc_tex.use(location=15)
 
-        amrgi_tex = ctx.resources.get("amrgi_texture", self.amrgi_pass.black_fallback)
-        amrgi_tex.use(location=19)
-        amrgi_raw_tex = ctx.resources.get("amrgi_raw_texture", self.amrgi_pass.black_fallback)
-        amrgi_raw_tex.use(location=20)
-        amrgi_aux_tex = ctx.resources.get("amrgi_aux_texture", self.amrgi_pass.black_fallback)
-        amrgi_aux_tex.use(location=21)
+        ssrtgi_tex = ctx.resources.get("ssrtgi_texture", self.ssrtgi_pass.black_fallback)
+        ssrtgi_tex.use(location=19)
+        ssrtgi_raw_tex = ctx.resources.get("ssrtgi_raw_texture", self.ssrtgi_pass.black_fallback)
+        ssrtgi_raw_tex.use(location=20)
+        ssrtgi_aux_tex = ctx.resources.get("ssrtgi_aux_texture", self.ssrtgi_pass.black_fallback)
+        ssrtgi_aux_tex.use(location=21)
         # Shared local-diffuse visibility (Stage 3) for SSRT AO debug views.
-        ssrt_vis_tex = ctx.resources.get("ssrt_diffuse_visibility_raw", self.amrgi_pass.black_fallback)
+        ssrt_vis_tex = ctx.resources.get("ssrt_diffuse_visibility_raw", self.ssrtgi_pass.black_fallback)
         ssrt_vis_tex.use(location=22)
         # Stage 8.3: current-frame SSRT-GI sample support (debug view 32).
-        amrgi_support_tex = ctx.resources.get("amrgi_support_texture", self.amrgi_pass.black_fallback)
-        amrgi_support_tex.use(location=23)
+        ssrtgi_support_tex = ctx.resources.get("ssrtgi_support_texture", self.ssrtgi_pass.black_fallback)
+        ssrtgi_support_tex.use(location=23)
         # Stage 12.1: bent/open diffuse direction (debug view 33).
-        ssrt_dir_tex = ctx.resources.get("ssrt_diffuse_direction_raw", self.amrgi_pass.black_fallback)
+        ssrt_dir_tex = ctx.resources.get("ssrt_diffuse_direction_raw", self.ssrtgi_pass.black_fallback)
         ssrt_dir_tex.use(location=24)
         # Stage 12.3: short-range specular visibility (debug view 34).
         # A missing resource means "no occlusion evidence" -> white (open).
@@ -1394,7 +1394,7 @@ class RenderPipeline:
             gi_enum_val = 1
         elif self.config.gi_mode == "RMGI":
             gi_enum_val = 4
-        elif self.config.gi_mode == "AMRGI":
+        elif self.config.gi_mode == "SSRTGI":
             gi_enum_val = 5
         if self._u_gi_enabled is not None:
             self._u_gi_enabled.value = gi_enum_val
@@ -1908,7 +1908,7 @@ class RenderPipeline:
         # ---- PASS 5: Global Illumination (Mutually Exclusive: SSGI vs RMGI) ----
         # `base_hdr` is the previous frame's composed HDR (or albedo fallback).
         # It is only a fallback source for GI passes that sample scene colour;
-        # AMRGI samples `direct_radiance_texture` instead. The key is renamed
+        # SSRTGI samples `direct_radiance_texture` instead. The key is renamed
         # from the ambiguous `scene_color` to make its semantics explicit.
         ctx.resources["base_hdr"] = (
             getattr(self.post_process, "hdr_texture", None) or self.g_buffer.albedo_roughness_texture
@@ -1940,47 +1940,47 @@ class RenderPipeline:
         if self.config.gi_mode == "RMGI":
             ctx.resources["prev_view"] = self._prev_view_mat
             self.ssgi_pass.invalidate_history()
-            self.amrgi_pass.invalidate_history()
+            self.ssrtgi_pass.invalidate_history()
             with profiler.region("RC total"):
                 self.rmgi_pass.execute(ctx)
         elif self.config.gi_mode == "SSGI":
             self.rmgi_pass.invalidate_history()
-            self.amrgi_pass.invalidate_history()
+            self.ssrtgi_pass.invalidate_history()
             ctx.resources["prev_view"] = self._prev_view_mat
             ctx.resources["prev_jitter"] = self._prev_jitter
             with profiler.region("SSGI total"):
                 self.ssgi_pass.execute(ctx)
-        elif self.config.gi_mode == "AMRGI":
+        elif self.config.gi_mode == "SSRTGI":
             self.rmgi_pass.invalidate_history()
             self.ssgi_pass.invalidate_history()
             ctx.resources["prev_view"] = self._prev_view_mat
             ctx.resources["prev_jitter"] = self._prev_jitter
-            with profiler.region("AMRGI total"):
-                self.amrgi_pass.execute(ctx)
+            with profiler.region("SSRTGI total"):
+                self.ssrtgi_pass.execute(ctx)
         else:
             self.rmgi_pass.invalidate_history()
             self.ssgi_pass.invalidate_history()
-            self.amrgi_pass.invalidate_history()
+            self.ssrtgi_pass.invalidate_history()
 
         # Stage 3.1 / Stage 11: SSRT AO needs the shared diffuse visibility trace
-        # even when AMRGI is not the active GI backend. The AMRGI pass runs a
+        # even when SSRTGI is not the active GI backend. The SSRTGI pass runs a
         # visibility-only trace in that case (no GI reconstruction, no history
-        # advance). When AMRGI is active it already ran above with both outputs.
+        # advance). When SSRTGI is active it already ran above with both outputs.
         #
         # Stage 12 repair: directional AO is an independent consumer that needs
         # the bent direction, which is produced by the SAME shared trace. Gate on
         # the trace capability (not just visibility) so a direction-only plan
         # still runs the trace.
-        if self.config.gi_mode != "AMRGI" and (
+        if self.config.gi_mode != "SSRTGI" and (
             ssrt_plan.has(SSRTCapability.DIFFUSE_VISIBILITY)
             or ssrt_plan.has(SSRTCapability.DIFFUSE_TRACE)
         ):
-            with profiler.region("AMRGI total"):
-                self.amrgi_pass.execute(ctx)
+            with profiler.region("SSRTGI total"):
+                self.ssrtgi_pass.execute(ctx)
 
         # ---- PASS 5.5: Ambient Occlusion (GTAO / SSAO / SSRT) ----
         # Runs after GI so SSRT AO can consume the shared local-diffuse visibility
-        # published by the AMRGI trace. Nothing between here and the deferred
+        # published by the SSRTGI trace. Nothing between here and the deferred
         # resolve consumes `ao_texture`, so this ordering is safe for all modes.
         with profiler.region("AO"):
             self.ao_pass.execute(ctx)
@@ -2300,8 +2300,8 @@ class RenderPipeline:
             gi_pass = self.rmgi_pass
         elif gi_mode == "SSGI":
             gi_pass = self.ssgi_pass
-        elif gi_mode == "AMRGI":
-            gi_pass = self.amrgi_pass
+        elif gi_mode == "SSRTGI":
+            gi_pass = self.ssrtgi_pass
         else:
             gi_pass = None
 
@@ -2327,8 +2327,8 @@ class RenderPipeline:
                 "resolution_scale": float(
                     getattr(cfg, "ssgi_resolution_scale", 1.0)
                     if gi_mode == "SSGI"
-                    else getattr(cfg, "amrgi_resolution_scale", 0.5)
-                    if gi_mode == "AMRGI"
+                    else getattr(cfg, "ssrtgi_resolution_scale", 0.5)
+                    if gi_mode == "SSRTGI"
                     else getattr(cfg, "rmgi_resolution_scale", 1.0)
                 ),
             },
@@ -2380,13 +2380,13 @@ class RenderPipeline:
             "refraction_active": active.refraction_active,
             "shares_diffuse": active.shares_diffuse,
             "diffuse_bundle": getattr(
-                getattr(self, "amrgi_pass", None), "trace_state", SSRTResourceState.ABSENT
+                getattr(self, "ssrtgi_pass", None), "trace_state", SSRTResourceState.ABSENT
             ).value,
             "gi_bundle": getattr(
-                getattr(self, "amrgi_pass", None), "gi_state", SSRTResourceState.ABSENT
+                getattr(self, "ssrtgi_pass", None), "gi_state", SSRTResourceState.ABSENT
             ).value,
             "direction_bundle": getattr(
-                getattr(self, "amrgi_pass", None), "direction_state", SSRTResourceState.ABSENT
+                getattr(self, "ssrtgi_pass", None), "direction_state", SSRTResourceState.ABSENT
             ).value,
             "specular_bundle": getattr(
                 getattr(self, "ssr_pass", None), "resource_state", SSRTResourceState.ABSENT
@@ -2418,7 +2418,7 @@ class RenderPipeline:
         self.ao_pass.destroy()
         self.ssgi_pass.destroy()
         self.rmgi_pass.destroy()
-        self.amrgi_pass.destroy()
+        self.ssrtgi_pass.destroy()
         self.lights_pass.destroy()
         self.ssr_pass.destroy()
         self.ssr_compose_pass.destroy()

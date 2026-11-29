@@ -19,11 +19,11 @@ MEASURED = 120
 
 MODES = [
     ("all off", "OFF", "OFF", False),
-    ("GI only", "AMRGI", "OFF", False),
+    ("GI only", "SSRTGI", "OFF", False),
     ("AO only", "OFF", "SSRT", False),
     ("SSR only", "OFF", "OFF", True),
-    ("GI + AO", "AMRGI", "SSRT", False),
-    ("GI + AO + SSR", "AMRGI", "SSRT", True),
+    ("GI + AO", "SSRTGI", "SSRT", False),
+    ("GI + AO + SSR", "SSRTGI", "SSRT", True),
 ]
 
 
@@ -40,9 +40,9 @@ def _cfg(gi: str, ao: str, ssr: bool) -> RenderConfig:
     cfg.gi_mode = gi
     cfg.ao_mode = ao
     cfg.ssr_enabled = ssr
-    cfg.amrgi_ray_count = 4
-    cfg.amrgi_denoise_iterations = 2
-    cfg.amrgi_resolution_scale = 0.5
+    cfg.ssrtgi_ray_count = 4
+    cfg.ssrtgi_denoise_iterations = 2
+    cfg.ssrtgi_resolution_scale = 0.5
     cfg.ssr_resolution_scale = 1.0
     return cfg
 
@@ -77,8 +77,8 @@ def main() -> int:
                 f"{label:16s} {median:10.3f} {p95:8.3f}  "
                 f"diffuse={plan.diffuse_active!s:5s} specular={plan.specular_active!s:5s} "
                 f"shared={plan.shares_diffuse!s:5s} "
-                f"trace={pipeline.amrgi_pass.trace_state.value:6s} "
-                f"gi={pipeline.amrgi_pass.gi_state.value:6s} "
+                f"trace={pipeline.ssrtgi_pass.trace_state.value:6s} "
+                f"gi={pipeline.ssrtgi_pass.gi_state.value:6s} "
                 f"spec={pipeline.ssr_pass.resource_state.value}"
             )
         finally:

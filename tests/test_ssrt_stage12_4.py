@@ -147,5 +147,5 @@ class TestRoughnessFiltering:
         from engine.gfx.passes.ssr_pass import SSRPass
         import inspect
         src = inspect.getsource(SSRPass)
-        assert "amrgi_denoise" not in src
+        assert "ssrtgi_denoise" not in src
         assert "lone_reject" not in src

@@ -32,7 +32,7 @@ def _pipeline(render_ctx, **kwargs):
 
 class TestDirectionRequirementResolution:
     def test_gi_only_does_not_request_direction(self):
-        plan = resolve_ssrt_plan(_cfg(gi="AMRGI"))
+        plan = resolve_ssrt_plan(_cfg(gi="SSRTGI"))
         assert not plan.has(SSRTCapability.DIFFUSE_DIRECTION)
         assert not plan.needs_direction
 
@@ -42,7 +42,7 @@ class TestDirectionRequirementResolution:
         assert not plan.needs_direction
 
     def test_gi_plus_ao_does_not_request_direction(self):
-        plan = resolve_ssrt_plan(_cfg(gi="AMRGI", ao="SSRT"))
+        plan = resolve_ssrt_plan(_cfg(gi="SSRTGI", ao="SSRT"))
         assert not plan.needs_direction
 
     def test_directional_ao_requests_direction(self):
@@ -74,11 +74,11 @@ class TestDirectionResourceLifecycle:
         yield ctx
 
     def test_absent_when_unused(self, render_ctx: RenderContext):
-        pipeline = _pipeline(render_ctx, gi="AMRGI", ao="SSRT")
+        pipeline = _pipeline(render_ctx, gi="SSRTGI", ao="SSRT")
         try:
             pipeline.apply_config(pipeline.config)
-            assert pipeline.amrgi_pass.direction_state is SSRTResourceState.ABSENT
-            assert pipeline.amrgi_pass.direction_tex is None
+            assert pipeline.ssrtgi_pass.direction_state is SSRTResourceState.ABSENT
+            assert pipeline.ssrtgi_pass.direction_tex is None
             assert "ssrt_diffuse_direction_raw" not in pipeline._graph_context.resources
         finally:
             pipeline.destroy()
@@ -87,10 +87,10 @@ class TestDirectionResourceLifecycle:
         pipeline = _pipeline(render_ctx, ao="SSRT", directional=True)
         try:
             pipeline.apply_config(pipeline.config)
-            assert pipeline.amrgi_pass.direction_state is SSRTResourceState.ACTIVE
-            assert pipeline.amrgi_pass.direction_tex is not None
-            assert pipeline.amrgi_pass.direction_tex.size == (
-                pipeline.amrgi_pass.width, pipeline.amrgi_pass.height
+            assert pipeline.ssrtgi_pass.direction_state is SSRTResourceState.ACTIVE
+            assert pipeline.ssrtgi_pass.direction_tex is not None
+            assert pipeline.ssrtgi_pass.direction_tex.size == (
+                pipeline.ssrtgi_pass.width, pipeline.ssrtgi_pass.height
             )
         finally:
             pipeline.destroy()
@@ -99,26 +99,26 @@ class TestDirectionResourceLifecycle:
         pipeline = _pipeline(render_ctx, ao="SSRT", directional=True)
         try:
             pipeline.apply_config(pipeline.config)
-            first = pipeline.amrgi_pass.direction_tex
+            first = pipeline.ssrtgi_pass.direction_tex
 
             pipeline.config.ssrt_ao_directional = False
             pipeline.apply_config(pipeline.config)
-            assert pipeline.amrgi_pass.direction_state is SSRTResourceState.READY
-            assert pipeline.amrgi_pass.direction_tex is first
+            assert pipeline.ssrtgi_pass.direction_state is SSRTResourceState.READY
+            assert pipeline.ssrtgi_pass.direction_tex is first
 
             pipeline.config.ssrt_ao_directional = True
             pipeline.apply_config(pipeline.config)
-            assert pipeline.amrgi_pass.direction_state is SSRTResourceState.ACTIVE
-            assert pipeline.amrgi_pass.direction_tex is first
+            assert pipeline.ssrtgi_pass.direction_state is SSRTResourceState.ACTIVE
+            assert pipeline.ssrtgi_pass.direction_tex is first
         finally:
             pipeline.destroy()
 
     def test_resize_skips_absent_direction(self, render_ctx: RenderContext):
-        pipeline = _pipeline(render_ctx, gi="AMRGI")
+        pipeline = _pipeline(render_ctx, gi="SSRTGI")
         try:
             pipeline.apply_config(pipeline.config)
             pipeline.resize(640, 480)
-            assert pipeline.amrgi_pass.direction_tex is None
+            assert pipeline.ssrtgi_pass.direction_tex is None
         finally:
             pipeline.destroy()
 
@@ -127,8 +127,8 @@ class TestDirectionResourceLifecycle:
         try:
             pipeline.apply_config(pipeline.config)
             pipeline.resize(640, 480)
-            assert pipeline.amrgi_pass.direction_tex.size == (
-                pipeline.amrgi_pass.width, pipeline.amrgi_pass.height
+            assert pipeline.ssrtgi_pass.direction_tex.size == (
+                pipeline.ssrtgi_pass.width, pipeline.ssrtgi_pass.height
             )
         finally:
             pipeline.destroy()
@@ -137,7 +137,7 @@ class TestDirectionResourceLifecycle:
 class TestDirectionNoExtraRays:
     def test_shader_derives_direction_from_same_loop(self):
         from engine.gfx.shader_utils import load_shader
-        src = load_shader("amrgi_trace.comp")
+        src = load_shader("ssrtgi_trace.comp")
         # The direction accumulation lives inside the existing ray loop.
         loop_start = src.index("for (int r = 0; r < rayCount; ++r)")
         dir_accum = src.index("dirSum += rdir * openW;")
@@ -149,19 +149,19 @@ class TestDirectionNoExtraRays:
 
     def test_direction_gated_by_request_flag(self):
         from engine.gfx.shader_utils import load_shader
-        src = load_shader("amrgi_trace.comp")
+        src = load_shader("ssrtgi_trace.comp")
         assert "u_DirectionRequested" in src
         assert "if (wantDirection)" in src
 
     def test_neutral_fallback_is_geometric_normal(self):
         from engine.gfx.shader_utils import load_shader
-        src = load_shader("amrgi_trace.comp")
+        src = load_shader("ssrtgi_trace.comp")
         assert "vec3 bentDir = normalView;" in src
         assert "if (dot(bentDir, normalView) < 0.0) bentDir = normalView;" in src
 
     def test_octahedral_encoding_used(self):
         from engine.gfx.shader_utils import load_shader
-        src = load_shader("amrgi_trace.comp")
+        src = load_shader("ssrtgi_trace.comp")
         assert "OctahedralEncode(bentDir)" in src
 
 
@@ -188,14 +188,14 @@ class TestExistingVisualsUnchanged:
 
     def test_gi_only_renders_without_direction(self, render_ctx: RenderContext):
         from engine.core.ecs import EntityManager
-        pipeline = _pipeline(render_ctx, gi="AMRGI")
+        pipeline = _pipeline(render_ctx, gi="SSRTGI")
         try:
             pipeline.apply_config(pipeline.config)
             ecs = EntityManager(max_entities=5)
             ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.1)
-            assert pipeline.amrgi_pass.active_backend == "ADAPTIVE"
-            assert pipeline.amrgi_pass.direction_tex is None
+            assert pipeline.ssrtgi_pass.active_backend == "ADAPTIVE"
+            assert pipeline.ssrtgi_pass.direction_tex is None
         finally:
             pipeline.destroy()
 

@@ -39,9 +39,9 @@ def _cfg(**kw) -> RenderConfig:
     cfg.ssrt_ao_directional = kw.get("directional", False)
     cfg.ssrt_specular_occlusion = kw.get("spec_occ", False)
     cfg.ssrt_refraction = kw.get("refraction", False)
-    cfg.amrgi_ray_count = 4
-    cfg.amrgi_denoise_iterations = 2
-    cfg.amrgi_resolution_scale = 0.5
+    cfg.ssrtgi_ray_count = 4
+    cfg.ssrtgi_denoise_iterations = 2
+    cfg.ssrtgi_resolution_scale = 0.5
     return cfg
 
 
@@ -67,14 +67,14 @@ def main() -> int:
     # Each row: (label, base kwargs, feature kwargs)
     rows = [
         ("baseline (all off)", dict(), dict()),
-        ("GI only", dict(), dict(gi="AMRGI")),
-        ("GI + bent direction (dirAO)", dict(gi="AMRGI"), dict(gi="AMRGI", ao="SSRT", directional=True)),
+        ("GI only", dict(), dict(gi="SSRTGI")),
+        ("GI + bent direction (dirAO)", dict(gi="SSRTGI"), dict(gi="SSRTGI", ao="SSRT", directional=True)),
         ("SSR only", dict(), dict(ssr=True)),
         ("SSR + specular occlusion", dict(ssr=True), dict(ssr=True, spec_occ=True)),
         ("refraction only", dict(), dict(refraction=True)),
-        ("GI + AO + SSR", dict(), dict(gi="AMRGI", ao="SSRT", ssr=True)),
+        ("GI + AO + SSR", dict(), dict(gi="SSRTGI", ao="SSRT", ssr=True)),
         ("full Stage 12", dict(), dict(
-            gi="AMRGI", ao="SSRT", ssr=True, directional=True,
+            gi="SSRTGI", ao="SSRT", ssr=True, directional=True,
             spec_occ=True, refraction=True,
         )),
     ]
@@ -96,7 +96,7 @@ def main() -> int:
     # Disable-again check: enabling then disabling must return to baseline.
     print("\nDisable-again verification (feature ON -> OFF):")
     for label, kw in (
-        ("bent direction", dict(gi="AMRGI", ao="SSRT", directional=True)),
+        ("bent direction", dict(gi="SSRTGI", ao="SSRT", directional=True)),
         ("specular occlusion", dict(ssr=True, spec_occ=True)),
         ("refraction", dict(refraction=True)),
     ):

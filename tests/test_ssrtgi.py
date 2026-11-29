@@ -1,4 +1,4 @@
-"""Tests for Adaptive Multi-Range Global Illumination (AMRGI).
+"""Tests for Adaptive Multi-Range Global Illumination (SSRTGI).
 
 Covers mode selection, mutual exclusivity, resource lifecycle, resize, history
 reset, fallback, half-resolution odd sizes, deterministic scheduling, temporal
@@ -13,7 +13,7 @@ import pytest
 
 from engine.core.ecs import EntityManager
 from engine.gfx.context import RenderContext
-from engine.gfx.passes.amrgi_pass import AMRGIPass
+from engine.gfx.passes.ssrtgi_pass import SSRTGIPass
 from engine.gfx.pipeline import RenderPipeline
 from engine.gfx.quality_presets import GIMode, GraphicsQuality, get_quality_preset
 from engine.gfx.shader_utils import load_shader
@@ -31,9 +31,9 @@ def render_ctx():
     ctx.destroy()
 
 
-class TestAMRGIPassLifecycle:
+class TestSSRTGIPassLifecycle:
     def test_half_resolution_default(self, render_ctx: RenderContext):
-        p = AMRGIPass(render_ctx.ctx, width=320, height=240)
+        p = SSRTGIPass(render_ctx.ctx, width=320, height=240)
         assert p.full_width == 320 and p.full_height == 240
         assert p.width == 160 and p.height == 120  # half-res trace domain
         assert p.raw_radiance_tex.size == (160, 120)
@@ -43,7 +43,7 @@ class TestAMRGIPassLifecycle:
         p.destroy()
 
     def test_odd_resolution_half(self, render_ctx: RenderContext):
-        p = AMRGIPass(render_ctx.ctx, width=321, height=241)
+        p = SSRTGIPass(render_ctx.ctx, width=321, height=241)
         # Half of an odd resolution must still be a valid positive domain.
         assert p.width == max(int(round(321 * 0.5)), 1)
         assert p.height == max(int(round(241 * 0.5)), 1)
@@ -52,7 +52,7 @@ class TestAMRGIPassLifecycle:
         p.destroy()
 
     def test_resize_and_history_reset(self, render_ctx: RenderContext):
-        p = AMRGIPass(render_ctx.ctx, width=320, height=240)
+        p = SSRTGIPass(render_ctx.ctx, width=320, height=240)
         p._first_frame = False
         p.resize(640, 480)
         assert p.full_width == 640 and p.full_height == 480
@@ -62,31 +62,31 @@ class TestAMRGIPassLifecycle:
         p.destroy()
 
     def test_invalidate_history(self, render_ctx: RenderContext):
-        p = AMRGIPass(render_ctx.ctx, width=320, height=240)
+        p = SSRTGIPass(render_ctx.ctx, width=320, height=240)
         p._first_frame = False
         p.invalidate_history()
         assert p._first_frame is True
         p.destroy()
 
 
-class TestAMRGIIntegration:
+class TestSSRTGIIntegration:
     def test_mode_selection_and_exclusivity(self, render_ctx: RenderContext):
         pipeline = RenderPipeline(render_ctx)
         try:
             ecs = EntityManager(max_entities=10)
             _scene(ecs)
-            pipeline.config.gi_mode = "AMRGI"
+            pipeline.config.gi_mode = "SSRTGI"
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.016)
             assert pipeline._u_gi_enabled.value == 5
-            assert pipeline.amrgi_pass._first_frame is False
-            # SSGI/RMGI histories must be invalidated while AMRGI runs.
+            assert pipeline.ssrtgi_pass._first_frame is False
+            # SSGI/RMGI histories must be invalidated while SSRTGI runs.
             assert pipeline.ssgi_pass._first_frame is True
             assert pipeline.rmgi_pass._first_frame is True
 
             pipeline.config.gi_mode = "SSGI"
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.032)
             assert pipeline._u_gi_enabled.value == 1
-            assert pipeline.amrgi_pass._first_frame is True
+            assert pipeline.ssrtgi_pass._first_frame is True
 
             pipeline.config.gi_mode = "OFF"
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.048)
@@ -99,23 +99,23 @@ class TestAMRGIIntegration:
         try:
             ecs = EntityManager(max_entities=10)
             _scene(ecs)
-            pipeline.config.gi_mode = "AMRGI"
+            pipeline.config.gi_mode = "SSRTGI"
             for i in range(4):
                 pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.016 * (i + 1))
-            data = np.frombuffer(pipeline.amrgi_pass.history_tex.read(), dtype=np.float16).reshape(240, 320, 4)
+            data = np.frombuffer(pipeline.ssrtgi_pass.history_tex.read(), dtype=np.float16).reshape(240, 320, 4)
             assert np.all(np.isfinite(data))
             assert float(data[..., :3].max()) > 0.0
         finally:
             pipeline.destroy()
 
-    def test_feature_state_reports_amrgi(self, render_ctx: RenderContext):
+    def test_feature_state_reports_ssrtgi(self, render_ctx: RenderContext):
         pipeline = RenderPipeline(render_ctx)
         try:
-            pipeline.config.gi_mode = "AMRGI"
-            pipeline.config.amrgi_resolution_scale = 0.5
+            pipeline.config.gi_mode = "SSRTGI"
+            pipeline.config.ssrtgi_resolution_scale = 0.5
             state = pipeline.feature_state()
-            assert state["gi"]["requested_mode"] == "AMRGI"
-            assert state["gi"]["active_mode"] == "AMRGI"
+            assert state["gi"]["requested_mode"] == "SSRTGI"
+            assert state["gi"]["active_mode"] == "SSRTGI"
             assert state["gi"]["resolution_scale"] == pytest.approx(0.5)
         finally:
             pipeline.destroy()
@@ -127,47 +127,47 @@ class TestAMRGIIntegration:
             _scene(ecs)
             pipeline.config.gi_mode = "OFF"
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.016)
-            assert pipeline.amrgi_pass._first_frame is True
+            assert pipeline.ssrtgi_pass._first_frame is True
         finally:
             pipeline.destroy()
 
 
-class TestAMRGIShaderContracts:
+class TestSSRTGIShaderContracts:
     def test_trace_uses_direct_radiance(self):
-        src = load_shader("amrgi_trace.comp")
+        src = load_shader("ssrtgi_trace.comp")
         assert "u_DirectRadiance" in src
         # Must not use RMGI's analytic sun/ambient model as the primary estimator.
         assert "SurfaceRadiance" not in src
 
     def test_continuous_ranges_no_restart(self):
-        src = load_shader("amrgi_trace.comp")
+        src = load_shader("ssrtgi_trace.comp")
         # The same ray is continued: the shared linear tracer is called with a
         # shared origin/dir across near -> mid -> far.
         assert "SSRT_TraceLinear" in src
         assert "u_NearEnd" in src and "u_MidEnd" in src and "u_FarEnd" in src
 
     def test_reconstruct_has_temporal_and_upscale(self):
-        src = load_shader("amrgi_reconstruct.comp")
+        src = load_shader("ssrtgi_reconstruct.comp")
         assert "u_HistoryRadiance" in src
         assert "u_MotionVectors" in src
         assert "u_HalfResolution" in src  # edge-aware upscale from half-res
 
     def test_composition_convention(self):
         src = load_shader("deferred_resolve.frag")
-        assert "u_AMRGITexture" in src
-        assert "amrgi_diffuse" in src
+        assert "u_SSRTGITexture" in src
+        assert "ssrtgi_diffuse" in src
 
     def test_composition_applies_receiver_brdf_once(self):
         src = load_shader("deferred_resolve.frag")
         # The trace already returns a cosine-weighted mean of incoming radiance
         # (irradiance/PI). Cosine-weighted sampling cancels cos/pdf, so the
         # receiver BRDF is albedo only -- a second /PI would darken by PI.
-        assert "amrgi_sample.rgb, vec3(0.0), vec3(30.0)) * albedo * (1.0 - metallic)" in src
-        assert "amrgi_sample.rgb * (albedo / PI)" not in src
-        assert "amrgi_sample.rgb * albedo / PI" not in src
+        assert "ssrtgi_sample.rgb, vec3(0.0), vec3(30.0)) * albedo * (1.0 - metallic)" in src
+        assert "ssrtgi_sample.rgb * (albedo / PI)" not in src
+        assert "ssrtgi_sample.rgb * albedo / PI" not in src
 
     def test_firefly_knee_is_identity_below_threshold(self):
-        src = load_shader("amrgi_trace.comp")
+        src = load_shader("ssrtgi_trace.comp")
         # Firefly control must be a soft knee that leaves ordinary radiance
         # untouched; an unconditional 1/(1+lum*k) compresses every sample.
         assert "if (lum > u_RadianceClamp) L *= u_RadianceClamp / lum;" in src
@@ -175,21 +175,21 @@ class TestAMRGIShaderContracts:
 
     def test_diagnostic_views_present(self):
         src = load_shader("deferred_resolve.frag")
-        # AMRGI diagnostic debug views (25-29) must exist.
+        # SSRTGI diagnostic debug views (25-29) must exist.
         for mode in ("== 25", "== 26", "== 27", "== 28", "== 29"):
             assert mode in src
-        assert "u_AMRGIRawTexture" in src
-        assert "u_AMRGIAuxTexture" in src
+        assert "u_SSRTGIRawTexture" in src
+        assert "u_SSRTGIAuxTexture" in src
 
     def test_ray_generator_uses_two_independent_values(self):
-        src = load_shader("amrgi_trace.comp")
+        src = load_shader("ssrtgi_trace.comp")
         # The cosine hemisphere must take two independent low-discrepancy inputs,
         # not derive both phi and cosTheta from one scalar (1D spiral bug).
         assert "CosineHemisphereRay(vec3 n, float u1, float u2)" in src
 
     def test_seed_uses_decorrelated_integer_hash(self):
-        src = load_shader("amrgi_trace.comp")
-        # AMRGI-5.1: the smooth gradient hash produced a visible checkerboard
+        src = load_shader("ssrtgi_trace.comp")
+        # SSRTGI-5.1: the smooth gradient hash produced a visible checkerboard
         # (corr(rot,rot2) = -0.41, spatial autocorr lag1 = -0.5). Seeds must come
         # from an independent integer hash per (pixel, frame, dimension). The
         # hash now lives in the shared SSRT common layer (SSRT_HashUint/Hash01).
@@ -202,72 +202,72 @@ class TestAMRGIShaderContracts:
         assert "fract(noise * 1.32471795724" not in src
 
     def test_seed_depends_on_pixel_frame_and_dimension(self):
-        src = load_shader("amrgi_trace.comp")
+        src = load_shader("ssrtgi_trace.comp")
         # rot and rot2 must differ only in the dimension term, so they are
         # independent but both vary with pixel and frame.
         assert "frameU * 2u + 0u" in src and "frameU * 2u + 1u" in src
         assert "uint(pixel.x)" in src and "uint(pixel.y)" in src
 
     def test_thickness_scales_with_step(self):
-        src = load_shader("amrgi_trace.comp")
+        src = load_shader("ssrtgi_trace.comp")
         # Thickness must cover the inter-sample gap so coarse steps cannot skip
         # surfaces. The equation now lives in the shared tracer and is selected
-        # by the AMRGI trace config (step_len * 1.35, capped at 1.5).
+        # by the SSRTGI trace config (step_len * 1.35, capped at 1.5).
         assert "traceCfg.thicknessStepScale  = 1.35;" in src
         assert "traceCfg.thicknessStepCap    = 1.5;" in src
         tracer = load_shader("shaders/common/ssrt/ssrt_trace.glsl")
         assert "step_len * cfg.thicknessStepScale" in tracer
 
     def test_spatial_excludes_misses(self):
-        src = load_shader("amrgi_reconstruct.comp")
+        src = load_shader("ssrtgi_reconstruct.comp")
         # Miss samples (confidence <= 0) must not dilute the spatial denominator.
         assert "s.a <= 1e-4" in src
 
 
-class TestAMRGITemporalStability:
-    """AMRGI-5: explicit sample state + history-length running mean."""
+class TestSSRTGITemporalStability:
+    """SSRTGI-5: explicit sample state + history-length running mean."""
 
     def test_trace_encodes_sample_state(self):
-        src = load_shader("amrgi_trace.comp")
+        src = load_shader("ssrtgi_trace.comp")
         # A miss must be distinguishable from "no information this frame".
         assert "stateAlpha" in src
         assert "0.5 + 0.5 * newStreak" in src
 
     def test_reconstruct_reads_aux_state(self):
-        src = load_shader("amrgi_reconstruct.comp")
+        src = load_shader("ssrtgi_reconstruct.comp")
         assert "u_AuxState" in src
         assert "currentHit" in src
         assert "missStreak" in src
 
     def test_miss_is_not_treated_as_black(self):
-        src = load_shader("amrgi_reconstruct.comp")
+        src = load_shader("ssrtgi_reconstruct.comp")
         # On an evaluated miss with valid history the estimate is preserved, not
         # blended toward zero.
         assert "current = historyRGB;" in src
         assert "newLen = prevLen;" in src
 
     def test_history_length_running_mean(self):
-        src = load_shader("amrgi_reconstruct.comp")
+        src = load_shader("ssrtgi_reconstruct.comp")
         # alpha = 1/length, not a fixed EMA.
         assert "1.0 / max(newLen, 1.0)" in src
         assert "u_MaxHistory" in src
         assert "u_OutputLength" in src
 
     def test_history_length_reset_on_reject(self):
-        src = load_shader("amrgi_reconstruct.comp")
+        src = load_shader("ssrtgi_reconstruct.comp")
         # No usable history -> restart accumulation at length 1.
         assert "newLen = 1.0;" in src
 
     def test_geometry_rejection_present(self):
-        src = load_shader("amrgi_reconstruct.comp")
+        src = load_shader("ssrtgi_reconstruct.comp")
         # Depth + motion + surface-ID must all gate history acceptance.
         assert "depthConf" in src
         assert "motionConf" in src
         assert "geomConf > 0.5" in src
 
     def test_depth_compared_against_nearest_gbuffer(self):
-        src = load_shader("amrgi_reconstruct.comp")
-        # AMRGI-5.2: history.a is the bilinearly-filtered resolved depth, which is
+        src = load_shader("ssrtgi_reconstruct.comp")
+        # SSRTGI-5.2: history.a is the bilinearly-filtered resolved depth, which is
         # meaningless across a depth edge and caused spurious intermittent
         # rejection. The comparison must use the NEAREST G-buffer depth at the
         # reprojected location instead.
@@ -277,7 +277,7 @@ class TestAMRGITemporalStability:
         assert "abs(history.a - expectedPrevDepth)" not in src
 
     def test_length_texture_lifecycle(self, render_ctx: RenderContext):
-        p = AMRGIPass(render_ctx.ctx, width=320, height=240)
+        p = SSRTGIPass(render_ctx.ctx, width=320, height=240)
         try:
             assert p.length_tex.size == (320, 240)
             assert p.prev_length_tex.size == (320, 240)
@@ -292,13 +292,13 @@ class TestAMRGITemporalStability:
         try:
             ecs = EntityManager(max_entities=10)
             _scene(ecs)
-            pipeline.config.gi_mode = "AMRGI"
-            pipeline.config.amrgi_max_history = 32.0
+            pipeline.config.gi_mode = "SSRTGI"
+            pipeline.config.ssrtgi_max_history = 32.0
             pipeline.apply_config(pipeline.config)
             means = []
             for i in range(60):
                 pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.016 * (i + 1))
-                d = np.frombuffer(pipeline.amrgi_pass.history_tex.read(), dtype=np.float16).reshape(240, 320, 4)
+                d = np.frombuffer(pipeline.ssrtgi_pass.history_tex.read(), dtype=np.float16).reshape(240, 320, 4)
                 means.append(float(d[..., :3].mean()))
             early = np.std(means[5:20])
             late = np.std(means[40:60])
@@ -311,11 +311,11 @@ class TestAMRGITemporalStability:
         try:
             ecs = EntityManager(max_entities=10)
             _scene(ecs)
-            pipeline.config.gi_mode = "AMRGI"
+            pipeline.config.gi_mode = "SSRTGI"
             pipeline.apply_config(pipeline.config)
             for i in range(20):
                 pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.016 * (i + 1))
-            d = np.frombuffer(pipeline.amrgi_pass.history_tex.read(), dtype=np.float16).reshape(240, 320, 4)
+            d = np.frombuffer(pipeline.ssrtgi_pass.history_tex.read(), dtype=np.float16).reshape(240, 320, 4)
             assert np.all(np.isfinite(d))
         finally:
             pipeline.destroy()
@@ -325,37 +325,37 @@ class TestAMRGITemporalStability:
         try:
             ecs = EntityManager(max_entities=10)
             _scene(ecs)
-            pipeline.config.gi_mode = "AMRGI"
-            pipeline.config.amrgi_max_history = 8.0
+            pipeline.config.gi_mode = "SSRTGI"
+            pipeline.config.ssrtgi_max_history = 8.0
             pipeline.apply_config(pipeline.config)
             for i in range(40):
                 pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.016 * (i + 1))
-            ln = np.frombuffer(pipeline.amrgi_pass.prev_length_tex.read(), dtype=np.float16).reshape(240, 320, 4)
+            ln = np.frombuffer(pipeline.ssrtgi_pass.prev_length_tex.read(), dtype=np.float16).reshape(240, 320, 4)
             assert float(ln[..., 0].max()) <= 8.0 + 1e-3
         finally:
             pipeline.destroy()
 
 
-class TestAMRGIPresets:
-    def test_presets_scale_amrgi(self):
+class TestSSRTGIPresets:
+    def test_presets_scale_ssrtgi(self):
         low = get_quality_preset(GraphicsQuality.LOW)
         cine = get_quality_preset(GraphicsQuality.CINEMATIC)
-        assert low.amrgi_near_steps < cine.amrgi_near_steps
-        assert low.amrgi_far_rate > cine.amrgi_far_rate  # sparser far at low quality
-        assert low.amrgi_resolution_scale == 0.25
-        assert cine.amrgi_resolution_scale == 1.0
-        assert low.amrgi_ray_count < cine.amrgi_ray_count
+        assert low.ssrtgi_near_steps < cine.ssrtgi_near_steps
+        assert low.ssrtgi_far_rate > cine.ssrtgi_far_rate  # sparser far at low quality
+        assert low.ssrtgi_resolution_scale == 0.25
+        assert cine.ssrtgi_resolution_scale == 1.0
+        assert low.ssrtgi_ray_count < cine.ssrtgi_ray_count
 
-    def test_amrgi_not_default(self):
+    def test_ssrtgi_not_default(self):
         for q in (GraphicsQuality.LOW, GraphicsQuality.MEDIUM, GraphicsQuality.HIGH,
                   GraphicsQuality.ULTRA, GraphicsQuality.CINEMATIC):
-            assert get_quality_preset(q).gi_mode != "AMRGI"
+            assert get_quality_preset(q).gi_mode != "SSRTGI"
 
-    def test_gimode_enum_has_amrgi(self):
-        assert GIMode.AMRGI.value == "AMRGI"
+    def test_gimode_enum_has_ssrtgi(self):
+        assert GIMode.SSRTGI.value == "SSRTGI"
 
 
-class TestAMRGIParameterIndependence:
+class TestSSRTGIParameterIndependence:
     """Vary one parameter at a time; verify intended effect and no coupling."""
 
     def _render(self, render_ctx, **overrides):
@@ -363,12 +363,12 @@ class TestAMRGIParameterIndependence:
         try:
             ecs = EntityManager(max_entities=10)
             _scene(ecs)
-            pipeline.config.gi_mode = "AMRGI"
+            pipeline.config.gi_mode = "SSRTGI"
             for k, v in overrides.items():
                 setattr(pipeline.config, k, v)
             for i in range(4):
                 pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.016 * (i + 1))
-            data = np.frombuffer(pipeline.amrgi_pass.history_tex.read(), dtype=np.float16).reshape(240, 320, 4)
+            data = np.frombuffer(pipeline.ssrtgi_pass.history_tex.read(), dtype=np.float16).reshape(240, 320, 4)
             return data
         finally:
             pipeline.destroy()
@@ -379,24 +379,24 @@ class TestAMRGIParameterIndependence:
         try:
             ecs = EntityManager(max_entities=10)
             _scene(ecs)
-            pipeline.config.gi_mode = "AMRGI"
-            pipeline.config.amrgi_ray_count = 1
-            pipeline.config.amrgi_resolution_scale = 0.25
+            pipeline.config.gi_mode = "SSRTGI"
+            pipeline.config.ssrtgi_ray_count = 1
+            pipeline.config.ssrtgi_resolution_scale = 0.25
             pipeline.apply_config(pipeline.config)
-            assert pipeline.amrgi_pass.width == 80
+            assert pipeline.ssrtgi_pass.width == 80
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.016)
-            assert pipeline.amrgi_pass._u_trace["u_RayCount"].value == 1
-            pipeline.config.amrgi_resolution_scale = 1.0
+            assert pipeline.ssrtgi_pass._u_trace["u_RayCount"].value == 1
+            pipeline.config.ssrtgi_resolution_scale = 1.0
             pipeline.apply_config(pipeline.config)
-            assert pipeline.amrgi_pass.width == 320
+            assert pipeline.ssrtgi_pass.width == 320
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.032)
-            assert pipeline.amrgi_pass._u_trace["u_RayCount"].value == 1
+            assert pipeline.ssrtgi_pass._u_trace["u_RayCount"].value == 1
         finally:
             pipeline.destroy()
 
     def test_ray_count_does_not_brighten(self, render_ctx: RenderContext):
-        d1 = self._render(render_ctx, amrgi_ray_count=1)
-        d4 = self._render(render_ctx, amrgi_ray_count=4)
+        d1 = self._render(render_ctx, ssrtgi_ray_count=1)
+        d4 = self._render(render_ctx, ssrtgi_ray_count=4)
         m1 = float(d1[..., :3].mean())
         m4 = float(d4[..., :3].mean())
         # More rays must converge to ~same brightness, not become brighter.
@@ -405,33 +405,33 @@ class TestAMRGIParameterIndependence:
     def test_range_ordering_clamped(self, render_ctx: RenderContext):
         pipeline = RenderPipeline(render_ctx)
         try:
-            pipeline.config.gi_mode = "AMRGI"
+            pipeline.config.gi_mode = "SSRTGI"
             # Deliberately invalid ordering: near > mid > far.
-            pipeline.config.amrgi_near_end = 20.0
-            pipeline.config.amrgi_mid_end = 5.0
-            pipeline.config.amrgi_far_end = 1.0
+            pipeline.config.ssrtgi_near_end = 20.0
+            pipeline.config.ssrtgi_mid_end = 5.0
+            pipeline.config.ssrtgi_far_end = 1.0
             ecs = EntityManager(max_entities=10)
             _scene(ecs)
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.016)
-            u = pipeline.amrgi_pass._u_trace
+            u = pipeline.ssrtgi_pass._u_trace
             assert u["u_NearEnd"].value < u["u_MidEnd"].value < u["u_FarEnd"].value
         finally:
             pipeline.destroy()
 
     def test_intensity_scales_brightness_only(self, render_ctx: RenderContext):
-        d1 = self._render(render_ctx, amrgi_intensity=1.0)
-        d2 = self._render(render_ctx, amrgi_intensity=2.0)
+        d1 = self._render(render_ctx, ssrtgi_intensity=1.0)
+        d2 = self._render(render_ctx, ssrtgi_intensity=2.0)
         m1 = float(d1[..., :3].mean())
         m2 = float(d2[..., :3].mean())
         assert m2 > m1  # intensity raises brightness
 
     def test_all_resolutions_finite(self, render_ctx: RenderContext):
         for scale in (0.25, 0.5, 0.75, 1.0):
-            d = self._render(render_ctx, amrgi_resolution_scale=scale)
+            d = self._render(render_ctx, ssrtgi_resolution_scale=scale)
             assert np.all(np.isfinite(d))
 
-class TestAMRGIRayCountRange:
-    """AMRGI-5.3: debug ray-count control extended to 1..32."""
+class TestSSRTGIRayCountRange:
+    """SSRTGI-5.3: debug ray-count control extended to 1..32."""
 
     SUPPORTED = (1, 2, 4, 8, 12, 16, 24, 32)
 
@@ -440,11 +440,11 @@ class TestAMRGIRayCountRange:
         try:
             ecs = EntityManager(max_entities=10)
             _scene(ecs)
-            pipeline.config.gi_mode = "AMRGI"
-            pipeline.config.amrgi_ray_count = rays
+            pipeline.config.gi_mode = "SSRTGI"
+            pipeline.config.ssrtgi_ray_count = rays
             pipeline.apply_config(pipeline.config)
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.016)
-            return pipeline.amrgi_pass._u_trace["u_RayCount"].value
+            return pipeline.ssrtgi_pass._u_trace["u_RayCount"].value
         finally:
             pipeline.destroy()
 
@@ -456,10 +456,10 @@ class TestAMRGIRayCountRange:
     def test_supported_ray_counts_preserved_in_config(self, render_ctx: RenderContext, rays):
         pipeline = RenderPipeline(render_ctx)
         try:
-            pipeline.config.gi_mode = "AMRGI"
-            pipeline.config.amrgi_ray_count = rays
+            pipeline.config.gi_mode = "SSRTGI"
+            pipeline.config.ssrtgi_ray_count = rays
             pipeline.apply_config(pipeline.config)
-            assert pipeline.config.amrgi_ray_count == rays
+            assert pipeline.config.ssrtgi_ray_count == rays
         finally:
             pipeline.destroy()
 
@@ -468,13 +468,13 @@ class TestAMRGIRayCountRange:
         assert self._render_with(render_ctx, bad) == expected
 
     def test_shader_clamp_is_32(self):
-        src = load_shader("amrgi_trace.comp")
+        src = load_shader("ssrtgi_trace.comp")
         assert "int rayCount = clamp(u_RayCount, 1, 32);" in src
         assert "clamp(u_RayCount, 1, 4)" not in src
 
     def test_pass_clamp_is_32(self):
-        src = open("engine/gfx/passes/amrgi_pass.py", encoding="utf-8").read()
-        assert 'max(1, min(32, int(getattr(cfg, "amrgi_ray_count", 1))))' in src
+        src = open("engine/gfx/passes/ssrtgi_pass.py", encoding="utf-8").read()
+        assert 'max(1, min(32, int(getattr(cfg, "ssrtgi_ray_count", 1))))' in src
 
     def test_debug_slider_range_is_32(self):
         src = open("engine/debug/debug_menu.py", encoding="utf-8").read()
@@ -497,11 +497,11 @@ class TestAMRGIRayCountRange:
         high = get_quality_preset(GraphicsQuality.HIGH)
         ultra = get_quality_preset(GraphicsQuality.ULTRA)
         cine = get_quality_preset(GraphicsQuality.CINEMATIC)
-        assert (low.amrgi_ray_count, med.amrgi_ray_count, high.amrgi_ray_count,
-                ultra.amrgi_ray_count, cine.amrgi_ray_count) == (1, 1, 2, 2, 4)
+        assert (low.ssrtgi_ray_count, med.ssrtgi_ray_count, high.ssrtgi_ray_count,
+                ultra.ssrtgi_ray_count, cine.ssrtgi_ray_count) == (1, 1, 2, 2, 4)
 
     def test_normalization_unchanged(self):
-        src = load_shader("amrgi_trace.comp")
+        src = load_shader("ssrtgi_trace.comp")
         # Estimator must still divide by the launched ray count.
         assert "radiance = radiance / float(rayCount) * u_Intensity;" in src
         assert "confidence = confidence / float(rayCount);" in src

@@ -46,7 +46,7 @@ Debug views of interest (F2 -> G-Buffer Debug):
     SSRT_REFRACTION (36)           screen-space refraction transport
     SSRT_VISIBILITY_RAW (30)       shared local-diffuse visibility
     SSRT_AO (31)                   final SSRT ambient occlusion
-    AMRGI / AMRGI_RAW / ...        GI diagnostics
+    SSRTGI / SSRTGI_RAW / ...        GI diagnostics
 """
 
 from __future__ import annotations
@@ -82,7 +82,7 @@ MATERIALS: dict[str, dict] = {
     "metal_medium": {"color": (0.85, 0.80, 0.70), "roughness": 0.30, "metallic": 1.0},
     # Rough metal — near the SSR roughness cutoff.
     "metal_rough": {"color": (0.70, 0.70, 0.72), "roughness": 0.60, "metallic": 1.0},
-    # Emissive — feeds AMRGI emissive bounce where supported.
+    # Emissive — feeds SSRTGI emissive bounce where supported.
     "emissive": {"color": (1.0, 0.85, 0.55), "roughness": 0.90, "metallic": 0.0, "emissive_intensity": 4.0},
 }
 
@@ -471,7 +471,7 @@ class SSRTFeatureLabOverlay(ProjectModule):
         cam.fov = fov
         cam.mark_dirty()
         # Camera cut: drop stale GI/SSR temporal history so the new view converges.
-        for pass_name in ("ssgi_pass", "rmgi_pass", "amrgi_pass", "ssr_pass"):
+        for pass_name in ("ssgi_pass", "rmgi_pass", "ssrtgi_pass", "ssr_pass"):
             gi_pass = getattr(app.pipeline, pass_name, None)
             if gi_pass is not None and hasattr(gi_pass, "invalidate_history"):
                 gi_pass.invalidate_history()

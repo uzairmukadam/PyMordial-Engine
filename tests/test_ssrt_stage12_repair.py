@@ -80,14 +80,14 @@ class TestBentDirectionPlan:
 
 class TestBentDirectionEncoding:
     def test_direction_texture_is_octahedral_rgba(self):
-        src = load_shader("amrgi_trace.comp")
+        src = load_shader("ssrtgi_trace.comp")
         # RG = octahedral view-space direction, B = support, A = 1.
         assert "OctahedralEncode" in src
 
     def test_direction_raises_ray_count(self):
         """A directional statistic needs more than one ray to be meaningful."""
         src = inspect.getsource(
-            __import__("engine.gfx.passes.amrgi_pass", fromlist=["AMRGIPass"])
+            __import__("engine.gfx.passes.ssrtgi_pass", fromlist=["SSRTGIPass"])
         )
         assert "if direction_requested:" in src
         assert "ray_count = max(ray_count, 8)" in src

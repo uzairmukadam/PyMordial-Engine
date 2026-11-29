@@ -4,7 +4,7 @@
 //  The generic view-space linear ray march shared by every screen-space ray
 //  tracer (diffuse GI, reflections, AO, refraction).
 //  The traversal mathematics, sign conventions and early-exit behaviour are the
-//  same as the original AMRGI ``MarchRange``; effect-specific policies (thickness
+//  same as the original SSRTGI ``MarchRange``; effect-specific policies (thickness
 //  constants, self-hit / backface / orientation rejection, refinement bounds)
 //  are selected through an explicit ``SSRT_TraceConfig`` so each caller can
 //  reproduce its own behaviour exactly.
@@ -33,17 +33,6 @@
 #ifndef SSRT_TRACE_GLSL
 #define SSRT_TRACE_GLSL
 
-// ---- Hit outcome flags (set on SSRT_Hit.flags) -----------------------------
-#define SSRT_HIT_VALID            (1u << 0)  // a valid surface hit was accepted
-#define SSRT_MISS_BACKGROUND      (1u << 1)  // ray only ever saw background
-#define SSRT_MISS_SCREEN_EDGE     (1u << 2)  // ray left the viewport / invalid proj
-#define SSRT_MISS_MAX_DISTANCE    (1u << 3)  // step budget exhausted without a hit
-#define SSRT_REJECT_SELF          (1u << 4)  // last candidate rejected as self-hit
-#define SSRT_REJECT_BACKFACE      (1u << 5)  // last candidate rejected as backface
-#define SSRT_REJECT_PLANE         (1u << 6)  // last candidate rejected by plane test
-#define SSRT_REJECT_CONVEX        (1u << 7)  // last candidate rejected by convex test
-#define SSRT_REJECT_ORIENTATION   (1u << 8)  // last candidate rejected by orientation
-
 // ---- Trace policy flags (set on SSRT_TraceConfig.flags) --------------------
 #define SSRT_TRACE_REJECT_SELF_ID     (1u << 0)  // surface-ID + normal + tangent self-hit
 #define SSRT_TRACE_REJECT_BACKFACE    (1u << 1)  // dot(hitN, -dir) <= 0
@@ -59,10 +48,6 @@ struct SSRT_Hit {
     bool  hit;
     vec2  uv;
     float distance;
-    float confidence;   // 1.0 on a valid hit, 0.0 on a miss (generic validity only;
-                        // effects apply their own edge/distance weighting)
-    int   stepsTaken;   // number of march steps consumed
-    uint  flags;        // SSRT_HIT_VALID or an SSRT_MISS_* / SSRT_REJECT_* reason
 };
 
 // Effect-specific traversal policy. Every field is required by at least one
@@ -102,26 +87,21 @@ SSRT_Hit SSRT_TraceLinear(vec3 origin, vec3 dir, vec2 centerUV, float noise,
     h.hit = false;
     h.uv = vec2(0.0);
     h.distance = 0.0;
-    h.confidence = 0.0;
-    h.stepsTaken = 0;
-    h.flags = SSRT_MISS_MAX_DISTANCE;
 
-    uint lastReject = 0u;
     float span = max(tEnd - tStart, 1e-4);
     float step_len = span / float(max(steps, 1));
     float prevT = tStart;
     for (int s = 0; s < steps; ++s) {
-        h.stepsTaken = s + 1;
         float f = (float(s) + 0.5 + noise) / float(steps);
         float t = tStart + span * f;
         vec3 p = origin + dir * t;
 
-        if (p.z >= cfg.nearClipZ) { lastReject = SSRT_MISS_SCREEN_EDGE; break; } // behind near plane
+        if (p.z >= cfg.nearClipZ) { break; } // behind near plane
 
         vec4 clip = u_Projection * vec4(p, 1.0);
-        if (clip.w <= 1e-5) { lastReject = SSRT_MISS_SCREEN_EDGE; break; }  // invalid projection
+        if (clip.w <= 1e-5) { break; }  // invalid projection
         vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
-        if (!IsUVInBounds(uv)) { lastReject = SSRT_MISS_SCREEN_EDGE; break; } // viewport exit
+        if (!IsUVInBounds(uv)) { break; } // viewport exit
 
         if ((cfg.flags & SSRT_TRACE_SELF_UV_POST_REFINE) == 0u &&
             (distance(uv, centerUV) < cfg.selfUVEpsilon || t < max(tStart, 0.05))) {
@@ -185,18 +165,18 @@ SSRT_Hit SSRT_TraceLinear(vec3 origin, vec3 dir, vec2 centerUV, float noise,
                                abs(hitID - originSurfaceID) < 0.25 &&
                                dot(normalView, hitN) > 0.96 &&
                                tangentDist < max(0.03, candT * 0.02);
-                if (selfHit) { lastReject = SSRT_REJECT_SELF; prevT = t; continue; }
+                if (selfHit) { prevT = t; continue; }
             }
 
             // Backface rejection (diffuse GI).
             if ((cfg.flags & SSRT_TRACE_REJECT_BACKFACE) != 0u) {
-                if (dot(hitN, -dir) <= 0.0) { lastReject = SSRT_REJECT_BACKFACE; prevT = t; continue; }
+                if (dot(hitN, -dir) <= 0.0) { prevT = t; continue; }
             }
 
             // Tangent-plane rejection (reflections): hit must be in front of the
             // origin surface's tangent plane.
             if ((cfg.flags & SSRT_TRACE_REJECT_PLANE) != 0u) {
-                if (planeDist <= cfg.planeThreshold) { lastReject = SSRT_REJECT_PLANE; prevT = t; continue; }
+                if (planeDist <= cfg.planeThreshold) { prevT = t; continue; }
             }
 
             // Convex-surface self-hit rejection (reflections): a ray leaving a
@@ -204,7 +184,7 @@ SSRT_Hit SSRT_TraceLinear(vec3 origin, vec3 dir, vec2 centerUV, float noise,
             if ((cfg.flags & SSRT_TRACE_REJECT_CONVEX) != 0u) {
                 if (dot(normalView, hitN) > cfg.convexNormalDot &&
                     (candT < cfg.convexNearDist || planeDist < cfg.convexPlaneDist)) {
-                    lastReject = SSRT_REJECT_CONVEX; prevT = t; continue;
+                    prevT = t; continue;
                 }
             }
 
@@ -212,7 +192,7 @@ SSRT_Hit SSRT_TraceLinear(vec3 origin, vec3 dir, vec2 centerUV, float noise,
             // front-facing surface.
             if ((cfg.flags & SSRT_TRACE_REJECT_ORIENTATION) != 0u) {
                 if (dot(dir, hitN) > cfg.orientationThreshold) {
-                    lastReject = SSRT_REJECT_ORIENTATION; prevT = t; continue;
+                    prevT = t; continue;
                 }
             }
 
@@ -220,7 +200,7 @@ SSRT_Hit SSRT_TraceLinear(vec3 origin, vec3 dir, vec2 centerUV, float noise,
             // refined hit must not land on the origin pixel or too near the eye.
             if (refineFirst) {
                 if (distance(candUV, centerUV) < cfg.selfUVEpsilon || candT < 0.05) {
-                    lastReject = SSRT_REJECT_SELF; prevT = t; continue;
+                    prevT = t; continue;
                 }
             }
 
@@ -249,14 +229,11 @@ SSRT_Hit SSRT_TraceLinear(vec3 origin, vec3 dir, vec2 centerUV, float noise,
             h.hit = true;
             h.uv = candUV;
             h.distance = candT;
-            h.confidence = 1.0;
-            h.flags = SSRT_HIT_VALID;
             return h;
         }
         prevT = t;
     }
 
-    h.flags = (lastReject != 0u) ? lastReject : SSRT_MISS_MAX_DISTANCE;
     return h;
 }
 

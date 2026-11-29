@@ -44,7 +44,7 @@ class TestDirectionalAORequirement:
         assert added == SSRTCapability.DIFFUSE_DIRECTION
 
     def test_gi_plus_directional_ao_shares_one_trace(self):
-        plan = resolve_ssrt_plan(_cfg(gi="AMRGI", ao="SSRT", directional=True))
+        plan = resolve_ssrt_plan(_cfg(gi="SSRTGI", ao="SSRT", directional=True))
         assert plan.shares_diffuse
         assert plan.needs_direction
         # Still exactly one diffuse trace capability.
@@ -79,7 +79,7 @@ class TestDirectionalAOBehaviour:
             ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.1)
             assert pipeline.ao_pass.active_backend == "SSRT"
-            assert pipeline.amrgi_pass.direction_state is SSRTResourceState.ACTIVE
+            assert pipeline.ssrtgi_pass.direction_state is SSRTResourceState.ACTIVE
         finally:
             pipeline.destroy()
 
@@ -95,7 +95,7 @@ class TestDirectionalAOBehaviour:
             assert pipeline.ao_pass.active_backend == "LEGACY"
             # Stage 12 repair: directional AO is an independent consumer, so the
             # bent-direction resource is produced even with a non-SSRT AO backend.
-            assert pipeline.amrgi_pass.direction_state is SSRTResourceState.ACTIVE
+            assert pipeline.ssrtgi_pass.direction_state is SSRTResourceState.ACTIVE
         finally:
             pipeline.destroy()
 
@@ -106,7 +106,7 @@ class TestDirectionalAOBehaviour:
             pipeline.apply_config(pipeline.config)
             ecs = EntityManager(max_entities=5)
             ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
-            first = pipeline.amrgi_pass.direction_tex
+            first = pipeline.ssrtgi_pass.direction_tex
             for enabled in (False, True, False, True):
                 pipeline.config.ssrt_ao_directional = enabled
                 pipeline.apply_config(pipeline.config)
@@ -114,8 +114,8 @@ class TestDirectionalAOBehaviour:
                 expected = (
                     SSRTResourceState.ACTIVE if enabled else SSRTResourceState.READY
                 )
-                assert pipeline.amrgi_pass.direction_state is expected
-            assert pipeline.amrgi_pass.direction_tex is first
+                assert pipeline.ssrtgi_pass.direction_state is expected
+            assert pipeline.ssrtgi_pass.direction_tex is first
         finally:
             pipeline.destroy()
 

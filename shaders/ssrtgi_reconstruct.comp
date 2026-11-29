@@ -1,6 +1,6 @@
 #version 430 core
 // ============================================================================
-//  Adaptive Multi-Range Global Illumination (AMRGI) — Reconstruct + Upscale
+//  Adaptive Multi-Range Global Illumination (SSRTGI) — Reconstruct + Upscale
 //
 //  Runs at FULL resolution. Combines:
 //    1. Temporal reconstruction (jitter-aware reprojection, depth/normal/

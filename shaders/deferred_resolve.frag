@@ -25,15 +25,15 @@ layout (binding = 12) uniform sampler2D u_SpotShadowAtlas;     // 2x2 Spot Light
 layout (binding = 16) uniform sampler2DShadow u_SpotShadowAtlasCmp;
 layout (binding = 13) uniform sampler2D u_IrradianceMap;       // Diffuse environment irradiance
 layout (binding = 15) uniform sampler2D u_RMGITexture;           // Ray-Marched Global Illumination (RMGI)
-// Adaptive Multi-Range Global Illumination (AMRGI). Bound to unit 19.
-layout (binding = 19) uniform sampler2D u_AMRGITexture;
-// AMRGI diagnostics: raw trace radiance (half-res) and aux (hit dist/range/conf).
-layout (binding = 20) uniform sampler2D u_AMRGIRawTexture;
-layout (binding = 21) uniform sampler2D u_AMRGIAuxTexture;
+// Adaptive Multi-Range Global Illumination (SSRTGI). Bound to unit 19.
+layout (binding = 19) uniform sampler2D u_SSRTGITexture;
+// SSRTGI diagnostics: raw trace radiance (half-res) and aux (hit dist/range/conf).
+layout (binding = 20) uniform sampler2D u_SSRTGIRawTexture;
+layout (binding = 21) uniform sampler2D u_SSRTGIAuxTexture;
 // Shared local-diffuse visibility (Stage 3), trace-res R16F. Bound to unit 22.
 layout (binding = 22) uniform sampler2D u_SSRTVIsibilityTexture;
 // Stage 8.3: current-frame SSRT-GI sample support (trace-res R16F). Bound to unit 23.
-layout (binding = 23) uniform sampler2D u_AMRGISupportTexture;
+layout (binding = 23) uniform sampler2D u_SSRTGISupportTexture;
 // Stage 12.1: bent/open diffuse direction (trace-res RGBA16F, RG=octahedral). Unit 24.
 layout (binding = 24) uniform sampler2D u_SSRTDirectionTexture;
 // Stage 12.3: short-range specular visibility (RG16F, R=visibility). Unit 25.
@@ -533,22 +533,22 @@ void main() {
     vec3 indirect_diffuse = vec3(0.0);
     vec4 ssgi_sample = vec4(0.0);
     vec4 rmgi_sample = vec4(0.0);
-    vec4 amrgi_sample = vec4(0.0);
+    vec4 ssrtgi_sample = vec4(0.0);
 
     if (u_GIEnabled == 5) {
-        // Adaptive Multi-Range Global Illumination (AMRGI)
-        amrgi_sample = texture(u_AMRGITexture, v_UV);
-        if (isnan(amrgi_sample.r) || isnan(amrgi_sample.g) || isnan(amrgi_sample.b) ||
-            isinf(amrgi_sample.r) || isinf(amrgi_sample.g) || isinf(amrgi_sample.b)) {
-            amrgi_sample = vec4(0.0);
+        // Adaptive Multi-Range Global Illumination (SSRTGI)
+        ssrtgi_sample = texture(u_SSRTGITexture, v_UV);
+        if (isnan(ssrtgi_sample.r) || isnan(ssrtgi_sample.g) || isnan(ssrtgi_sample.b) ||
+            isinf(ssrtgi_sample.r) || isinf(ssrtgi_sample.g) || isinf(ssrtgi_sample.b)) {
+            ssrtgi_sample = vec4(0.0);
         }
-        // AMRGI raw is a cosine-weighted mean of incoming radiance Li, i.e.
+        // SSRTGI raw is a cosine-weighted mean of incoming radiance Li, i.e.
         // irradiance/PI. Cosine-weighted sampling already cancels the cos/pdf
         // term, so the receiver's Lambertian response is just albedo (NOT
         // albedo/PI — that would apply 1/PI twice). Convention B: raw stores
         // pre-BRDF incoming radiance; the receiver BRDF is applied here once.
-        vec3 amrgi_diffuse = clamp(amrgi_sample.rgb, vec3(0.0), vec3(30.0)) * albedo * (1.0 - metallic);
-        indirect_diffuse += amrgi_diffuse;
+        vec3 ssrtgi_diffuse = clamp(ssrtgi_sample.rgb, vec3(0.0), vec3(30.0)) * albedo * (1.0 - metallic);
+        indirect_diffuse += ssrtgi_diffuse;
     } else if (u_GIEnabled == 4) {
         // Ray-Marched Global Illumination (RMGI)
         rmgi_sample = texture(u_RMGITexture, v_UV);
@@ -582,20 +582,20 @@ void main() {
         out_HDRColor = vec4(rmgi_sample.rgb, 1.0);
         return;
     } else if (u_GBufferDebug == 24) {
-        out_HDRColor = vec4(amrgi_sample.rgb, 1.0);
+        out_HDRColor = vec4(ssrtgi_sample.rgb, 1.0);
         return;
     } else if (u_GBufferDebug == 25) {
-        // AMRGI raw trace radiance (before temporal/spatial reconstruction).
-        out_HDRColor = vec4(texture(u_AMRGIRawTexture, v_UV).rgb, 1.0);
+        // SSRTGI raw trace radiance (before temporal/spatial reconstruction).
+        out_HDRColor = vec4(texture(u_SSRTGIRawTexture, v_UV).rgb, 1.0);
         return;
     } else if (u_GBufferDebug == 26) {
-        // AMRGI confidence (grayscale).
-        float c = texture(u_AMRGIRawTexture, v_UV).a;
+        // SSRTGI confidence (grayscale).
+        float c = texture(u_SSRTGIRawTexture, v_UV).a;
         out_HDRColor = vec4(vec3(c), 1.0);
         return;
     } else if (u_GBufferDebug == 27) {
-        // AMRGI hit range: black=miss, red=near, green=mid, blue=far.
-        float rc = texture(u_AMRGIAuxTexture, v_UV).g;
+        // SSRTGI hit range: black=miss, red=near, green=mid, blue=far.
+        float rc = texture(u_SSRTGIAuxTexture, v_UV).g;
         vec3 col = vec3(0.0);
         if (rc > 0.5 && rc < 1.5) col = vec3(1.0, 0.0, 0.0);
         else if (rc >= 1.5 && rc < 2.5) col = vec3(0.0, 1.0, 0.0);
@@ -603,14 +603,14 @@ void main() {
         out_HDRColor = vec4(col, 1.0);
         return;
     } else if (u_GBufferDebug == 28) {
-        // AMRGI hit distance (normalized by 40 m).
-        float d = texture(u_AMRGIAuxTexture, v_UV).r;
+        // SSRTGI hit distance (normalized by 40 m).
+        float d = texture(u_SSRTGIAuxTexture, v_UV).r;
         out_HDRColor = vec4(vec3(clamp(d / 40.0, 0.0, 1.0)), 1.0);
         return;
     } else if (u_GBufferDebug == 29) {
-        // AMRGI validity: green=valid hit, blue=miss, red=background.
-        float rc = texture(u_AMRGIAuxTexture, v_UV).g;
-        float c = texture(u_AMRGIRawTexture, v_UV).a;
+        // SSRTGI validity: green=valid hit, blue=miss, red=background.
+        float rc = texture(u_SSRTGIAuxTexture, v_UV).g;
+        float c = texture(u_SSRTGIRawTexture, v_UV).a;
         vec3 col = vec3(0.0);
         if (rc > 0.5) col = vec3(0.0, 1.0, 0.0);
         else if (c > 0.0) col = vec3(0.0, 0.0, 1.0);
@@ -632,7 +632,7 @@ void main() {
         //   red = zero/low support (no current-frame evidence)
         //   yellow = partial support
         //   green = high support (strong current-frame evidence)
-        float s = clamp(texture(u_AMRGISupportTexture, v_UV).r, 0.0, 1.0);
+        float s = clamp(texture(u_SSRTGISupportTexture, v_UV).r, 0.0, 1.0);
         vec3 col = vec3(1.0 - s, s, 0.0);
         out_HDRColor = vec4(col, 1.0);
         return;
@@ -755,7 +755,7 @@ void main() {
     // actually open. AO remains an occlusion signal; this only reorients the
     // existing environment integration point.
     //
-    // Bent-direction data layout (amrgi_trace.comp, RGBA16F, trace-res):
+    // Bent-direction data layout (ssrtgi_trace.comp, RGBA16F, trace-res):
     //   RG = octahedral-encoded VIEW-space bent direction
     //   B  = direction support/confidence in [0,1] (0 = fallback to normal)
     //   A  = 1.0 validity marker

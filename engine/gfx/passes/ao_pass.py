@@ -147,8 +147,8 @@ class AmbientOcclusionPass(RenderPass):
         intensity = float(getattr(context.config, "ao_intensity", 1.0))
 
         # SSRT AO consumes the shared local-diffuse visibility produced by the
-        # AMRGI trace. Stage 3.1: the trace runs whenever SSRT AO is selected
-        # (visibility-only when AMRGI is not the GI backend), so this resource is
+        # SSRTGI trace. Stage 3.1: the trace runs whenever SSRT AO is selected
+        # (visibility-only when SSRTGI is not the GI backend), so this resource is
         # normally present. GTAO is used only as a true safety fallback when the
         # resource is genuinely missing (e.g. no G-buffer / pass failure).
         ssrt_visibility = context.resources.get("ssrt_diffuse_visibility_raw", None)

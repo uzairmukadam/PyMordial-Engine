@@ -1,6 +1,6 @@
 #version 430 core
 // ============================================================================
-//  Adaptive Multi-Range Global Illumination (AMRGI) — Trace Stage
+//  Adaptive Multi-Range Global Illumination (SSRTGI) — Trace Stage
 //
 //  One frame-rotated cosine-weighted hemisphere ray per active half-resolution
 //  sample. The SAME ray is continued continuously through near -> mid -> far
@@ -86,7 +86,7 @@ uniform int u_MidRate;             // 1 in N pixels trace mid when not requested
 uniform int u_FarRate;             // 1 in N pixels trace far when not requested
 uniform float u_AORadius;          // local visibility radius (m) for shared SSRT AO
 // Output requests for the shared diffuse SSRT workload (Stage 3.1).
-// radiance -> AMRGI indirect diffuse; visibility -> SSRT AO. Both may be set,
+// radiance -> SSRTGI indirect diffuse; visibility -> SSRT AO. Both may be set,
 // in which case the SAME local hit feeds both consumers (no extra rays).
 uniform int u_RadianceRequested;   // 1 = accumulate GI radiance
 uniform int u_VisibilityRequested; // 1 = accumulate local visibility
@@ -211,7 +211,7 @@ void main() {
         float rayRot2 = fract(rot2 + float(r) * 0.38196601125);
         vec3 rdir = (r == 0) ? dir : CosineHemisphereRay(normalView, rayRot, rayRot2);
 
-        // Range classification is AMRGI-specific and stays in the caller: the
+        // Range classification is SSRTGI-specific and stays in the caller: the
         // shared tracer returns only generic traversal information.
         int hitRange = 0;
         SSRT_TraceConfig nearCfg = traceCfg;

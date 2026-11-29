@@ -3,7 +3,7 @@
 A deterministic, manually-driven validation scene for the shared Screen-Space
 Ray Tracing (SSRT) subsystem introduced in Renderer V2 Stage 2. It does not
 modify or tune any renderer algorithm; it only builds geometry, materials and
-lights through the existing public APIs so the current behaviour of AMRGI, AO,
+lights through the existing public APIs so the current behaviour of SSRTGI, AO,
 SSR and the shared tracer can be inspected by eye.
 
 The hall is divided into six visually distinct areas:
@@ -30,7 +30,7 @@ Controls:
     Home  reset the camera to the starting pose
     WASD/QE + mouse   free flight (see examples/_common.py)
 
-Rendering options (GI mode, AMRGI quality, AO mode, SSR, debug views) are
+Rendering options (GI mode, SSRTGI quality, AO mode, SSR, debug views) are
 provided by the engine's existing debug/settings system (F1/F2/F3) and are not
 duplicated here.
 """
@@ -69,7 +69,7 @@ MATERIALS: dict[str, dict] = {
     "metal_medium": {"color": (0.85, 0.80, 0.70), "roughness": 0.30, "metallic": 1.0},
     # Rough metal — near the SSR roughness cutoff.
     "metal_rough": {"color": (0.70, 0.70, 0.72), "roughness": 0.60, "metallic": 1.0},
-    # Emissive — feeds AMRGI emissive bounce where supported.
+    # Emissive — feeds SSRTGI emissive bounce where supported.
     "emissive": {"color": (1.0, 0.85, 0.55), "roughness": 0.90, "metallic": 0.0, "emissive_intensity": 4.0},
 }
 
@@ -492,7 +492,7 @@ class SSRTValidationOverlay(ProjectModule):
         cam.fov = fov
         cam.mark_dirty()
         # Camera cut: drop stale GI temporal history so the new view converges.
-        for pass_name in ("ssgi_pass", "rmgi_pass", "amrgi_pass"):
+        for pass_name in ("ssgi_pass", "rmgi_pass", "ssrtgi_pass"):
             gi_pass = getattr(app.pipeline, pass_name, None)
             if gi_pass is not None and hasattr(gi_pass, "invalidate_history"):
                 gi_pass.invalidate_history()

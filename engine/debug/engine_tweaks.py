@@ -34,15 +34,15 @@ class GBufferDebugMode(IntEnum):
     CASCADE_COVERAGE = 15  # Per-cascade coverage / border fade
     CASCADE_BOUNDS = 16  # Cascade start/end bands with split-distance overlay
     DIRECT_RADIANCE = 23  # Current-frame direct diffuse + emissive (GI source)
-    AMRGI = 24  # Adaptive Multi-Range Global Illumination indirect diffuse
-    AMRGI_RAW = 25  # AMRGI raw trace radiance (pre-reconstruction)
-    AMRGI_CONFIDENCE = 26  # AMRGI confidence (grayscale)
-    AMRGI_HIT_RANGE = 27  # AMRGI hit range class (R=near, G=mid, B=far)
-    AMRGI_HIT_DISTANCE = 28  # AMRGI normalized hit distance
-    AMRGI_VALIDITY = 29  # AMRGI validity (G=hit, B=miss, R=background)
+    SSRTGI = 24  # Adaptive Multi-Range Global Illumination indirect diffuse
+    SSRTGI_RAW = 25  # SSRTGI raw trace radiance (pre-reconstruction)
+    SSRTGI_CONFIDENCE = 26  # SSRTGI confidence (grayscale)
+    SSRTGI_HIT_RANGE = 27  # SSRTGI hit range class (R=near, G=mid, B=far)
+    SSRTGI_HIT_DISTANCE = 28  # SSRTGI normalized hit distance
+    SSRTGI_VALIDITY = 29  # SSRTGI validity (G=hit, B=miss, R=background)
     SSRT_VISIBILITY_RAW = 30  # Shared local-diffuse visibility (raw, trace-res)
     SSRT_AO = 31  # Final SSRT ambient occlusion (ao_texture)
-    AMRGI_SUPPORT = 32  # SSRT-GI sample support heatmap (Stage 8.3)
+    SSRTGI_SUPPORT = 32  # SSRT-GI sample support heatmap (Stage 8.3)
     SSRT_DIRECTION = 33  # Bent/open diffuse direction (Stage 12.1)
     SSRT_SPECULAR_VISIBILITY = 34  # Short-range specular visibility (Stage 12.3)
     SSRT_REFRACTION = 36  # Screen-space refraction transport (Stage 12.6)
@@ -127,33 +127,33 @@ class EngineTweaks:
         "rmgi_thickness",
         "rmgi_temporal_blend",
         "rmgi_resolution_scale",
-        "amrgi_resolution_scale",
-        "amrgi_ray_count",
-        "amrgi_near_end",
-        "amrgi_mid_end",
-        "amrgi_far_end",
-        "amrgi_near_steps",
-        "amrgi_mid_steps",
-        "amrgi_far_steps",
-        "amrgi_near_refine_steps",
-        "amrgi_mid_rate",
-        "amrgi_far_rate",
-        "amrgi_temporal_blend",
-        "amrgi_max_history",
-        "amrgi_miss_decay",
-        "amrgi_spatial_strength",
-        "amrgi_depth_edge",
-        "amrgi_normal_edge",
-        "amrgi_intensity",
-        "amrgi_radiance_clamp",
-        "amrgi_temporal_enabled",
-        "amrgi_denoise_iterations",
-        "amrgi_denoise_strength",
-        "amrgi_denoise_depth_strength",
-        "amrgi_denoise_normal_strength",
-        "amrgi_lone_reject_enabled",
-        "amrgi_lone_reject_min_support",
-        "amrgi_lone_reject_debug",
+        "ssrtgi_resolution_scale",
+        "ssrtgi_ray_count",
+        "ssrtgi_near_end",
+        "ssrtgi_mid_end",
+        "ssrtgi_far_end",
+        "ssrtgi_near_steps",
+        "ssrtgi_mid_steps",
+        "ssrtgi_far_steps",
+        "ssrtgi_near_refine_steps",
+        "ssrtgi_mid_rate",
+        "ssrtgi_far_rate",
+        "ssrtgi_temporal_blend",
+        "ssrtgi_max_history",
+        "ssrtgi_miss_decay",
+        "ssrtgi_spatial_strength",
+        "ssrtgi_depth_edge",
+        "ssrtgi_normal_edge",
+        "ssrtgi_intensity",
+        "ssrtgi_radiance_clamp",
+        "ssrtgi_temporal_enabled",
+        "ssrtgi_denoise_iterations",
+        "ssrtgi_denoise_strength",
+        "ssrtgi_denoise_depth_strength",
+        "ssrtgi_denoise_normal_strength",
+        "ssrtgi_lone_reject_enabled",
+        "ssrtgi_lone_reject_min_support",
+        "ssrtgi_lone_reject_debug",
         "ibl_enabled",
         "ssr_enabled",
         "ssr_steps",
@@ -413,33 +413,33 @@ class EngineTweaks:
         self.rmgi_thickness = 0.15
         self.rmgi_temporal_blend = 0.96
         self.rmgi_resolution_scale = 1.0
-        self.amrgi_resolution_scale = 0.5
-        self.amrgi_ray_count = 1
-        self.amrgi_near_end = 3.0
-        self.amrgi_mid_end = 12.0
-        self.amrgi_far_end = 40.0
-        self.amrgi_near_steps = 7
-        self.amrgi_mid_steps = 5
-        self.amrgi_far_steps = 4
-        self.amrgi_near_refine_steps = 3
-        self.amrgi_mid_rate = 2
-        self.amrgi_far_rate = 4
-        self.amrgi_temporal_blend = 0.90
-        self.amrgi_max_history = 32.0
-        self.amrgi_miss_decay = 0.90
-        self.amrgi_spatial_strength = 1.0
-        self.amrgi_depth_edge = 1.0
-        self.amrgi_normal_edge = 16.0
-        self.amrgi_intensity = 1.0
-        self.amrgi_radiance_clamp = 4.0
-        self.amrgi_temporal_enabled = True
-        self.amrgi_denoise_iterations = 2
-        self.amrgi_denoise_strength = 1.0
-        self.amrgi_denoise_depth_strength = 1.0
-        self.amrgi_denoise_normal_strength = 16.0
-        self.amrgi_lone_reject_enabled = True
-        self.amrgi_lone_reject_min_support = 2
-        self.amrgi_lone_reject_debug = 0
+        self.ssrtgi_resolution_scale = 0.5
+        self.ssrtgi_ray_count = 1
+        self.ssrtgi_near_end = 3.0
+        self.ssrtgi_mid_end = 12.0
+        self.ssrtgi_far_end = 40.0
+        self.ssrtgi_near_steps = 7
+        self.ssrtgi_mid_steps = 5
+        self.ssrtgi_far_steps = 4
+        self.ssrtgi_near_refine_steps = 3
+        self.ssrtgi_mid_rate = 2
+        self.ssrtgi_far_rate = 4
+        self.ssrtgi_temporal_blend = 0.90
+        self.ssrtgi_max_history = 32.0
+        self.ssrtgi_miss_decay = 0.90
+        self.ssrtgi_spatial_strength = 1.0
+        self.ssrtgi_depth_edge = 1.0
+        self.ssrtgi_normal_edge = 16.0
+        self.ssrtgi_intensity = 1.0
+        self.ssrtgi_radiance_clamp = 4.0
+        self.ssrtgi_temporal_enabled = True
+        self.ssrtgi_denoise_iterations = 2
+        self.ssrtgi_denoise_strength = 1.0
+        self.ssrtgi_denoise_depth_strength = 1.0
+        self.ssrtgi_denoise_normal_strength = 16.0
+        self.ssrtgi_lone_reject_enabled = True
+        self.ssrtgi_lone_reject_min_support = 2
+        self.ssrtgi_lone_reject_debug = 0
         self.energy_compensation_enabled = True
         self.specular_aa_enabled = True
         self.object_motion_vectors_enabled = True
@@ -844,33 +844,33 @@ class EngineTweaks:
             p_cfg.rmgi_thickness = float(self.rmgi_thickness)
             p_cfg.rmgi_temporal_blend = float(self.rmgi_temporal_blend)
             p_cfg.rmgi_resolution_scale = float(self.rmgi_resolution_scale)
-            p_cfg.amrgi_resolution_scale = float(self.amrgi_resolution_scale)
-            p_cfg.amrgi_ray_count = int(self.amrgi_ray_count)
-            p_cfg.amrgi_near_end = float(self.amrgi_near_end)
-            p_cfg.amrgi_mid_end = float(self.amrgi_mid_end)
-            p_cfg.amrgi_far_end = float(self.amrgi_far_end)
-            p_cfg.amrgi_near_steps = int(self.amrgi_near_steps)
-            p_cfg.amrgi_mid_steps = int(self.amrgi_mid_steps)
-            p_cfg.amrgi_far_steps = int(self.amrgi_far_steps)
-            p_cfg.amrgi_near_refine_steps = int(self.amrgi_near_refine_steps)
-            p_cfg.amrgi_mid_rate = int(self.amrgi_mid_rate)
-            p_cfg.amrgi_far_rate = int(self.amrgi_far_rate)
-            p_cfg.amrgi_temporal_blend = float(self.amrgi_temporal_blend)
-            p_cfg.amrgi_max_history = float(self.amrgi_max_history)
-            p_cfg.amrgi_miss_decay = float(self.amrgi_miss_decay)
-            p_cfg.amrgi_spatial_strength = float(self.amrgi_spatial_strength)
-            p_cfg.amrgi_depth_edge = float(self.amrgi_depth_edge)
-            p_cfg.amrgi_normal_edge = float(self.amrgi_normal_edge)
-            p_cfg.amrgi_intensity = float(self.amrgi_intensity)
-            p_cfg.amrgi_radiance_clamp = float(self.amrgi_radiance_clamp)
-            p_cfg.amrgi_temporal_enabled = bool(self.amrgi_temporal_enabled)
-            p_cfg.amrgi_denoise_iterations = int(self.amrgi_denoise_iterations)
-            p_cfg.amrgi_denoise_strength = float(self.amrgi_denoise_strength)
-            p_cfg.amrgi_denoise_depth_strength = float(self.amrgi_denoise_depth_strength)
-            p_cfg.amrgi_denoise_normal_strength = float(self.amrgi_denoise_normal_strength)
-            p_cfg.amrgi_lone_reject_enabled = bool(self.amrgi_lone_reject_enabled)
-            p_cfg.amrgi_lone_reject_min_support = int(self.amrgi_lone_reject_min_support)
-            p_cfg.amrgi_lone_reject_debug = int(self.amrgi_lone_reject_debug)
+            p_cfg.ssrtgi_resolution_scale = float(self.ssrtgi_resolution_scale)
+            p_cfg.ssrtgi_ray_count = int(self.ssrtgi_ray_count)
+            p_cfg.ssrtgi_near_end = float(self.ssrtgi_near_end)
+            p_cfg.ssrtgi_mid_end = float(self.ssrtgi_mid_end)
+            p_cfg.ssrtgi_far_end = float(self.ssrtgi_far_end)
+            p_cfg.ssrtgi_near_steps = int(self.ssrtgi_near_steps)
+            p_cfg.ssrtgi_mid_steps = int(self.ssrtgi_mid_steps)
+            p_cfg.ssrtgi_far_steps = int(self.ssrtgi_far_steps)
+            p_cfg.ssrtgi_near_refine_steps = int(self.ssrtgi_near_refine_steps)
+            p_cfg.ssrtgi_mid_rate = int(self.ssrtgi_mid_rate)
+            p_cfg.ssrtgi_far_rate = int(self.ssrtgi_far_rate)
+            p_cfg.ssrtgi_temporal_blend = float(self.ssrtgi_temporal_blend)
+            p_cfg.ssrtgi_max_history = float(self.ssrtgi_max_history)
+            p_cfg.ssrtgi_miss_decay = float(self.ssrtgi_miss_decay)
+            p_cfg.ssrtgi_spatial_strength = float(self.ssrtgi_spatial_strength)
+            p_cfg.ssrtgi_depth_edge = float(self.ssrtgi_depth_edge)
+            p_cfg.ssrtgi_normal_edge = float(self.ssrtgi_normal_edge)
+            p_cfg.ssrtgi_intensity = float(self.ssrtgi_intensity)
+            p_cfg.ssrtgi_radiance_clamp = float(self.ssrtgi_radiance_clamp)
+            p_cfg.ssrtgi_temporal_enabled = bool(self.ssrtgi_temporal_enabled)
+            p_cfg.ssrtgi_denoise_iterations = int(self.ssrtgi_denoise_iterations)
+            p_cfg.ssrtgi_denoise_strength = float(self.ssrtgi_denoise_strength)
+            p_cfg.ssrtgi_denoise_depth_strength = float(self.ssrtgi_denoise_depth_strength)
+            p_cfg.ssrtgi_denoise_normal_strength = float(self.ssrtgi_denoise_normal_strength)
+            p_cfg.ssrtgi_lone_reject_enabled = bool(self.ssrtgi_lone_reject_enabled)
+            p_cfg.ssrtgi_lone_reject_min_support = int(self.ssrtgi_lone_reject_min_support)
+            p_cfg.ssrtgi_lone_reject_debug = int(self.ssrtgi_lone_reject_debug)
             p_cfg.ao_mode = self.ao_mode
             p_cfg.ao_intensity = float(self.ao_intensity)
             p_cfg.ao_radius = float(self.ao_radius)
@@ -1161,33 +1161,33 @@ class EngineTweaks:
             "rmgi_thickness",
             "rmgi_temporal_blend",
             "rmgi_resolution_scale",
-            "amrgi_resolution_scale",
-            "amrgi_ray_count",
-            "amrgi_near_end",
-            "amrgi_mid_end",
-            "amrgi_far_end",
-            "amrgi_near_steps",
-            "amrgi_mid_steps",
-            "amrgi_far_steps",
-            "amrgi_near_refine_steps",
-            "amrgi_mid_rate",
-            "amrgi_far_rate",
-            "amrgi_temporal_blend",
-            "amrgi_max_history",
-            "amrgi_miss_decay",
-            "amrgi_spatial_strength",
-            "amrgi_depth_edge",
-            "amrgi_normal_edge",
-            "amrgi_intensity",
-            "amrgi_radiance_clamp",
-            "amrgi_temporal_enabled",
-            "amrgi_denoise_iterations",
-            "amrgi_denoise_strength",
-            "amrgi_denoise_depth_strength",
-            "amrgi_denoise_normal_strength",
-            "amrgi_lone_reject_enabled",
-            "amrgi_lone_reject_min_support",
-            "amrgi_lone_reject_debug",
+            "ssrtgi_resolution_scale",
+            "ssrtgi_ray_count",
+            "ssrtgi_near_end",
+            "ssrtgi_mid_end",
+            "ssrtgi_far_end",
+            "ssrtgi_near_steps",
+            "ssrtgi_mid_steps",
+            "ssrtgi_far_steps",
+            "ssrtgi_near_refine_steps",
+            "ssrtgi_mid_rate",
+            "ssrtgi_far_rate",
+            "ssrtgi_temporal_blend",
+            "ssrtgi_max_history",
+            "ssrtgi_miss_decay",
+            "ssrtgi_spatial_strength",
+            "ssrtgi_depth_edge",
+            "ssrtgi_normal_edge",
+            "ssrtgi_intensity",
+            "ssrtgi_radiance_clamp",
+            "ssrtgi_temporal_enabled",
+            "ssrtgi_denoise_iterations",
+            "ssrtgi_denoise_strength",
+            "ssrtgi_denoise_depth_strength",
+            "ssrtgi_denoise_normal_strength",
+            "ssrtgi_lone_reject_enabled",
+            "ssrtgi_lone_reject_min_support",
+            "ssrtgi_lone_reject_debug",
             "ao_mode",
             "ao_intensity",
             "ao_radius",
@@ -1279,6 +1279,9 @@ class EngineTweaks:
                 continue
             if hasattr(cfg, prop):
                 setattr(self, prop, getattr(cfg, prop))
+        # Stage 14 compatibility: normalize a legacy "AMRGI" GI mode to "SSRTGI".
+        if isinstance(getattr(self, "gi_mode", None), str) and self.gi_mode.upper() == "AMRGI":
+            self.gi_mode = GIMode.SSRTGI.value
         if hasattr(cfg, "clustered_lights_enabled"):
             self.point_lights_enabled = bool(cfg.clustered_lights_enabled)
         if hasattr(cfg, "spot_lights_enabled"):
@@ -1426,33 +1429,33 @@ class EngineTweaks:
             "rmgi_thickness": float(self.rmgi_thickness),
             "rmgi_temporal_blend": float(self.rmgi_temporal_blend),
             "rmgi_resolution_scale": float(self.rmgi_resolution_scale),
-            "amrgi_resolution_scale": float(self.amrgi_resolution_scale),
-            "amrgi_ray_count": int(self.amrgi_ray_count),
-            "amrgi_near_end": float(self.amrgi_near_end),
-            "amrgi_mid_end": float(self.amrgi_mid_end),
-            "amrgi_far_end": float(self.amrgi_far_end),
-            "amrgi_near_steps": int(self.amrgi_near_steps),
-            "amrgi_mid_steps": int(self.amrgi_mid_steps),
-            "amrgi_far_steps": int(self.amrgi_far_steps),
-            "amrgi_near_refine_steps": int(self.amrgi_near_refine_steps),
-            "amrgi_mid_rate": int(self.amrgi_mid_rate),
-            "amrgi_far_rate": int(self.amrgi_far_rate),
-            "amrgi_temporal_blend": float(self.amrgi_temporal_blend),
-            "amrgi_max_history": float(self.amrgi_max_history),
-            "amrgi_miss_decay": float(self.amrgi_miss_decay),
-            "amrgi_spatial_strength": float(self.amrgi_spatial_strength),
-            "amrgi_depth_edge": float(self.amrgi_depth_edge),
-            "amrgi_normal_edge": float(self.amrgi_normal_edge),
-            "amrgi_intensity": float(self.amrgi_intensity),
-            "amrgi_radiance_clamp": float(self.amrgi_radiance_clamp),
-            "amrgi_temporal_enabled": bool(self.amrgi_temporal_enabled),
-            "amrgi_denoise_iterations": int(self.amrgi_denoise_iterations),
-            "amrgi_denoise_strength": float(self.amrgi_denoise_strength),
-            "amrgi_denoise_depth_strength": float(self.amrgi_denoise_depth_strength),
-            "amrgi_denoise_normal_strength": float(self.amrgi_denoise_normal_strength),
-            "amrgi_lone_reject_enabled": bool(self.amrgi_lone_reject_enabled),
-            "amrgi_lone_reject_min_support": int(self.amrgi_lone_reject_min_support),
-            "amrgi_lone_reject_debug": int(self.amrgi_lone_reject_debug),
+            "ssrtgi_resolution_scale": float(self.ssrtgi_resolution_scale),
+            "ssrtgi_ray_count": int(self.ssrtgi_ray_count),
+            "ssrtgi_near_end": float(self.ssrtgi_near_end),
+            "ssrtgi_mid_end": float(self.ssrtgi_mid_end),
+            "ssrtgi_far_end": float(self.ssrtgi_far_end),
+            "ssrtgi_near_steps": int(self.ssrtgi_near_steps),
+            "ssrtgi_mid_steps": int(self.ssrtgi_mid_steps),
+            "ssrtgi_far_steps": int(self.ssrtgi_far_steps),
+            "ssrtgi_near_refine_steps": int(self.ssrtgi_near_refine_steps),
+            "ssrtgi_mid_rate": int(self.ssrtgi_mid_rate),
+            "ssrtgi_far_rate": int(self.ssrtgi_far_rate),
+            "ssrtgi_temporal_blend": float(self.ssrtgi_temporal_blend),
+            "ssrtgi_max_history": float(self.ssrtgi_max_history),
+            "ssrtgi_miss_decay": float(self.ssrtgi_miss_decay),
+            "ssrtgi_spatial_strength": float(self.ssrtgi_spatial_strength),
+            "ssrtgi_depth_edge": float(self.ssrtgi_depth_edge),
+            "ssrtgi_normal_edge": float(self.ssrtgi_normal_edge),
+            "ssrtgi_intensity": float(self.ssrtgi_intensity),
+            "ssrtgi_radiance_clamp": float(self.ssrtgi_radiance_clamp),
+            "ssrtgi_temporal_enabled": bool(self.ssrtgi_temporal_enabled),
+            "ssrtgi_denoise_iterations": int(self.ssrtgi_denoise_iterations),
+            "ssrtgi_denoise_strength": float(self.ssrtgi_denoise_strength),
+            "ssrtgi_denoise_depth_strength": float(self.ssrtgi_denoise_depth_strength),
+            "ssrtgi_denoise_normal_strength": float(self.ssrtgi_denoise_normal_strength),
+            "ssrtgi_lone_reject_enabled": bool(self.ssrtgi_lone_reject_enabled),
+            "ssrtgi_lone_reject_min_support": int(self.ssrtgi_lone_reject_min_support),
+            "ssrtgi_lone_reject_debug": int(self.ssrtgi_lone_reject_debug),
             "ao_mode": str(self.ao_mode),
             "ao_intensity": float(self.ao_intensity),
             "ao_radius": float(self.ao_radius),
@@ -1601,6 +1604,13 @@ class EngineTweaks:
         """Restores graphics configuration from a dictionary."""
         if not isinstance(data, dict):
             return
+
+        # Stage 14 compatibility: the GI backend formerly named "AMRGI" is now
+        # "SSRTGI". Persisted settings (INI/JSON) may still carry the old value,
+        # so normalize it on load. This is the only retained AMRGI alias.
+        if isinstance(data.get("gi_mode"), str) and data["gi_mode"].upper() == "AMRGI":
+            data = dict(data)
+            data["gi_mode"] = GIMode.SSRTGI.value
 
         if "quality_preset" in data:
             try:

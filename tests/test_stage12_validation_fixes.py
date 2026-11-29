@@ -182,7 +182,7 @@ class TestF2RoutesThroughRuntimeConfig:
             assert families["diffuse"] is True
             assert families["specular"] is True
             assert families["refraction"] is True
-            assert pipeline.amrgi_pass.direction_state.value == "ACTIVE"
+            assert pipeline.ssrtgi_pass.direction_state.value == "ACTIVE"
             assert pipeline.ssr_pass.spec_vis_state.value == "ACTIVE"
             assert pipeline.ssrt_refraction_pass.resource_state.value == "ACTIVE"
         finally:

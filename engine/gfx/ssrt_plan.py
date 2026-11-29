@@ -7,14 +7,14 @@ Stage 11 introduces a single place that answers one question:
 
 The engine has these SSRT consumers today:
 
-    AMRGI        screen-space ray-traced diffuse global illumination
+    SSRTGI        screen-space ray-traced diffuse global illumination
     SSRT AO      ambient occlusion driven by the shared diffuse visibility
     Directional AO  reorients ambient integration along the bent direction
     SSR          screen-space specular reflections
     Specular Occlusion  attenuates indirect specular by short-range visibility
     Refraction   screen-space transmission for transmissive materials
 
-AMRGI and SSRT AO already share one diffuse trace: ``amrgi_trace.comp``
+SSRTGI and SSRT AO already share one diffuse trace: ``ssrtgi_trace.comp``
 accumulates radiance and near-range visibility from the *same* rays, gated by
 ``u_RadianceRequested`` / ``u_VisibilityRequested``. SSR is an independent
 specular workload and never shares rays with the diffuse trace.
@@ -42,9 +42,9 @@ cleanup stage; it had no remaining consumer.
 Final SSRT data contract
 ------------------------
 
-DIFFUSE (producer: ``amrgi_trace.comp``, trace resolution)
+DIFFUSE (producer: ``ssrtgi_trace.comp``, trace resolution)
 
-    ``amrgi_texture`` / ``amrgi_raw_texture``  RGBA16F
+    ``ssrtgi_texture`` / ``ssrtgi_raw_texture``  RGBA16F
         RGB = cosine-weighted mean incoming radiance (irradiance / PI),
               linear HDR, clamped by the consumer.
         A   = confidence in [0, 1].
@@ -57,7 +57,7 @@ DIFFUSE (producer: ``amrgi_trace.comp``, trace resolution)
         B  = direction support/confidence in [0, 1] (0 = fallback to normal).
         A  = 1.0 validity marker.
         Fallback (no evidence): geometric normal with support 0.
-    ``amrgi_support_texture``  R16F
+    ``ssrtgi_support_texture``  R16F
         R = useful-hit support in [0, 1] (GI lone-sample rejection).
 
 SPECULAR (producer: ``ssr.frag``, SSR resolution)
@@ -89,6 +89,37 @@ TRANSMISSION (producer: ``ssrt_transmission.frag``, full resolution)
     ``ssrt_refraction_texture``  RGBA16F (producer: ``ssrt_refraction.comp``)
         RGB = sampled opaque-scene radiance through the surface.
         A   = validity in [0, 1] (0 = miss / TIR / off-screen -> fallback).
+
+Ownership rule
+--------------
+
+* **Shared SSRT** owns the reusable trace outputs: the diffuse trace itself,
+  diffuse radiance/confidence, near-range visibility, support, and bent
+  direction, plus the specular trace and its reflected radiance / visibility /
+  validity / roughness. These are consumed by more than one effect (GI, AO,
+  directional AO, specular occlusion) and keep ``ssrt_*`` names.
+* **SSRTGI** owns GI reconstruction and GI-specific post-processing: the
+  resolved/history outputs, temporal accumulation, temporal sample/history
+  length, lone-ray rejection, and denoising. These keep ``ssrtgi_*`` names.
+* **Specular SSRT / SSR** owns the separate specular trace workload, reflection
+  filtering, SSR temporal state, and reflection composition.
+* **Diagnostic fields are not automatically canonical transport fields.**
+
+Noncanonical (diagnostic-only) data
+-----------------------------------
+
+The following values exist in tracing or diagnostics but are NOT part of the
+canonical reusable transport contract. They are retained for development and
+debug views only; do not promote them into shared transport without a design
+change:
+
+* diffuse nearest-hit distance (``ssrtgi_aux_texture.r``)
+* diffuse range class (``ssrtgi_aux_texture.g``)
+* specular hit distance (``ssrt_specular_visibility_raw.g``)
+* hit UV outside immediate trace consumption
+* hit position, hit normal, surface/material ID
+* trace step count, hit flags
+* per-ray radiance, per-ray distance
 """
 
 from __future__ import annotations
@@ -244,7 +275,7 @@ def resolve_ssrt_plan(config: Any) -> SSRTPlan:
 
     Only capabilities consumed by the *current* implementations are emitted:
 
-    * AMRGI consumes diffuse radiance and per-pixel hit support.
+    * SSRTGI consumes diffuse radiance and per-pixel hit support.
     * SSRT AO consumes the shared diffuse visibility.
     * SSR consumes specular radiance.
 
@@ -258,7 +289,7 @@ def resolve_ssrt_plan(config: Any) -> SSRTPlan:
     ao_mode = str(getattr(config, "ao_mode", "OFF")).upper()
     ssr_enabled = bool(getattr(config, "ssr_enabled", False))
 
-    if gi_mode == "AMRGI":
+    if gi_mode == "SSRTGI":
         consumers.add(CONSUMER_GI)
         capabilities |= (
             SSRTCapability.DIFFUSE_TRACE

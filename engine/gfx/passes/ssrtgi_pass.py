@@ -1,4 +1,4 @@
-"""Adaptive Multi-Range Global Illumination (AMRGI) Pass for PyMordial Engine.
+"""Adaptive Multi-Range Global Illumination (SSRTGI) Pass for PyMordial Engine.
 
 A single screen-space diffuse GI pipeline that adapts per pixel between near,
 mid and far ray ranges. It is an independent implementation: it does not call,
@@ -6,11 +6,11 @@ copy, or run SSGI or RMGI.
 
 Pipeline (two compute dispatches per frame):
 
-1. ``amrgi_trace.comp`` — half-resolution trace. One frame-rotated cosine ray
+1. ``ssrtgi_trace.comp`` — half-resolution trace. One frame-rotated cosine ray
    per active sample, continued continuously through near -> mid -> far. Writes
    raw radiance + confidence and an auxiliary (hit distance, range class,
    confidence, miss streak) texture used for next-frame adaptation.
-2. ``amrgi_reconstruct.comp`` — full-resolution temporal reconstruction plus
+2. ``ssrtgi_reconstruct.comp`` — full-resolution temporal reconstruction plus
    edge-aware spatial upscale.
 
 Resource roles:
@@ -34,7 +34,7 @@ from engine.gfx.shader_utils import load_shader
 from engine.gfx.ssrt_plan import SSRTCapability, SSRTPlan, SSRTResourceState, resolve_ssrt_plan
 
 
-class AMRGIPass(RenderPass):
+class SSRTGIPass(RenderPass):
     """Adaptive Multi-Range Global Illumination (experimental).
 
     Stage 11: the pass owns two independently allocatable resource bundles.
@@ -100,7 +100,7 @@ class AMRGIPass(RenderPass):
         resolution_scale: float = 0.5,
         plan: SSRTPlan | None = None,
     ) -> None:
-        super().__init__(name="AMRGIPass", enabled=True)
+        super().__init__(name="SSRTGIPass", enabled=True)
         self.ctx = ctx
         self.requested_backend = "ADAPTIVE"
         self.active_backend = "ADAPTIVE"
@@ -146,10 +146,10 @@ class AMRGIPass(RenderPass):
 
         self.black_fallback = self.ctx.texture((1, 1), 4, data=b"\x00" * 8, dtype="f2")
 
-        self.trace_prog = self.ctx.compute_shader(load_shader("amrgi_trace.comp"))
-        self.reconstruct_prog = self.ctx.compute_shader(load_shader("amrgi_reconstruct.comp"))
-        self.denoise_prog = self.ctx.compute_shader(load_shader("amrgi_denoise.comp"))
-        self.lone_reject_prog = self.ctx.compute_shader(load_shader("amrgi_lone_reject.comp"))
+        self.trace_prog = self.ctx.compute_shader(load_shader("ssrtgi_trace.comp"))
+        self.reconstruct_prog = self.ctx.compute_shader(load_shader("ssrtgi_reconstruct.comp"))
+        self.denoise_prog = self.ctx.compute_shader(load_shader("ssrtgi_denoise.comp"))
+        self.lone_reject_prog = self.ctx.compute_shader(load_shader("ssrtgi_lone_reject.comp"))
 
         self._u_trace = {
             name: self.trace_prog.get(name, None)
@@ -210,7 +210,7 @@ class AMRGIPass(RenderPass):
         self.prev_aux_tex = self._make_tex(self.width, self.height)
         # Shared local-diffuse visibility (Stage 3). Single-channel R16F at trace
         # resolution; consumed by SSRT AO. Owned here because Stage 3 evolves the
-        # AMRGI diffuse workload (no separate shared-resource owner yet).
+        # SSRTGI diffuse workload (no separate shared-resource owner yet).
         self.visibility_tex = self.ctx.texture((self.width, self.height), 1, dtype="f2")
         self.visibility_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
         self.visibility_tex.repeat_x = False
@@ -415,7 +415,7 @@ class AMRGIPass(RenderPass):
         self.fallback_reason = None
         if not radiance_requested and not visibility_requested and not direction_requested:
             self.active_backend = "OFF"
-            context.resources["amrgi_texture"] = self.black_fallback
+            context.resources["ssrtgi_texture"] = self.black_fallback
             self.invalidate_history()
             return
 
@@ -423,7 +423,7 @@ class AMRGIPass(RenderPass):
             # The plan requires the trace but the bundle was never prepared.
             self.active_backend = "OFF"
             self.fallback_reason = "diffuse trace bundle unavailable"
-            context.resources["amrgi_texture"] = self.black_fallback
+            context.resources["ssrtgi_texture"] = self.black_fallback
             self.invalidate_history()
             return
 
@@ -431,14 +431,14 @@ class AMRGIPass(RenderPass):
         if g_buffer is None:
             self.active_backend = "OFF"
             self.fallback_reason = "no G-buffer"
-            context.resources["amrgi_texture"] = self.black_fallback
+            context.resources["ssrtgi_texture"] = self.black_fallback
             self.invalidate_history()
             return
 
         self.active_backend = "ADAPTIVE"
         profiler = getattr(context, "profiler", None)
         if profiler is not None:
-            with profiler.region("AMRGI trace"):
+            with profiler.region("SSRTGI trace"):
                 self._trace(context, g_buffer, radiance_requested, visibility_requested,
                             direction_requested)
         else:
@@ -446,19 +446,19 @@ class AMRGIPass(RenderPass):
                         direction_requested)
         # Publish raw + aux diagnostics BEFORE the ping-pong swap so the
         # resources reference this frame's freshly written textures.
-        context.resources["amrgi_raw_texture"] = self.raw_radiance_tex
-        context.resources["amrgi_aux_texture"] = self.aux_tex
+        context.resources["ssrtgi_raw_texture"] = self.raw_radiance_tex
+        context.resources["ssrtgi_aux_texture"] = self.aux_tex
         # Shared local-diffuse visibility for SSRT AO (Stage 3).
         context.resources["ssrt_diffuse_visibility_raw"] = self.visibility_tex
         # Stage 8.3: current-frame sample support (trace resolution).
-        context.resources["amrgi_support_texture"] = self.support_tex
+        context.resources["ssrtgi_support_texture"] = self.support_tex
         # Stage 12.1: bent/open direction, published only when it is produced.
         if direction_requested and self.direction_tex is not None:
             context.resources["ssrt_diffuse_direction_raw"] = self.direction_tex
 
         if radiance_requested and self.gi_state is not SSRTResourceState.ABSENT:
             if profiler is not None:
-                with profiler.region("AMRGI reconstruct"):
+                with profiler.region("SSRTGI reconstruct"):
                     self._reconstruct(context, g_buffer)
             else:
                 self._reconstruct(context, g_buffer)
@@ -470,25 +470,25 @@ class AMRGIPass(RenderPass):
             published = self.resolved_tex
             denoise_src = self.resolved_tex
 
-            if bool(getattr(context.config, "amrgi_lone_reject_enabled", True)):
+            if bool(getattr(context.config, "ssrtgi_lone_reject_enabled", True)):
                 if profiler is not None:
-                    with profiler.region("AMRGI lone reject"):
+                    with profiler.region("SSRTGI lone reject"):
                         self._lone_reject(context, g_buffer)
                 else:
                     self._lone_reject(context, g_buffer)
                 denoise_src = self.lone_reject_tex
                 published = self.lone_reject_tex
 
-            iterations = max(0, min(5, int(getattr(context.config, "amrgi_denoise_iterations", 2))))
+            iterations = max(0, min(5, int(getattr(context.config, "ssrtgi_denoise_iterations", 2))))
             if iterations > 0:
                 if profiler is not None:
-                    with profiler.region("AMRGI denoise"):
+                    with profiler.region("SSRTGI denoise"):
                         self._denoise(context, g_buffer, denoise_src, iterations)
                 else:
                     self._denoise(context, g_buffer, denoise_src, iterations)
                 published = self.denoise_tex
 
-            context.resources["amrgi_texture"] = published
+            context.resources["ssrtgi_texture"] = published
 
             # Ping-pong: resolved becomes next frame's history; aux becomes prev-aux.
             self.resolved_tex, self.history_tex = self.history_tex, self.resolved_tex
@@ -497,8 +497,8 @@ class AMRGIPass(RenderPass):
             self._first_frame = False
         else:
             # Visibility-only: no GI reconstruction, no temporal history advance.
-            # Keep AMRGI's history invalid so a later AMRGI enable starts clean.
-            context.resources["amrgi_texture"] = self.black_fallback
+            # Keep SSRTGI's history invalid so a later SSRTGI enable starts clean.
+            context.resources["ssrtgi_texture"] = self.black_fallback
             self.invalidate_history()
 
     def _trace(self, context: RenderGraphContext, g_buffer,
@@ -529,9 +529,9 @@ class AMRGIPass(RenderPass):
         if u["u_TargetResolution"] is not None:
             u["u_TargetResolution"].value = self._target_res_tuple
         # Range boundaries: enforce 0 < near < mid < far with safe ordering.
-        near_end = max(float(getattr(cfg, "amrgi_near_end", 3.0)), 0.1)
-        mid_end = max(float(getattr(cfg, "amrgi_mid_end", 12.0)), near_end + 0.1)
-        far_end = max(float(getattr(cfg, "amrgi_far_end", 40.0)), mid_end + 0.1)
+        near_end = max(float(getattr(cfg, "ssrtgi_near_end", 3.0)), 0.1)
+        mid_end = max(float(getattr(cfg, "ssrtgi_mid_end", 12.0)), near_end + 0.1)
+        far_end = max(float(getattr(cfg, "ssrtgi_far_end", 40.0)), mid_end + 0.1)
         if u["u_NearEnd"] is not None:
             u["u_NearEnd"].value = near_end
         if u["u_MidEnd"] is not None:
@@ -539,19 +539,19 @@ class AMRGIPass(RenderPass):
         if u["u_FarEnd"] is not None:
             u["u_FarEnd"].value = far_end
         if u["u_NearSteps"] is not None:
-            u["u_NearSteps"].value = max(1, min(32, int(getattr(cfg, "amrgi_near_steps", 7))))
+            u["u_NearSteps"].value = max(1, min(32, int(getattr(cfg, "ssrtgi_near_steps", 7))))
         if u["u_MidSteps"] is not None:
-            u["u_MidSteps"].value = max(1, min(32, int(getattr(cfg, "amrgi_mid_steps", 5))))
+            u["u_MidSteps"].value = max(1, min(32, int(getattr(cfg, "ssrtgi_mid_steps", 5))))
         if u["u_FarSteps"] is not None:
-            u["u_FarSteps"].value = max(1, min(32, int(getattr(cfg, "amrgi_far_steps", 4))))
+            u["u_FarSteps"].value = max(1, min(32, int(getattr(cfg, "ssrtgi_far_steps", 4))))
         if u["u_RefineIters"] is not None:
-            u["u_RefineIters"].value = max(0, min(8, int(getattr(cfg, "amrgi_near_refine_steps", 3))))
+            u["u_RefineIters"].value = max(0, min(8, int(getattr(cfg, "ssrtgi_near_refine_steps", 3))))
         if u["u_Thickness"] is not None:
-            u["u_Thickness"].value = float(getattr(cfg, "amrgi_thickness", 0.30))
+            u["u_Thickness"].value = float(getattr(cfg, "ssrtgi_thickness", 0.30))
         if u["u_Intensity"] is not None:
-            u["u_Intensity"].value = float(getattr(cfg, "amrgi_intensity", 1.0))
+            u["u_Intensity"].value = float(getattr(cfg, "ssrtgi_intensity", 1.0))
         if u["u_RayCount"] is not None:
-            ray_count = max(1, min(32, int(getattr(cfg, "amrgi_ray_count", 1))))
+            ray_count = max(1, min(32, int(getattr(cfg, "ssrtgi_ray_count", 1))))
             # Stage 12 repair: the bent direction is a *directional statistic*
             # (the openness-weighted mean of the sampled hemisphere). A single
             # ray cannot estimate a mean, so it produces pure per-pixel noise
@@ -561,13 +561,13 @@ class AMRGIPass(RenderPass):
                 ray_count = max(ray_count, 8)
             u["u_RayCount"].value = ray_count
         if u["u_RadianceClamp"] is not None:
-            u["u_RadianceClamp"].value = max(0.1, float(getattr(cfg, "amrgi_radiance_clamp", 4.0)))
+            u["u_RadianceClamp"].value = max(0.1, float(getattr(cfg, "ssrtgi_radiance_clamp", 4.0)))
         if u["u_HistoryValid"] is not None:
             u["u_HistoryValid"].value = 0 if self._first_frame else 1
         if u["u_MidRate"] is not None:
-            u["u_MidRate"].value = max(1, int(getattr(cfg, "amrgi_mid_rate", 2)))
+            u["u_MidRate"].value = max(1, int(getattr(cfg, "ssrtgi_mid_rate", 2)))
         if u["u_FarRate"] is not None:
-            u["u_FarRate"].value = max(1, int(getattr(cfg, "amrgi_far_rate", 4)))
+            u["u_FarRate"].value = max(1, int(getattr(cfg, "ssrtgi_far_rate", 4)))
         if u["u_AORadius"] is not None:
             u["u_AORadius"].value = max(0.05, float(getattr(cfg, "ssrt_ao_radius", 0.5)))
         if u["u_RadianceRequested"] is not None:
@@ -601,7 +601,7 @@ class AMRGIPass(RenderPass):
         if u["u_HalfResolution"] is not None:
             u["u_HalfResolution"].value = self._half_res_tuple
         if u["u_TemporalBlend"] is not None:
-            u["u_TemporalBlend"].value = float(getattr(cfg, "amrgi_temporal_blend", 0.90))
+            u["u_TemporalBlend"].value = float(getattr(cfg, "ssrtgi_temporal_blend", 0.90))
         if u["u_HistoryValid"] is not None:
             u["u_HistoryValid"].value = 0 if self._first_frame else 1
         if u["u_PrevView"] is not None:
@@ -612,22 +612,22 @@ class AMRGIPass(RenderPass):
             prev_jitter = context.resources.get("prev_jitter", (0.0, 0.0))
             u["u_PrevJitter"].value = (float(prev_jitter[0]), float(prev_jitter[1]))
         if u["u_SpatialStrength"] is not None:
-            u["u_SpatialStrength"].value = max(0.0, min(1.0, float(getattr(cfg, "amrgi_spatial_strength", 1.0))))
+            u["u_SpatialStrength"].value = max(0.0, min(1.0, float(getattr(cfg, "ssrtgi_spatial_strength", 1.0))))
         if u["u_DepthEdge"] is not None:
-            u["u_DepthEdge"].value = max(0.1, float(getattr(cfg, "amrgi_depth_edge", 1.0)))
+            u["u_DepthEdge"].value = max(0.1, float(getattr(cfg, "ssrtgi_depth_edge", 1.0)))
         if u["u_NormalEdge"] is not None:
-            u["u_NormalEdge"].value = max(1.0, float(getattr(cfg, "amrgi_normal_edge", 16.0)))
+            u["u_NormalEdge"].value = max(1.0, float(getattr(cfg, "ssrtgi_normal_edge", 16.0)))
         if u["u_MaxHistory"] is not None:
-            u["u_MaxHistory"].value = max(1.0, float(getattr(cfg, "amrgi_max_history", 32.0)))
+            u["u_MaxHistory"].value = max(1.0, float(getattr(cfg, "ssrtgi_max_history", 32.0)))
         if u["u_MissDecay"] is not None:
-            u["u_MissDecay"].value = min(max(float(getattr(cfg, "amrgi_miss_decay", 0.90)), 0.0), 1.0)
+            u["u_MissDecay"].value = min(max(float(getattr(cfg, "ssrtgi_miss_decay", 0.90)), 0.0), 1.0)
         if u["u_MotionRejectStart"] is not None:
-            u["u_MotionRejectStart"].value = max(0.0, float(getattr(cfg, "amrgi_motion_reject_start", 2.0)))
+            u["u_MotionRejectStart"].value = max(0.0, float(getattr(cfg, "ssrtgi_motion_reject_start", 2.0)))
         if u["u_MotionRejectEnd"] is not None:
-            start = max(0.0, float(getattr(cfg, "amrgi_motion_reject_start", 2.0)))
-            u["u_MotionRejectEnd"].value = max(start + 1e-3, float(getattr(cfg, "amrgi_motion_reject_end", 24.0)))
+            start = max(0.0, float(getattr(cfg, "ssrtgi_motion_reject_start", 2.0)))
+            u["u_MotionRejectEnd"].value = max(start + 1e-3, float(getattr(cfg, "ssrtgi_motion_reject_end", 24.0)))
         if u["u_TemporalEnabled"] is not None:
-            u["u_TemporalEnabled"].value = 1 if bool(getattr(cfg, "amrgi_temporal_enabled", True)) else 0
+            u["u_TemporalEnabled"].value = 1 if bool(getattr(cfg, "ssrtgi_temporal_enabled", True)) else 0
 
         gx = (self.full_width + 7) // 8
         gy = (self.full_height + 7) // 8
@@ -653,13 +653,13 @@ class AMRGIPass(RenderPass):
         if u["u_FullResolution"] is not None:
             u["u_FullResolution"].value = self._full_res_tuple
         if u["u_DepthStrength"] is not None:
-            u["u_DepthStrength"].value = max(0.1, float(getattr(cfg, "amrgi_denoise_depth_strength", 1.0)))
+            u["u_DepthStrength"].value = max(0.1, float(getattr(cfg, "ssrtgi_denoise_depth_strength", 1.0)))
         if u["u_NormalStrength"] is not None:
-            u["u_NormalStrength"].value = max(1.0, float(getattr(cfg, "amrgi_denoise_normal_strength", 16.0)))
+            u["u_NormalStrength"].value = max(1.0, float(getattr(cfg, "ssrtgi_denoise_normal_strength", 16.0)))
         if u["u_MinSupport"] is not None:
-            u["u_MinSupport"].value = max(1, min(8, int(getattr(cfg, "amrgi_lone_reject_min_support", 2))))
+            u["u_MinSupport"].value = max(1, min(8, int(getattr(cfg, "ssrtgi_lone_reject_min_support", 2))))
         if u["u_DebugView"] is not None:
-            u["u_DebugView"].value = int(getattr(cfg, "amrgi_lone_reject_debug", 0))
+            u["u_DebugView"].value = int(getattr(cfg, "ssrtgi_lone_reject_debug", 0))
 
         gx = (self.full_width + 7) // 8
         gy = (self.full_height + 7) // 8
@@ -678,11 +678,11 @@ class AMRGIPass(RenderPass):
         if u["u_FullResolution"] is not None:
             u["u_FullResolution"].value = self._full_res_tuple
         if u["u_DenoiseStrength"] is not None:
-            u["u_DenoiseStrength"].value = min(max(float(getattr(cfg, "amrgi_denoise_strength", 1.0)), 0.0), 1.0)
+            u["u_DenoiseStrength"].value = min(max(float(getattr(cfg, "ssrtgi_denoise_strength", 1.0)), 0.0), 1.0)
         if u["u_DepthStrength"] is not None:
-            u["u_DepthStrength"].value = max(0.1, float(getattr(cfg, "amrgi_denoise_depth_strength", 1.0)))
+            u["u_DepthStrength"].value = max(0.1, float(getattr(cfg, "ssrtgi_denoise_depth_strength", 1.0)))
         if u["u_NormalStrength"] is not None:
-            u["u_NormalStrength"].value = max(1.0, float(getattr(cfg, "amrgi_denoise_normal_strength", 16.0)))
+            u["u_NormalStrength"].value = max(1.0, float(getattr(cfg, "ssrtgi_denoise_normal_strength", 16.0)))
 
         gx = (self.full_width + 7) // 8
         gy = (self.full_height + 7) // 8

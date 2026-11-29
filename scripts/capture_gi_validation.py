@@ -1,8 +1,8 @@
 """Controlled screenshot-capture tool for the GI Validation Lab example.
 
 Runs ``examples/08_gi_validation_lab.py`` under a fixed, equalized analytical
-state and captures comparable screenshots for GI Off / SSGI / RMGI / AMRGI
-(Medium/High/Cinematic), plus GI debug buffers and AMRGI diagnostics where the
+state and captures comparable screenshots for GI Off / SSGI / RMGI / SSRTGI
+(Medium/High/Cinematic), plus GI debug buffers and SSRTGI diagnostics where the
 engine exposes them.
 
 This tool does NOT modify any GI implementation, scene geometry, or renderer
@@ -13,8 +13,8 @@ Usage::
 
     python scripts/capture_gi_validation.py --help
     python scripts/capture_gi_validation.py --resolution 640x360 \
-        --cameras reference --methods OFF,SSGI,RMGI,AMRGI \
-        --amrgi-quality MEDIUM --output build/gi_validation_captures_smoke
+        --cameras reference --methods OFF,SSGI,RMGI,SSRTGI \
+        --ssrtgi-quality MEDIUM --output build/gi_validation_captures_smoke
     python scripts/capture_gi_validation.py            # full 1920x1080 matrix
 
 Output (gitignored under build/):
@@ -23,7 +23,7 @@ Output (gitignored under build/):
         summary.md
         camera_01_reference/final/*.png
         camera_01_reference/gi_buffers/*.png
-        camera_01_reference/amrgi_diagnostics/*.png
+        camera_01_reference/ssrtgi_diagnostics/*.png
         contact_sheets/*.png   (if Pillow is available)
 """
 
@@ -57,23 +57,23 @@ CAMERA_KEYS = (
 DEBUG_VIEWS = {
     "SSGI": 8,       # GBufferDebugMode.SSGI
     "RMGI": 13,      # GBufferDebugMode.RMGI
-    "AMRGI": 24,     # GBufferDebugMode.AMRGI (resolved total)
+    "SSRTGI": 24,     # GBufferDebugMode.SSRTGI (resolved total)
     "GI_TOTAL": 10,  # GBufferDebugMode.GI_TOTAL (consolidated indirect diffuse)
-    "AMRGI_RAW": 25,        # raw trace radiance (pre-reconstruction)
-    "AMRGI_CONFIDENCE": 26,  # confidence (grayscale)
-    "AMRGI_HIT_RANGE": 27,   # hit range class (R=near, G=mid, B=far)
-    "AMRGI_HIT_DISTANCE": 28,  # normalized hit distance
-    "AMRGI_VALIDITY": 29,    # validity (G=hit, B=miss, R=background)
+    "SSRTGI_RAW": 25,        # raw trace radiance (pre-reconstruction)
+    "SSRTGI_CONFIDENCE": 26,  # confidence (grayscale)
+    "SSRTGI_HIT_RANGE": 27,   # hit range class (R=near, G=mid, B=far)
+    "SSRTGI_HIT_DISTANCE": 28,  # normalized hit distance
+    "SSRTGI_VALIDITY": 29,    # validity (G=hit, B=miss, R=background)
 }
 
-# AMRGI diagnostic views that are now implemented (Phase 2 of AMRGI-3).
-AMRGI_DIAGNOSTIC_VIEWS = (
-    "AMRGI_RAW", "AMRGI_CONFIDENCE", "AMRGI_HIT_RANGE",
-    "AMRGI_HIT_DISTANCE", "AMRGI_VALIDITY",
+# SSRTGI diagnostic views that are now implemented (Phase 2 of SSRTGI-3).
+SSRTGI_DIAGNOSTIC_VIEWS = (
+    "SSRTGI_RAW", "SSRTGI_CONFIDENCE", "SSRTGI_HIT_RANGE",
+    "SSRTGI_HIT_DISTANCE", "SSRTGI_VALIDITY",
 )
 
-# AMRGI diagnostic views that would be desirable but are NOT implemented.
-UNSUPPORTED_AMRGI_DIAGNOSTICS = (
+# SSRTGI diagnostic views that would be desirable but are NOT implemented.
+UNSUPPORTED_SSRTGI_DIAGNOSTICS = (
     "temporal_radiance", "scheduling_mask",
 )
 
@@ -109,17 +109,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output", type=Path, default=Path("build/gi_validation_captures"))
     parser.add_argument("--cameras", type=_csv, default=list(CAMERA_KEYS),
                         help="Comma-separated camera keys (reference,rgb,thin,shadow,doorway,range,motion,screen_space).")
-    parser.add_argument("--methods", type=_csv, default=["OFF", "SSGI", "RMGI", "AMRGI"],
-                        help="Comma-separated GI methods (OFF,SSGI,RMGI,AMRGI).")
-    parser.add_argument("--amrgi-quality", type=_csv, default=["MEDIUM", "HIGH", "CINEMATIC"],
-                        help="Comma-separated AMRGI qualities (LOW,MEDIUM,HIGH,ULTRA,CINEMATIC).")
+    parser.add_argument("--methods", type=_csv, default=["OFF", "SSGI", "RMGI", "SSRTGI"],
+                        help="Comma-separated GI methods (OFF,SSGI,RMGI,SSRTGI).")
+    parser.add_argument("--ssrtgi-quality", type=_csv, default=["MEDIUM", "HIGH", "CINEMATIC"],
+                        help="Comma-separated SSRTGI qualities (LOW,MEDIUM,HIGH,ULTRA,CINEMATIC).")
     parser.add_argument("--light-config", default="SUN",
                         help="Default light configuration (SUN,+POINT,+SPOT,+EMISSIVE,ALL).")
     parser.add_argument("--ao", choices=("OFF", "ON"), default="OFF")
     parser.add_argument("--warmup", type=int, default=60, help="Frames after app init before any capture.")
     parser.add_argument("--settle", type=int, default=60, help="Frames after each camera/GI switch.")
     parser.add_argument("--capture", type=_csv, default=["final", "gi"],
-                        help="What to capture: final,gi,amrgi_diag.")
+                        help="What to capture: final,gi,ssrtgi_diag.")
     parser.add_argument("--motion-state", choices=("paused", "running"), default="paused")
     parser.add_argument("--motion-sequence", action="store_true",
                         help="Capture a deterministic motion sequence instead of the static matrix.")
@@ -169,7 +169,7 @@ class CaptureRecord:
     camera_target: list[float]
     camera_fov: float
     method: str
-    amrgi_quality: str | None
+    ssrtgi_quality: str | None
     light_config: str
     debug_view: str
     filename: str
@@ -254,7 +254,7 @@ class CaptureSession:
             self._frame += 1
 
     def _invalidate_gi_history(self) -> None:
-        for name in ("ssgi_pass", "rmgi_pass", "amrgi_pass"):
+        for name in ("ssgi_pass", "rmgi_pass", "ssrtgi_pass"):
             gi_pass = getattr(self.app.pipeline, name, None)
             if gi_pass is not None and hasattr(gi_pass, "invalidate_history"):
                 gi_pass.invalidate_history()
@@ -265,11 +265,11 @@ class CaptureSession:
         self.overlay._set_camera_preset(self.app, index)
         self._invalidate_gi_history()
 
-    def set_method(self, method: str, amrgi_quality: str | None) -> None:
+    def set_method(self, method: str, ssrtgi_quality: str | None) -> None:
         self.overlay.gi_mode = method
-        if method == "AMRGI" and amrgi_quality is not None:
-            labels = [lbl.upper() for lbl in self.lab.AMRGI_QUALITY_LABELS]
-            self.overlay.amrgi_quality_idx = labels.index(amrgi_quality.upper())
+        if method == "SSRTGI" and ssrtgi_quality is not None:
+            labels = [lbl.upper() for lbl in self.lab.SSRTGI_QUALITY_LABELS]
+            self.overlay.ssrtgi_quality_idx = labels.index(ssrtgi_quality.upper())
         self.overlay._apply_gi_mode(self.app)
         self.overlay.equalize(self.app)
         self._invalidate_gi_history()
@@ -296,7 +296,7 @@ class CaptureSession:
         return True
 
     def capture(self, camera_key: str, camera_index: int, method: str,
-                amrgi_quality: str | None, debug_view: str, subdir: str,
+                ssrtgi_quality: str | None, debug_view: str, subdir: str,
                 filename: str) -> None:
         _, name, pos, target, fov = self._camera_info(camera_index)
         path = self.args.output / subdir / filename
@@ -312,7 +312,7 @@ class CaptureSession:
         self.records.append(CaptureRecord(
             camera_key=camera_key, camera_index=camera_index, camera_name=name,
             camera_position=list(pos), camera_target=list(target), camera_fov=fov,
-            method=method, amrgi_quality=amrgi_quality,
+            method=method, ssrtgi_quality=ssrtgi_quality,
             light_config=self.args.light_config.upper(), debug_view=debug_view,
             filename=str(path.relative_to(self.args.output)) if ok else "",
             success=ok, note=note,
@@ -330,15 +330,15 @@ class CaptureSession:
             "gi_mode": cfg.gi_mode,
             "ssgi_intensity": cfg.ssgi_intensity,
             "rmgi_intensity": cfg.rmgi_intensity,
-            "amrgi_intensity": cfg.amrgi_intensity,
-            "amrgi_resolution_scale": cfg.amrgi_resolution_scale,
-            "amrgi_ray_count": cfg.amrgi_ray_count,
-            "amrgi_near_steps": cfg.amrgi_near_steps,
-            "amrgi_mid_steps": cfg.amrgi_mid_steps,
-            "amrgi_far_steps": cfg.amrgi_far_steps,
-            "amrgi_near_refine_steps": cfg.amrgi_near_refine_steps,
-            "amrgi_mid_rate": cfg.amrgi_mid_rate,
-            "amrgi_far_rate": cfg.amrgi_far_rate,
+            "ssrtgi_intensity": cfg.ssrtgi_intensity,
+            "ssrtgi_resolution_scale": cfg.ssrtgi_resolution_scale,
+            "ssrtgi_ray_count": cfg.ssrtgi_ray_count,
+            "ssrtgi_near_steps": cfg.ssrtgi_near_steps,
+            "ssrtgi_mid_steps": cfg.ssrtgi_mid_steps,
+            "ssrtgi_far_steps": cfg.ssrtgi_far_steps,
+            "ssrtgi_near_refine_steps": cfg.ssrtgi_near_refine_steps,
+            "ssrtgi_mid_rate": cfg.ssrtgi_mid_rate,
+            "ssrtgi_far_rate": cfg.ssrtgi_far_rate,
             "exposure": cfg.exposure,
             "exposure_compensation": cfg.exposure_compensation,
             "auto_exposure_enabled": cfg.auto_exposure_enabled,
@@ -380,8 +380,8 @@ def camera_dir(index: int, key: str) -> str:
 
 
 def method_slug(method: str, quality: str | None) -> str:
-    if method == "AMRGI" and quality:
-        return f"amrgi_{quality.lower()}"
+    if method == "SSRTGI" and quality:
+        return f"ssrtgi_{quality.lower()}"
     return method.lower()
 
 
@@ -394,9 +394,9 @@ def _method_variants(args) -> list[tuple[str, str | None]]:
     variants: list[tuple[str, str | None]] = []
     for method in args.methods:
         m = method.upper()
-        if m == "AMRGI":
-            for q in args.amrgi_quality:
-                variants.append(("AMRGI", q.upper()))
+        if m == "SSRTGI":
+            for q in args.ssrtgi_quality:
+                variants.append(("SSRTGI", q.upper()))
         elif m in ("OFF", "SSGI", "RMGI"):
             variants.append((m, None))
     return variants
@@ -406,7 +406,7 @@ def run_static_matrix(session: CaptureSession, args) -> None:
     variants = _method_variants(args)
     want_final = "final" in args.capture
     want_gi = "gi" in args.capture
-    want_diag = "amrgi_diag" in args.capture
+    want_diag = "ssrtgi_diag" in args.capture
     diag_cameras = {"doorway", "range", "motion"}
     # GI buffers are bounded to the six static diagnostic cameras (spec §21).
     gi_buffer_cameras = {"reference", "rgb", "thin", "shadow", "doorway", "range"}
@@ -430,20 +430,20 @@ def run_static_matrix(session: CaptureSession, args) -> None:
                 session.capture(cam_key, cam_index, method, quality, "OFF",
                                 f"{cdir}/final", f"{cdir.split('/')[-1]}__{ms}__final.png")
 
-            if want_gi and method in ("SSGI", "RMGI", "AMRGI") and cam_key in gi_buffer_cameras:
+            if want_gi and method in ("SSGI", "RMGI", "SSRTGI") and cam_key in gi_buffer_cameras:
                 session.set_debug_view(method)
                 session._step(2)
                 session.capture(cam_key, cam_index, method, quality, method,
                                 f"{cdir}/gi_buffers", f"{cdir.split('/')[-1]}__{ms}__gi_buffer.png")
                 session.set_debug_view("OFF")
 
-            if want_diag and method == "AMRGI" and cam_key in diag_cameras:
-                # Capture every implemented AMRGI diagnostic view.
-                for view in ("AMRGI",) + AMRGI_DIAGNOSTIC_VIEWS:
+            if want_diag and method == "SSRTGI" and cam_key in diag_cameras:
+                # Capture every implemented SSRTGI diagnostic view.
+                for view in ("SSRTGI",) + SSRTGI_DIAGNOSTIC_VIEWS:
                     session.set_debug_view(view)
                     session._step(2)
                     session.capture(cam_key, cam_index, method, quality, view,
-                                    f"{cdir}/amrgi_diagnostics",
+                                    f"{cdir}/ssrtgi_diagnostics",
                                     f"{cdir.split('/')[-1]}__{ms}__{view.lower()}.png")
                 session.set_debug_view("OFF")
 
@@ -508,7 +508,7 @@ def write_manifest(session: CaptureSession, args, started: str) -> None:
             "settle_frames": args.settle,
         },
         "live_config": session.live_config(),
-        "unsupported_amrgi_diagnostics": list(UNSUPPORTED_AMRGI_DIAGNOSTICS),
+        "unsupported_ssrtgi_diagnostics": list(UNSUPPORTED_SSRTGI_DIAGNOSTICS),
         "captures": [
             {
                 "camera_key": r.camera_key,
@@ -518,7 +518,7 @@ def write_manifest(session: CaptureSession, args, started: str) -> None:
                 "camera_target": r.camera_target,
                 "camera_fov": r.camera_fov,
                 "method": r.method,
-                "amrgi_quality": r.amrgi_quality,
+                "ssrtgi_quality": r.ssrtgi_quality,
                 "light_config": r.light_config,
                 "debug_view": r.debug_view,
                 "filename": r.filename,
@@ -545,7 +545,7 @@ def write_summary(session: CaptureSession, args, started: str) -> None:
         "",
         "## Controlled comparison state",
         "- Exposure 1.0, compensation 0.0, auto-exposure OFF",
-        "- GI intensity 1.0 for SSGI / RMGI / AMRGI",
+        "- GI intensity 1.0 for SSGI / RMGI / SSRTGI",
         f"- AO: {args.ao} | AA: FXAA | Light config: {args.light_config.upper()}",
         f"- Motion: {args.motion_state} | UI overlay: {'included' if args.include_ui else 'excluded'}",
         "",
@@ -555,23 +555,23 @@ def write_summary(session: CaptureSession, args, started: str) -> None:
         "## Methods",
         ", ".join(args.methods),
         "",
-        "## AMRGI qualities",
-        ", ".join(args.amrgi_quality),
+        "## SSRTGI qualities",
+        ", ".join(args.ssrtgi_quality),
         "",
         "## Inventory",
         f"- Captures written: {ok}",
         f"- Captures failed: {len(failed)}",
         "",
-        "## Unsupported AMRGI diagnostics",
-        "The engine exposes only the AMRGI total debug view (mode 24). The following",
+        "## Unsupported SSRTGI diagnostics",
+        "The engine exposes only the SSRTGI total debug view (mode 24). The following",
         "diagnostic views do not exist and were NOT fabricated:",
-        ", ".join(UNSUPPORTED_AMRGI_DIAGNOSTICS),
+        ", ".join(UNSUPPORTED_SSRTGI_DIAGNOSTICS),
         "",
     ]
     if failed:
         lines.append("## Failures")
         for r in failed:
-            lines.append(f"- {r.camera_key}/{r.method}/{r.amrgi_quality}: {r.note}")
+            lines.append(f"- {r.camera_key}/{r.method}/{r.ssrtgi_quality}: {r.note}")
         lines.append("")
     (args.output / "summary.md").write_text("\n".join(lines), encoding="utf-8")
 
@@ -586,7 +586,7 @@ def write_contact_sheets(session: CaptureSession, args) -> None:
 
     # Final methods by camera.
     methods = [("OFF", None), ("SSGI", None), ("RMGI", None),
-               ("AMRGI", "MEDIUM"), ("AMRGI", "HIGH"), ("AMRGI", "CINEMATIC")]
+               ("SSRTGI", "MEDIUM"), ("SSRTGI", "HIGH"), ("SSRTGI", "CINEMATIC")]
     rows = []
     for cam_key in args.cameras:
         if cam_key not in CAMERA_KEYS:

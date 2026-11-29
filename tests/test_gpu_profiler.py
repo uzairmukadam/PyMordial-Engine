@@ -76,20 +76,20 @@ class TestGpuPassProfiler:
         profiler.destroy()
 
     def test_nested_regions_report_independently(self, render_ctx: RenderContext):
-        """Stage 1: an enclosing region (e.g. "AMRGI total") may contain finer
-        regions ("AMRGI trace"/"AMRGI reconstruct") and both report timings."""
+        """Stage 1: an enclosing region (e.g. "SSRTGI total") may contain finer
+        regions ("SSRTGI trace"/"SSRTGI reconstruct") and both report timings."""
         profiler = GpuPassProfiler(render_ctx.ctx, frame_lag=3)
 
         for _ in range(6):
             profiler.begin_frame()
-            with profiler.region("AMRGI total"):
-                with profiler.region("AMRGI trace"):
+            with profiler.region("SSRTGI total"):
+                with profiler.region("SSRTGI trace"):
                     render_ctx.ctx.clear(0.0, 0.0, 0.0, 1.0)
-                with profiler.region("AMRGI reconstruct"):
+                with profiler.region("SSRTGI reconstruct"):
                     render_ctx.ctx.clear(0.0, 0.0, 0.0, 1.0)
             profiler.end_frame()
 
-        for name in ("AMRGI total", "AMRGI trace", "AMRGI reconstruct"):
+        for name in ("SSRTGI total", "SSRTGI trace", "SSRTGI reconstruct"):
             value = profiler.get_ms(name)
             assert value is not None
             assert value >= 0.0
