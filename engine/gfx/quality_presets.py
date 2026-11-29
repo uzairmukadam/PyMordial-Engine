@@ -91,6 +91,15 @@ class RenderConfig:
     # is unavailable.
     ssrt_ao_radius: float = 0.5
 
+    # Stage 12.2: directional SSRT AO. When enabled, AO additionally consumes the
+    # bent/open direction produced by the shared diffuse trace so the ambient
+    # response follows the dominant open direction instead of being purely
+    # scalar. Off by default: ordinary SSRT AO never pays for the direction
+    # output.
+    ssrt_ao_directional: bool = False
+    # How strongly the bent direction biases the ambient response (0 = scalar).
+    ssrt_ao_directional_strength: float = 0.5
+
     # Global Illumination (SSGI vs Ray-Marched Global Illumination)
     gi_mode: str = "RMGI"  # "OFF", "IBL", "SSGI", "RMGI"
     ssgi_steps: int = 16
@@ -182,6 +191,45 @@ class RenderConfig:
     ssr_steps: int = 48
     ssr_max_roughness: float = 0.65
     ssr_thickness: float = 0.12
+
+    # Stage 12.3: specular occlusion. Suppresses environment/specular
+    # contribution where nearby geometry blocks the specular lobe. Shares the
+    # SSR trace when SSR is enabled; otherwise runs the same trace with radiance
+    # output disabled. Off by default.
+    ssrt_specular_occlusion: bool = False
+    # Short-range distance (m) used for the specular occlusion visibility estimate.
+    ssrt_specular_occlusion_range: float = 1.0
+    # How strongly the visibility signal suppresses indirect specular (0..1).
+    ssrt_specular_occlusion_strength: float = 1.0
+
+    # Stage 12.4: material roughness drives the SSRT reflection lobe. The debug
+    # override is explicit and off by default so material roughness stays
+    # authoritative.
+    ssr_roughness_override_enabled: bool = False
+    ssr_roughness_override: float = 0.0
+    # How far roughness spreads the reflection direction (0 = mirror only).
+    ssr_glossy_lobe_strength: float = 1.0
+
+    # Stage 12.5: SSRT contact shadows (directed transport). Supplements existing
+    # shadow maps with small-scale contact detail. Off by default.
+    ssrt_contact_shadows: bool = False
+    ssrt_contact_shadow_distance: float = 0.5
+    ssrt_contact_shadow_steps: int = 16
+    ssrt_contact_shadow_thickness: float = 0.05
+    ssrt_contact_shadow_strength: float = 0.8
+    ssrt_contact_shadow_resolution_scale: float = 1.0
+
+    # Stage 12.6: screen-space refraction for transmissive materials. Forward+
+    # remains responsible for transparent shading; this only adds the
+    # transmitted scene contribution. Off by default.
+    ssrt_refraction: bool = False
+    ssrt_refraction_ior: float = 1.5
+    ssrt_refraction_max_distance: float = 8.0
+    ssrt_refraction_steps: int = 32
+    ssrt_refraction_thickness: float = 0.2
+    ssrt_refraction_resolution_scale: float = 1.0
+    # How strongly a valid refraction sample replaces the base frame (0..1).
+    ssrt_refraction_transmission: float = 1.0
     ssr_max_distance: float = 30.0
     # Stage 6: temporal stabilization. ssr_filter_mode selects the spatial stage
     # after temporal accumulation: 0 = spatial only (legacy), 1 = temporal + two

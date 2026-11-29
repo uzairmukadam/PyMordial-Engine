@@ -966,6 +966,27 @@ class DebugMenu:
                             et.ssrt_ao_radius = ssrt_rad_val
                             et.mark_custom()
 
+                        # ---- Stage 12.2: directional SSRT AO ----
+                        imgui.separator()
+                        imgui.text_disabled("SSRT Directional AO (Stage 12.2)")
+                        dir_changed, dir_val = imgui.checkbox(
+                            "Directional AO (bent normal)", et.ssrt_ao_directional
+                        )
+                        if dir_changed:
+                            et.ssrt_ao_directional = dir_val
+                            et.mark_custom()
+                            self.toast.show(
+                                f"Directional AO: {'ON' if dir_val else 'OFF'}", duration=1.5
+                            )
+                        if et.ssrt_ao_directional:
+                            dirs_changed, dirs_val = imgui.slider_float(
+                                "  Directional Strength",
+                                et.ssrt_ao_directional_strength, 0.0, 1.0, "%.2f",
+                            )
+                            if dirs_changed:
+                                et.ssrt_ao_directional_strength = dirs_val
+                                et.mark_custom()
+
                     ao_res_changed, ao_res_val = imgui.slider_float(
                         "AO Resolution Scale", float(getattr(et, "ao_resolution_scale", 1.0)), 0.25, 1.0, "%.2f"
                     )
@@ -1024,6 +1045,133 @@ class DebugMenu:
                     )
                     if ssr_res_changed:
                         et.ssr_resolution_scale = ssr_res_val
+                        et.mark_custom()
+
+                    # ---- Stage 12.4: PBR-driven rough / glossy reflections ----
+                    imgui.separator()
+                    imgui.text_disabled("SSRT Reflections (Stage 12.4)")
+                    ro_changed, ro_val = imgui.checkbox(
+                        "Roughness Debug Override", et.ssr_roughness_override_enabled
+                    )
+                    if ro_changed:
+                        et.ssr_roughness_override_enabled = ro_val
+                        et.mark_custom()
+                        self.toast.show(
+                            f"Roughness Override: {'ON' if ro_val else 'OFF (material)'}",
+                            duration=1.5,
+                        )
+                    if et.ssr_roughness_override_enabled:
+                        rov_changed, rov_val = imgui.slider_float(
+                            "Override Roughness", et.ssr_roughness_override, 0.0, 1.0, "%.2f"
+                        )
+                        if rov_changed:
+                            et.ssr_roughness_override = rov_val
+                            et.mark_custom()
+                    gl_changed, gl_val = imgui.slider_float(
+                        "Glossy Lobe Strength", et.ssr_glossy_lobe_strength, 0.0, 1.0, "%.2f"
+                    )
+                    if gl_changed:
+                        et.ssr_glossy_lobe_strength = gl_val
+                        et.mark_custom()
+
+                    # ---- Stage 12.3: specular occlusion ----
+                    imgui.separator()
+                    imgui.text_disabled("SSRT Specular Occlusion (Stage 12.3)")
+                    so_changed, so_val = imgui.checkbox(
+                        "Specular Occlusion", et.ssrt_specular_occlusion
+                    )
+                    if so_changed:
+                        et.ssrt_specular_occlusion = so_val
+                        et.mark_custom()
+                        self.toast.show(
+                            f"Specular Occlusion: {'ON' if so_val else 'OFF'}", duration=1.5
+                        )
+                    if et.ssrt_specular_occlusion:
+                        sor_changed, sor_val = imgui.slider_float(
+                            "  Occlusion Range", et.ssrt_specular_occlusion_range,
+                            0.1, 5.0, "%.2f m",
+                        )
+                        if sor_changed:
+                            et.ssrt_specular_occlusion_range = sor_val
+                            et.mark_custom()
+                        sos_changed, sos_val = imgui.slider_float(
+                            "  Occlusion Strength", et.ssrt_specular_occlusion_strength,
+                            0.0, 1.0, "%.2f",
+                        )
+                        if sos_changed:
+                            et.ssrt_specular_occlusion_strength = sos_val
+                            et.mark_custom()
+
+                # ---- Stage 12.5: SSRT contact shadows (directed transport) ----
+                imgui.separator()
+                imgui.text_disabled("SSRT Contact Shadows (Stage 12.5)")
+                cs_changed, cs_val = imgui.checkbox(
+                    "Contact Shadows", et.ssrt_contact_shadows
+                )
+                if cs_changed:
+                    et.ssrt_contact_shadows = cs_val
+                    et.mark_custom()
+                    self.toast.show(
+                        f"Contact Shadows: {'ON' if cs_val else 'OFF'}", duration=1.5
+                    )
+                if et.ssrt_contact_shadows:
+                    csd_changed, csd_val = imgui.slider_float(
+                        "  Distance", et.ssrt_contact_shadow_distance, 0.05, 3.0, "%.2f m"
+                    )
+                    if csd_changed:
+                        et.ssrt_contact_shadow_distance = csd_val
+                        et.mark_custom()
+                    css_changed, css_val = imgui.slider_int(
+                        "  Steps", et.ssrt_contact_shadow_steps, 4, 64
+                    )
+                    if css_changed:
+                        et.ssrt_contact_shadow_steps = css_val
+                        et.mark_custom()
+                    cst_changed, cst_val = imgui.slider_float(
+                        "  Thickness", et.ssrt_contact_shadow_thickness, 0.005, 0.5, "%.3f m"
+                    )
+                    if cst_changed:
+                        et.ssrt_contact_shadow_thickness = cst_val
+                        et.mark_custom()
+                    csstr_changed, csstr_val = imgui.slider_float(
+                        "  Strength", et.ssrt_contact_shadow_strength, 0.0, 1.0, "%.2f"
+                    )
+                    if csstr_changed:
+                        et.ssrt_contact_shadow_strength = csstr_val
+                        et.mark_custom()
+
+                # ---- Stage 12.6: SSRT screen-space refraction ----
+                imgui.separator()
+                imgui.text_disabled("SSRT Refraction (Stage 12.6)")
+                rf_changed, rf_val = imgui.checkbox("Refraction", et.ssrt_refraction)
+                if rf_changed:
+                    et.ssrt_refraction = rf_val
+                    et.mark_custom()
+                    self.toast.show(f"Refraction: {'ON' if rf_val else 'OFF'}", duration=1.5)
+                if et.ssrt_refraction:
+                    rfi_changed, rfi_val = imgui.slider_float(
+                        "  IOR", et.ssrt_refraction_ior, 1.0, 2.5, "%.2f"
+                    )
+                    if rfi_changed:
+                        et.ssrt_refraction_ior = rfi_val
+                        et.mark_custom()
+                    rft_changed, rft_val = imgui.slider_float(
+                        "  Transmission", et.ssrt_refraction_transmission, 0.0, 1.0, "%.2f"
+                    )
+                    if rft_changed:
+                        et.ssrt_refraction_transmission = rft_val
+                        et.mark_custom()
+                    rfd_changed, rfd_val = imgui.slider_float(
+                        "  Max Distance", et.ssrt_refraction_max_distance, 1.0, 30.0, "%.1f m"
+                    )
+                    if rfd_changed:
+                        et.ssrt_refraction_max_distance = rfd_val
+                        et.mark_custom()
+                    rfk_changed, rfk_val = imgui.slider_float(
+                        "  Thickness", et.ssrt_refraction_thickness, 0.01, 1.0, "%.2f"
+                    )
+                    if rfk_changed:
+                        et.ssrt_refraction_thickness = rfk_val
                         et.mark_custom()
 
                 # Anti-Aliasing Mode (Mutually Exclusive: OFF, FXAA, SMAA 1x, SMAA 2x, SMAA 4x, TAA)
@@ -2101,11 +2249,19 @@ class DebugMenu:
             imgui.text_disabled(
                 f"  diffuse={'ON' if ssrt['diffuse_active'] else 'off'} "
                 f"specular={'ON' if ssrt['specular_active'] else 'off'} "
+                f"directed={'ON' if ssrt['directed_active'] else 'off'} "
+                f"refraction={'ON' if ssrt.get('refraction_active') else 'off'} "
                 f"shared={'yes' if ssrt['shares_diffuse'] else 'no'}"
             )
             imgui.text_disabled(
                 f"  bundles trace={ssrt['diffuse_bundle']} gi={ssrt['gi_bundle']} "
-                f"spec={ssrt['specular_bundle']}"
+                f"dir={ssrt.get('direction_bundle', '-')} "
+                f"spec={ssrt['specular_bundle']} "
+                f"specvis={ssrt.get('specular_visibility_bundle', '-')}"
+            )
+            imgui.text_disabled(
+                f"  directed={ssrt.get('directed_bundle', '-')} "
+                f"refr={ssrt.get('refraction_bundle', '-')}"
             )
             if ssrt["plan_error"]:
                 imgui.text_colored(imgui.ImVec4(1.0, 0.55, 0.35, 1.0), f"  {ssrt['plan_error']}")

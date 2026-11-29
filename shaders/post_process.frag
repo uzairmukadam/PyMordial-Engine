@@ -38,6 +38,10 @@ uniform float u_VignetteSmoothness;           // 0.1 to 1.0
 uniform int   u_FilmGrainEnabled;
 uniform float u_FilmGrainIntensity;           // 0.0 to 0.20
 uniform float u_Time;
+// G-buffer debug views are diagnostic images, not scene radiance. They must be
+// shown verbatim (no exposure, grading, vignette or grain) so the displayed
+// value is exactly the channel the user selected.
+uniform int   u_DebugViewActive;
 
 // ---------------------------------------------------------------------------
 //  White balance
@@ -113,6 +117,14 @@ vec3 ApplyCDL(vec3 c, vec3 lift, vec3 gamma, vec3 gain) {
 }
 
 void main() {
+    // G-buffer debug views bypass the entire grading chain so the diagnostic
+    // channel is displayed exactly as produced (no exposure, tonemap, grading,
+    // vignette or grain). This keeps debug views readable and unambiguous.
+    if (u_DebugViewActive == 1) {
+        out_FinalColor = vec4(clamp(texture(u_SceneHDR, v_UV).rgb, 0.0, 1.0), 1.0);
+        return;
+    }
+
     // 1. Chromatic Aberration (radial spectral separation), sampled in HDR
     vec3 hdr;
     if (u_ChromaticAberrationEnabled == 1 && u_ChromaticAberrationIntensity > 0.0001) {

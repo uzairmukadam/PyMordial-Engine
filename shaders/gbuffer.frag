@@ -79,6 +79,11 @@ uniform float u_ConcreteFloorLayer = 0.0;
 uniform int u_SpecularAAEnabled = 1;
 uniform float u_SpecularAAStrength = 1.0;
 
+// Stage 12.6 (repaired): when 1, transmissive materials are excluded from the
+// opaque G-buffer so the dedicated transmission path can access the opaque
+// scene behind them without self-sampling.
+uniform int u_TransmissiveExcluded = 0;
+
 // Displacement modes (matches DisplacementMode enum in texture_atlas.py)
 const uint DISP_MODE_NONE = 0u;
 const uint DISP_MODE_POM = 1u;
@@ -353,4 +358,15 @@ void main() {
     out_Velocity = vec4(velocity, 0.0, 1.0);
     out_DispInfo = vec4(sample_uv, tex_layer, float(disp_mode));
     out_SurfaceID = float(v_EntityID + 1u);
+
+    // Stage 12.6 (repaired): transmissive surfaces must NOT occupy the opaque
+    // G-buffer when the dedicated transmission path is active. If they did, the
+    // refraction tracer would read the glass's own depth and the composite would
+    // sample scene colour that already contains the glass, producing obvious
+    // self-refraction. Discarding here leaves the opaque background depth/colour
+    // intact behind the glass. The transmissive surface is rendered separately
+    // into the transmission attributes (see the transmission pass).
+    if (u_TransmissiveExcluded == 1 && (mat_flags & 32u) != 0u) {
+        discard;
+    }
 }

@@ -47,6 +47,7 @@ class PostProcessPipeline:
         "_u_film_grain_enabled",
         "_u_film_grain_intensity",
         "_u_time",
+        "_u_debug_view_active",
     )
 
     def __init__(
@@ -96,6 +97,7 @@ class PostProcessPipeline:
         self._u_film_grain_enabled = self.program.get("u_FilmGrainEnabled", None)
         self._u_film_grain_intensity = self.program.get("u_FilmGrainIntensity", None)
         self._u_time = self.program.get("u_Time", None)
+        self._u_debug_view_active = self.program.get("u_DebugViewActive", None)
 
         # Assign texture unit bindings
         if "u_SceneHDR" in self.program:
@@ -279,6 +281,9 @@ class PostProcessPipeline:
 
         if self._u_time is not None:
             self._u_time.value = float(time_elapsed)
+
+        if self._u_debug_view_active is not None:
+            self._u_debug_view_active.value = 1 if int(getattr(self.config, "debug_gbuffer", 0)) != 0 else 0
 
         # Render procedural full-screen triangle
         self.quad_vao.render(mode=moderngl.TRIANGLES, vertices=3)

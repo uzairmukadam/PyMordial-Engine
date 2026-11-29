@@ -42,6 +42,23 @@ class GBufferDebugMode(IntEnum):
     AMRGI_VALIDITY = 29  # AMRGI validity (G=hit, B=miss, R=background)
     SSRT_VISIBILITY_RAW = 30  # Shared local-diffuse visibility (raw, trace-res)
     SSRT_AO = 31  # Final SSRT ambient occlusion (ao_texture)
+    AMRGI_SUPPORT = 32  # SSRT-GI sample support heatmap (Stage 8.3)
+    SSRT_DIRECTION = 33  # Bent/open diffuse direction (Stage 12.1)
+    SSRT_SPECULAR_VISIBILITY = 34  # Short-range specular visibility (Stage 12.3)
+    SSRT_CONTACT_SHADOW = 35  # Directed contact-shadow visibility (Stage 12.5)
+    SSRT_REFRACTION = 36  # Screen-space refraction transport (Stage 12.6)
+    # Stage 12 repair: separated, unambiguous SSRT diagnostic views.
+    SSRT_BENT_CONFIDENCE = 37  # Bent-direction support/confidence (grayscale)
+    SSRT_SPECULAR_DIRECTION = 38  # Specular reflection direction (RGB)
+    SSRT_SPECULAR_VALIDITY = 39  # Specular trace validity (grayscale)
+    SSRT_SPECULAR_DISTANCE = 40  # Specular hit distance (grayscale)
+    SSRT_SPECULAR_OCCLUSION_FACTOR = 41  # Final specular-occlusion multiplier
+    TRANSMISSION_MASK = 42  # Transmissive coverage (white = transmissive)
+    TRANSMISSION_NORMAL = 43  # Transmissive surface normal (RGB)
+    TRANSMISSION_DEPTH = 44  # Transmissive front depth (grayscale)
+    SSRT_REFRACTION_VALIDITY = 45  # Refraction validity (green/red/yellow)
+    SSRT_REFRACTION_RADIANCE = 46  # Sampled opaque-scene radiance through glass
+    SSRT_REFRACTION_OFFSET = 47  # Signed screen-space refraction UV offset
 
 
 class EngineTweaks:
@@ -145,6 +162,28 @@ class EngineTweaks:
         "ssr_max_roughness",
         "ssr_max_distance",
         "ssr_resolution_scale",
+        # Stage 12: demand-driven SSRT feature controls.
+        "ssrt_ao_directional",
+        "ssrt_ao_directional_strength",
+        "ssrt_specular_occlusion",
+        "ssrt_specular_occlusion_range",
+        "ssrt_specular_occlusion_strength",
+        "ssr_roughness_override_enabled",
+        "ssr_roughness_override",
+        "ssr_glossy_lobe_strength",
+        "ssrt_contact_shadows",
+        "ssrt_contact_shadow_distance",
+        "ssrt_contact_shadow_steps",
+        "ssrt_contact_shadow_thickness",
+        "ssrt_contact_shadow_strength",
+        "ssrt_contact_shadow_resolution_scale",
+        "ssrt_refraction",
+        "ssrt_refraction_ior",
+        "ssrt_refraction_max_distance",
+        "ssrt_refraction_steps",
+        "ssrt_refraction_thickness",
+        "ssrt_refraction_resolution_scale",
+        "ssrt_refraction_transmission",
         "fxaa_subpixel",
         "fxaa_edge_threshold",
         "smaa_threshold",
@@ -421,6 +460,28 @@ class EngineTweaks:
         self.ssr_max_roughness = 0.65
         self.ssr_max_distance = 30.0
         self.ssr_resolution_scale = 1.0
+        # Stage 12: demand-driven SSRT features (all off by default).
+        self.ssrt_ao_directional = False
+        self.ssrt_ao_directional_strength = 0.5
+        self.ssrt_specular_occlusion = False
+        self.ssrt_specular_occlusion_range = 1.0
+        self.ssrt_specular_occlusion_strength = 1.0
+        self.ssr_roughness_override_enabled = False
+        self.ssr_roughness_override = 0.0
+        self.ssr_glossy_lobe_strength = 1.0
+        self.ssrt_contact_shadows = False
+        self.ssrt_contact_shadow_distance = 0.5
+        self.ssrt_contact_shadow_steps = 16
+        self.ssrt_contact_shadow_thickness = 0.05
+        self.ssrt_contact_shadow_strength = 0.8
+        self.ssrt_contact_shadow_resolution_scale = 1.0
+        self.ssrt_refraction = False
+        self.ssrt_refraction_ior = 1.5
+        self.ssrt_refraction_max_distance = 8.0
+        self.ssrt_refraction_steps = 32
+        self.ssrt_refraction_thickness = 0.2
+        self.ssrt_refraction_resolution_scale = 1.0
+        self.ssrt_refraction_transmission = 1.0
         self.fxaa_subpixel = 0.75
         self.fxaa_edge_threshold = 0.125
         self.smaa_threshold = 0.08
@@ -843,6 +904,32 @@ class EngineTweaks:
             p_cfg.ssr_max_roughness = float(self.ssr_max_roughness)
             p_cfg.ssr_max_distance = float(self.ssr_max_distance)
             p_cfg.ssr_resolution_scale = float(self.ssr_resolution_scale)
+            # Stage 12: demand-driven SSRT features.
+            p_cfg.ssrt_ao_directional = bool(self.ssrt_ao_directional)
+            p_cfg.ssrt_ao_directional_strength = float(self.ssrt_ao_directional_strength)
+            p_cfg.ssrt_specular_occlusion = bool(self.ssrt_specular_occlusion)
+            p_cfg.ssrt_specular_occlusion_range = float(self.ssrt_specular_occlusion_range)
+            p_cfg.ssrt_specular_occlusion_strength = float(self.ssrt_specular_occlusion_strength)
+            p_cfg.ssr_roughness_override_enabled = bool(self.ssr_roughness_override_enabled)
+            p_cfg.ssr_roughness_override = float(self.ssr_roughness_override)
+            p_cfg.ssr_glossy_lobe_strength = float(self.ssr_glossy_lobe_strength)
+            p_cfg.ssrt_contact_shadows = bool(self.ssrt_contact_shadows)
+            p_cfg.ssrt_contact_shadow_distance = float(self.ssrt_contact_shadow_distance)
+            p_cfg.ssrt_contact_shadow_steps = int(self.ssrt_contact_shadow_steps)
+            p_cfg.ssrt_contact_shadow_thickness = float(self.ssrt_contact_shadow_thickness)
+            p_cfg.ssrt_contact_shadow_strength = float(self.ssrt_contact_shadow_strength)
+            p_cfg.ssrt_contact_shadow_resolution_scale = float(
+                self.ssrt_contact_shadow_resolution_scale
+            )
+            p_cfg.ssrt_refraction = bool(self.ssrt_refraction)
+            p_cfg.ssrt_refraction_ior = float(self.ssrt_refraction_ior)
+            p_cfg.ssrt_refraction_max_distance = float(self.ssrt_refraction_max_distance)
+            p_cfg.ssrt_refraction_steps = int(self.ssrt_refraction_steps)
+            p_cfg.ssrt_refraction_thickness = float(self.ssrt_refraction_thickness)
+            p_cfg.ssrt_refraction_resolution_scale = float(
+                self.ssrt_refraction_resolution_scale
+            )
+            p_cfg.ssrt_refraction_transmission = float(self.ssrt_refraction_transmission)
             p_cfg.aa_mode = getattr(self, "aa_mode", "OFF")
             # taa_enabled is derived: TAA is selected by aa_mode alone, so a
             # spatial mode can never run alongside the temporal stage.
@@ -1137,6 +1224,27 @@ class EngineTweaks:
             "ssr_max_roughness",
             "ssr_max_distance",
             "ssr_resolution_scale",
+            "ssrt_ao_directional",
+            "ssrt_ao_directional_strength",
+            "ssrt_specular_occlusion",
+            "ssrt_specular_occlusion_range",
+            "ssrt_specular_occlusion_strength",
+            "ssr_roughness_override_enabled",
+            "ssr_roughness_override",
+            "ssr_glossy_lobe_strength",
+            "ssrt_contact_shadows",
+            "ssrt_contact_shadow_distance",
+            "ssrt_contact_shadow_steps",
+            "ssrt_contact_shadow_thickness",
+            "ssrt_contact_shadow_strength",
+            "ssrt_contact_shadow_resolution_scale",
+            "ssrt_refraction",
+            "ssrt_refraction_ior",
+            "ssrt_refraction_max_distance",
+            "ssrt_refraction_steps",
+            "ssrt_refraction_thickness",
+            "ssrt_refraction_resolution_scale",
+            "ssrt_refraction_transmission",
             "fxaa_subpixel",
             "fxaa_edge_threshold",
             "smaa_threshold",
@@ -1393,6 +1501,29 @@ class EngineTweaks:
             "ssr_max_roughness": float(self.ssr_max_roughness),
             "ssr_max_distance": float(self.ssr_max_distance),
             "ssr_resolution_scale": float(self.ssr_resolution_scale),
+            "ssrt_ao_directional": bool(self.ssrt_ao_directional),
+            "ssrt_ao_directional_strength": float(self.ssrt_ao_directional_strength),
+            "ssrt_specular_occlusion": bool(self.ssrt_specular_occlusion),
+            "ssrt_specular_occlusion_range": float(self.ssrt_specular_occlusion_range),
+            "ssrt_specular_occlusion_strength": float(self.ssrt_specular_occlusion_strength),
+            "ssr_roughness_override_enabled": bool(self.ssr_roughness_override_enabled),
+            "ssr_roughness_override": float(self.ssr_roughness_override),
+            "ssr_glossy_lobe_strength": float(self.ssr_glossy_lobe_strength),
+            "ssrt_contact_shadows": bool(self.ssrt_contact_shadows),
+            "ssrt_contact_shadow_distance": float(self.ssrt_contact_shadow_distance),
+            "ssrt_contact_shadow_steps": int(self.ssrt_contact_shadow_steps),
+            "ssrt_contact_shadow_thickness": float(self.ssrt_contact_shadow_thickness),
+            "ssrt_contact_shadow_strength": float(self.ssrt_contact_shadow_strength),
+            "ssrt_contact_shadow_resolution_scale": float(
+                self.ssrt_contact_shadow_resolution_scale
+            ),
+            "ssrt_refraction": bool(self.ssrt_refraction),
+            "ssrt_refraction_ior": float(self.ssrt_refraction_ior),
+            "ssrt_refraction_max_distance": float(self.ssrt_refraction_max_distance),
+            "ssrt_refraction_steps": int(self.ssrt_refraction_steps),
+            "ssrt_refraction_thickness": float(self.ssrt_refraction_thickness),
+            "ssrt_refraction_resolution_scale": float(self.ssrt_refraction_resolution_scale),
+            "ssrt_refraction_transmission": float(self.ssrt_refraction_transmission),
             "fxaa_subpixel": float(self.fxaa_subpixel),
             "fxaa_edge_threshold": float(self.fxaa_edge_threshold),
             "smaa_threshold": float(self.smaa_threshold),

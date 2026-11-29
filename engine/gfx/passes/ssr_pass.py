@@ -8,6 +8,7 @@ roughness-guided edge-preserving bilateral blur.
 from __future__ import annotations
 
 import moderngl
+import numpy as np
 
 from engine.gfx.render_graph import RenderGraphContext, RenderPass
 from engine.gfx.shader_utils import get_shader_dir, load_shader
@@ -44,6 +45,12 @@ class SSRPass(RenderPass):
         self.height = max(int(round(height * self.resolution_scale)), 1)
 
         self.black_fallback = self.ctx.texture((1, 1), 4, data=b"\x00" * 8, dtype="f2")
+        # Neutral "fully visible" fallback for visibility debug views. A missing
+        # visibility resource means "no occlusion evidence", which must read as
+        # white (open), never black (occluded).
+        self.white_fallback = self.ctx.texture(
+            (1, 1), 4, data=np.array([1.0, 1.0, 1.0, 1.0], dtype=np.float16).tobytes(), dtype="f2"
+        )
 
         # Stage 11: demand-driven specular bundle. ``plan=None`` preserves the
         # historical eager allocation for direct construction in tests/tooling.
@@ -51,6 +58,13 @@ class SSRPass(RenderPass):
         self.blur_ssr_tex = None
         self.hist_a = None
         self.hist_b = None
+        self.spec_vis_tex = None
+        self.spec_vis_state = SSRTResourceState.ABSENT
+        self.spec_vis_filtered_tex = None
+        self.spec_vis_filtered_fbo = None
+        self.spec_vis_fbo = None
+        self.spec_dir_tex = None
+        self.raw_mrt_fbo = None
         self.resource_state = SSRTResourceState.ABSENT
         if plan is None:
             self._allocate_bundle()
@@ -73,11 +87,27 @@ class SSRPass(RenderPass):
         self.temporal_prog = self.ctx.program(vertex_shader=quad_vert, fragment_shader=temporal_frag)
         self.temporal_vao = self.ctx.vertex_array(self.temporal_prog, [])
 
+        # Stage 12.3 repair: geometry-aware filter for the raw specular visibility.
+        vis_filter_frag = load_shader("ssrt_specular_visibility_filter.frag")
+        self.vis_filter_prog = self.ctx.program(vertex_shader=quad_vert, fragment_shader=vis_filter_frag)
+        self.vis_filter_vao = self.ctx.vertex_array(self.vis_filter_prog, [])
+        self._u_vf_texel = self.vis_filter_prog.get("u_TexelSize", None)
+        self._u_vf_depth_sigma = self.vis_filter_prog.get("u_DepthSigma", None)
+        self._u_vf_normal_power = self.vis_filter_prog.get("u_NormalPower", None)
+
         self._u_steps = self.prog.get("u_SSR_Steps", None)
         self._u_max_dist = self.prog.get("u_SSR_MaxDistance", None)
         self._u_thickness = self.prog.get("u_SSR_Thickness", None)
         self._u_max_rough = self.prog.get("u_SSR_MaxRoughness", None)
         self._u_target_res = self.prog.get("u_TargetResolution", None)
+        self._u_spec_vis_requested = self.prog.get("u_SpecularVisibilityRequested", None)
+        self._u_spec_occ_range = self.prog.get("u_SpecularOcclusionRange", None)
+        self._u_rough_override_enabled = self.prog.get("u_RoughnessOverrideEnabled", None)
+        self._u_rough_override = self.prog.get("u_RoughnessOverride", None)
+        self._u_glossy_lobe = self.prog.get("u_GlossyLobeStrength", None)
+        self._u_temporal_jitter = self.prog.get("u_TemporalJitterEnabled", None)
+        self._u_jitter_frame = self.prog.get("u_JitterFrame", None)
+        self._u_jitter_seq_len = self.prog.get("u_JitterSequenceLength", None)
         self._target_res_tuple = (float(self.width), float(self.height))
 
         self._u_blur_dir = self.blur_prog.get("u_BlurDirection", None)
@@ -123,6 +153,15 @@ class SSRPass(RenderPass):
         self.raw_fbo = self.ctx.framebuffer(color_attachments=[self.raw_ssr_tex])
         self.blur_fbo = self.ctx.framebuffer(color_attachments=[self.blur_ssr_tex])
 
+        # Stage 12.3: specular visibility target (RG16F) and the MRT framebuffer
+        # used when specular occlusion is active. Allocated only on demand.
+        self.spec_vis_tex = None
+        self.spec_vis_fbo = None
+        self.spec_vis_filtered_tex = None
+        self.spec_vis_filtered_fbo = None
+        self.spec_dir_tex = None
+        self.raw_mrt_fbo = None
+
         self.hist_a = self.ctx.texture((self.width, self.height), 4, dtype="f2")
         self.hist_b = self.ctx.texture((self.width, self.height), 4, dtype="f2")
         for t in (self.hist_a, self.hist_b):
@@ -135,6 +174,10 @@ class SSRPass(RenderPass):
         self._write_hist = self.hist_b
         self._write_hist_fbo = self.hist_fbo_b
         self._history_valid = False
+        # Bounded jitter sequence: advances while history is still converging,
+        # then locks so a static reflection stops drifting.
+        self._jitter_frame = 0
+        self._jitter_sequence_length = 16
 
         # Neutral value: zero reflected radiance, zero confidence.
         for t in (self.raw_ssr_tex, self.blur_ssr_tex, self.hist_a, self.hist_b):
@@ -157,6 +200,74 @@ class SSRPass(RenderPass):
         self.hist_a = None
         self.hist_b = None
 
+    # ------------------------------------------------------------------
+    # Stage 12.3: specular visibility (specular occlusion)
+    # ------------------------------------------------------------------
+
+    def _create_spec_vis_target(self) -> None:
+        """Allocates the RGBA16F specular visibility target and its MRT framebuffer.
+
+        Channel layout (see ssr.frag): R=visibility, G=distance, B=validity,
+        A=roughness. A second RGBA16F target holds the spatially filtered
+        visibility that the deferred resolve actually consumes, so raw sparse
+        per-pixel trace results never multiply directly into the final specular.
+        """
+        self.spec_vis_tex = self.ctx.texture((self.width, self.height), 4, dtype="f2")
+        self.spec_vis_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+        self.spec_vis_tex.repeat_x = False
+        self.spec_vis_tex.repeat_y = False
+        self._clear_tex(self.spec_vis_tex, 1.0, 0.0, 0.0, 0.0)
+        self.spec_vis_fbo = self.ctx.framebuffer(color_attachments=[self.spec_vis_tex])
+
+        # Specular reflection direction (RGBA16F): RG = octahedral view dir, B = validity.
+        self.spec_dir_tex = self.ctx.texture((self.width, self.height), 4, dtype="f2")
+        self.spec_dir_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+        self.spec_dir_tex.repeat_x = False
+        self.spec_dir_tex.repeat_y = False
+        self._clear_tex(self.spec_dir_tex, 0.5, 0.5, 0.0, 0.0)
+
+        self.raw_mrt_fbo = self.ctx.framebuffer(
+            color_attachments=[self.raw_ssr_tex, self.spec_vis_tex, self.spec_dir_tex]
+        )
+
+        # Filtered visibility (consumed by the deferred resolve).
+        self.spec_vis_filtered_tex = self.ctx.texture((self.width, self.height), 4, dtype="f2")
+        self.spec_vis_filtered_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+        self.spec_vis_filtered_tex.repeat_x = False
+        self.spec_vis_filtered_tex.repeat_y = False
+        self._clear_tex(self.spec_vis_filtered_tex, 1.0, 0.0, 0.0, 0.0)
+        self.spec_vis_filtered_fbo = self.ctx.framebuffer(
+            color_attachments=[self.spec_vis_filtered_tex]
+        )
+
+    def _release_spec_vis_target(self) -> None:
+        if self.raw_mrt_fbo is not None:
+            self.raw_mrt_fbo.release()
+        if self.spec_vis_fbo is not None:
+            self.spec_vis_fbo.release()
+        if self.spec_vis_tex is not None:
+            self.spec_vis_tex.release()
+        if self.spec_vis_filtered_fbo is not None:
+            self.spec_vis_filtered_fbo.release()
+        if self.spec_vis_filtered_tex is not None:
+            self.spec_vis_filtered_tex.release()
+        if self.spec_dir_tex is not None:
+            self.spec_dir_tex.release()
+        self.raw_mrt_fbo = None
+        self.spec_vis_fbo = None
+        self.spec_vis_tex = None
+        self.spec_vis_filtered_fbo = None
+        self.spec_vis_filtered_tex = None
+        self.spec_dir_tex = None
+
+    def _apply_spec_vis_plan(self, plan: SSRTPlan) -> None:
+        if plan.needs_specular_visibility:
+            if self.spec_vis_state is SSRTResourceState.ABSENT:
+                self._create_spec_vis_target()
+            self.spec_vis_state = SSRTResourceState.ACTIVE
+        elif self.spec_vis_state is SSRTResourceState.ACTIVE:
+            self.spec_vis_state = SSRTResourceState.READY
+
     def _apply_plan(self, plan: SSRTPlan) -> None:
         """Reconciles the specular bundle with the plan's requirements."""
         if plan.needs_specular_bundle:
@@ -167,6 +278,7 @@ class SSRPass(RenderPass):
             self.resource_state = SSRTResourceState.READY
             # Dormant history must not be reprojected on reactivation.
             self._history_valid = False
+        self._apply_spec_vis_plan(plan)
 
     def apply_plan(self, plan: SSRTPlan) -> None:
         """Public entry point for the pipeline's atomic plan activation."""
@@ -193,6 +305,9 @@ class SSRPass(RenderPass):
 
         self._release_bundle()
         self._allocate_bundle()
+        if self.spec_vis_state is not SSRTResourceState.ABSENT:
+            self._release_spec_vis_target()
+            self._create_spec_vis_target()
 
     def execute(self, context: RenderGraphContext) -> None:
         self.requested_backend = "LEGACY"
@@ -224,7 +339,15 @@ class SSRPass(RenderPass):
         scene_tex = context.resources.get("base_hdr", g_buffer.albedo_roughness_texture)
 
         # 1. Render Raw Ray-marched SSR
-        self.raw_fbo.use()
+        spec_vis_active = (
+            plan.needs_specular_visibility
+            and self.spec_vis_state is SSRTResourceState.ACTIVE
+            and self.raw_mrt_fbo is not None
+        )
+        if spec_vis_active:
+            self.raw_mrt_fbo.use()
+        else:
+            self.raw_fbo.use()
         self.ctx.viewport = (0, 0, self.width, self.height)
         self.ctx.disable(moderngl.DEPTH_TEST)
         self.ctx.disable(moderngl.CULL_FACE)
@@ -241,9 +364,16 @@ class SSRPass(RenderPass):
         profiler = getattr(context, "profiler", None)
         if profiler is not None:
             with profiler.region("SSR trace"):
-                self._render_legacy(context, g_buffer)
+                self._render_legacy(context, g_buffer, spec_vis_active)
         else:
-            self._render_legacy(context, g_buffer)
+            self._render_legacy(context, g_buffer, spec_vis_active)
+
+        # Stage 12.3: publish the specular visibility for specular occlusion.
+        if spec_vis_active:
+            self._run_spec_vis_filter(g_buffer)
+            context.resources["ssrt_specular_visibility_raw"] = self.spec_vis_tex
+            context.resources["ssrt_specular_visibility"] = self.spec_vis_filtered_tex
+            context.resources["ssrt_specular_direction"] = self.spec_dir_tex
 
         # Temporal stabilization (Stage 6). Modes:
         #   0 = spatial only (legacy baseline)
@@ -310,6 +440,29 @@ class SSRPass(RenderPass):
             # mode 0 (spatial only) or mode 3 (temporal only): publish source.
             context.resources["ssr_texture"] = source_tex
 
+    def _run_spec_vis_filter(self, g_buffer) -> None:
+        """Filters the raw specular visibility into a stable, roughness-aware estimate."""
+        if self.spec_vis_filtered_fbo is None or self.spec_vis_tex is None:
+            return
+        self.spec_vis_filtered_fbo.use()
+        self.ctx.viewport = (0, 0, self.width, self.height)
+        self.ctx.disable(moderngl.DEPTH_TEST)
+        self.ctx.disable(moderngl.CULL_FACE)
+        self.ctx.disable(moderngl.BLEND)
+
+        self.spec_vis_tex.use(location=0)
+        g_buffer.depth_texture.use(location=1)
+        g_buffer.normal_metallic_texture.use(location=2)
+
+        if self._u_vf_texel is not None:
+            self._u_vf_texel.value = (1.0 / self.width, 1.0 / self.height)
+        if self._u_vf_depth_sigma is not None:
+            self._u_vf_depth_sigma.value = 0.10
+        if self._u_vf_normal_power is not None:
+            self._u_vf_normal_power.value = 16.0
+
+        self.vis_filter_vao.render(moderngl.TRIANGLES, vertices=3)
+
     def _run_temporal(self, context: RenderGraphContext, g_buffer, profiler) -> None:
         """Reprojects and accumulates SSR history into the write-history target."""
         cfg = context.config
@@ -355,12 +508,19 @@ class SSRPass(RenderPass):
         else:
             self._write_hist_fbo = self.hist_fbo_b
         self._history_valid = True
+        # Advance the bounded jitter sequence; it saturates so the trace locks
+        # onto a fixed sub-texel offset once the history has converged.
+        if self._jitter_frame < self._jitter_sequence_length:
+            self._jitter_frame += 1
 
     def invalidate_history(self) -> None:
         """Forces the next frame to discard temporal history."""
         self._history_valid = False
+        # Restart the jitter sequence so the fresh history re-converges.
+        self._jitter_frame = 0
 
-    def _render_legacy(self, context: RenderGraphContext, g_buffer) -> None:
+    def _render_legacy(self, context: RenderGraphContext, g_buffer,
+                       spec_vis_active: bool = False) -> None:
         """In-shader linear screen-space march."""
         if self._u_steps is not None:
             self._u_steps.value = int(getattr(context.config, "ssr_steps", 48))
@@ -372,15 +532,51 @@ class SSRPass(RenderPass):
             self._u_max_rough.value = float(getattr(context.config, "ssr_max_roughness", 0.65))
         if self._u_target_res is not None:
             self._u_target_res.value = self._target_res_tuple
+        if self._u_spec_vis_requested is not None:
+            self._u_spec_vis_requested.value = 1 if spec_vis_active else 0
+        if self._u_spec_occ_range is not None:
+            self._u_spec_occ_range.value = max(
+                0.05, float(getattr(context.config, "ssrt_specular_occlusion_range", 1.0))
+            )
+        # Stage 12.4: material roughness is authoritative; the debug override is
+        # explicit and opt-in.
+        if self._u_rough_override_enabled is not None:
+            self._u_rough_override_enabled.value = (
+                1 if bool(getattr(context.config, "ssr_roughness_override_enabled", False)) else 0
+            )
+        if self._u_rough_override is not None:
+            self._u_rough_override.value = min(
+                max(float(getattr(context.config, "ssr_roughness_override", 0.0)), 0.0), 1.0
+            )
+        if self._u_glossy_lobe is not None:
+            self._u_glossy_lobe.value = min(
+                max(float(getattr(context.config, "ssr_glossy_lobe_strength", 1.0)), 0.0), 1.0
+            )
+        # Time-varying sub-texel jitter only helps when temporal accumulation can
+        # average it; otherwise it makes static reflections shimmer. The offset
+        # advances through a bounded sequence and then locks, so the history
+        # converges instead of drifting forever.
+        if self._u_temporal_jitter is not None:
+            temporal_on = bool(getattr(context.config, "ssr_temporal_enabled", True))
+            self._u_temporal_jitter.value = 1 if temporal_on else 0
+        if self._u_jitter_frame is not None:
+            self._u_jitter_frame.value = int(self._jitter_frame)
+        if self._u_jitter_seq_len is not None:
+            self._u_jitter_seq_len.value = int(self._jitter_sequence_length)
         self.vao.render(moderngl.TRIANGLES, vertices=3)
 
     def destroy(self) -> None:
         if self.resource_state is not SSRTResourceState.ABSENT:
             self._release_bundle()
+        if self.spec_vis_state is not SSRTResourceState.ABSENT:
+            self._release_spec_vis_target()
         self.black_fallback.release()
+        self.white_fallback.release()
         self.vao.release()
         self.blur_vao.release()
         self.temporal_vao.release()
+        self.vis_filter_vao.release()
         self.prog.release()
         self.blur_prog.release()
         self.temporal_prog.release()
+        self.vis_filter_prog.release()

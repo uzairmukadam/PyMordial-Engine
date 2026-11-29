@@ -20,6 +20,7 @@ EXAMPLES_DIR = Path(__file__).parent.parent / "examples"
         "06_graphics_benchmark.py",
         "08_gi_validation_lab.py",
         "09_renderer_v2_ssrt_validation_lab.py",
+        "10_ssrt_feature_test_lab.py",
     ],
 )
 def test_example_headless_execution(example_script: str) -> None:

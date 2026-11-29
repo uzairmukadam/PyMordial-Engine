@@ -46,6 +46,10 @@ from engine.gfx.passes.ssdm_pass import SSDMPass
 from engine.gfx.passes.ssgi_pass import SSGIPass
 from engine.gfx.passes.ssr_pass import SSRPass
 from engine.gfx.passes.ssr_specular_compose_pass import SSRSpecularComposePass
+from engine.gfx.passes.ssrt_contact_shadow_pass import SSRTContactShadowPass
+from engine.gfx.passes.ssrt_refraction_pass import SSRTRefractionPass
+from engine.gfx.passes.ssrt_transmission_pass import SSRTTransmissionPass
+from engine.gfx.passes.ssrt_refraction_composite_pass import SSRTRefractionCompositePass
 from engine.gfx.passes.taa_pass import TAAPass
 from engine.gfx.passes.volumetric_fog_pass import VolumetricFogPass
 from engine.gfx.passes.water_pass import WaterPass
@@ -109,6 +113,10 @@ class RenderPipeline:
         "lights_pass",
         "ssr_pass",
         "ssr_compose_pass",
+        "ssrt_contact_shadow_pass",
+        "ssrt_refraction_pass",
+        "ssrt_transmission_pass",
+        "ssrt_refraction_composite_pass",
         "taa_pass",
         "fxaa_pass",
         "smaa_pass",
@@ -196,9 +204,15 @@ class RenderPipeline:
         "_u_gi_enabled",
         "_u_ibl_enabled",
         "_u_ssr_enabled",
+        "_u_ssrt_directional_ao",
+        "_u_ssrt_directional_strength",
+        "_u_ssrt_specular_occlusion",
+        "_u_ssrt_specular_occlusion_strength",
+        "_u_ssrt_contact_shadows",
         "_u_energy_compensation_enabled",
         "_u_specular_aa_enabled",
         "_u_specular_aa_strength",
+        "_u_gbuffer_transmissive_excluded",
         "_u_point_light_count",
         "_u_spot_light_count",
         "_u_spot_shadow_enabled",
@@ -387,6 +401,24 @@ class RenderPipeline:
             plan=self._active_ssrt_plan,
         )
         self.ssr_compose_pass = SSRSpecularComposePass(self.ctx, w, h)
+        self.ssrt_contact_shadow_pass = SSRTContactShadowPass(
+            self.ctx,
+            w,
+            h,
+            resolution_scale=getattr(self.config, "ssrt_contact_shadow_resolution_scale", 1.0),
+            plan=self._active_ssrt_plan,
+        )
+        self.ssrt_refraction_pass = SSRTRefractionPass(
+            self.ctx,
+            w,
+            h,
+            resolution_scale=getattr(self.config, "ssrt_refraction_resolution_scale", 1.0),
+            plan=self._active_ssrt_plan,
+        )
+        self.ssrt_transmission_pass = SSRTTransmissionPass(
+            self.ctx, w, h, self.mega_buffer, self.g_buffer, plan=self._active_ssrt_plan
+        )
+        self.ssrt_refraction_composite_pass = SSRTRefractionCompositePass(self.ctx, w, h)
         self.taa_pass = TAAPass(self.ctx, w, h)
         self.fxaa_pass = FXAAPass(self.ctx, w, h)
         self.smaa_pass = SMAAPass(self.ctx, w, h)
@@ -558,9 +590,17 @@ class RenderPipeline:
         self._u_gi_enabled = self.resolve_prog.get("u_GIEnabled", None)
         self._u_ibl_enabled = self.resolve_prog.get("u_IBLEnabled", None)
         self._u_ssr_enabled = self.resolve_prog.get("u_SSREnabled", None)
+        self._u_ssrt_directional_ao = self.resolve_prog.get("u_SSRTDirectionalAO", None)
+        self._u_ssrt_directional_strength = self.resolve_prog.get("u_SSRTDirectionalStrength", None)
+        self._u_ssrt_specular_occlusion = self.resolve_prog.get("u_SSRTSpecularOcclusion", None)
+        self._u_ssrt_specular_occlusion_strength = self.resolve_prog.get(
+            "u_SSRTSpecularOcclusionStrength", None
+        )
+        self._u_ssrt_contact_shadows = self.resolve_prog.get("u_SSRTContactShadows", None)
         self._u_energy_compensation_enabled = self.resolve_prog.get("u_EnergyCompensationEnabled", None)
         self._u_specular_aa_enabled = self.gbuffer_prog.get("u_SpecularAAEnabled", None)
         self._u_specular_aa_strength = self.gbuffer_prog.get("u_SpecularAAStrength", None)
+        self._u_gbuffer_transmissive_excluded = self.gbuffer_prog.get("u_TransmissiveExcluded", None)
         self._u_point_light_count = self.resolve_prog.get("u_PointLightCount", None)
         self._u_spot_light_count = self.resolve_prog.get("u_SpotLightCount", None)
         self._u_spot_shadow_enabled = self.resolve_prog.get("u_SpotShadowEnabled", None)
@@ -1004,6 +1044,12 @@ class RenderPipeline:
                 self.amrgi_pass.apply_plan(requested)
             if self.ssr_pass is not None:
                 self.ssr_pass.apply_plan(requested)
+            if self.ssrt_contact_shadow_pass is not None:
+                self.ssrt_contact_shadow_pass.apply_plan(requested)
+            if self.ssrt_refraction_pass is not None:
+                self.ssrt_refraction_pass.apply_plan(requested)
+            if self.ssrt_transmission_pass is not None:
+                self.ssrt_transmission_pass.apply_plan(requested)
         except Exception as exc:  # noqa: BLE001 - optional SSRT must never crash the graph
             self._ssrt_plan_error = f"SSRT plan activation failed: {exc}"
             # Roll back to the previous plan so the renderer is never left in a
@@ -1013,6 +1059,12 @@ class RenderPipeline:
                     self.amrgi_pass.apply_plan(previous)
                 if self.ssr_pass is not None:
                     self.ssr_pass.apply_plan(previous)
+                if self.ssrt_contact_shadow_pass is not None:
+                    self.ssrt_contact_shadow_pass.apply_plan(previous)
+                if self.ssrt_refraction_pass is not None:
+                    self.ssrt_refraction_pass.apply_plan(previous)
+                if self.ssrt_transmission_pass is not None:
+                    self.ssrt_transmission_pass.apply_plan(previous)
             except Exception:  # noqa: BLE001 - rollback is best-effort
                 pass
             self._active_ssrt_plan = previous
@@ -1047,6 +1099,16 @@ class RenderPipeline:
             # Visibility-only: no GI reconstruction output is produced.
             resources.pop("amrgi_texture", None)
             resources.pop("amrgi_length_texture", None)
+        if not plan.needs_direction:
+            resources.pop("ssrt_diffuse_direction_raw", None)
+        if not plan.needs_specular_visibility:
+            resources.pop("ssrt_specular_visibility_raw", None)
+            resources.pop("ssrt_specular_visibility", None)
+            resources.pop("ssrt_specular_direction", None)
+        if not plan.needs_directed:
+            resources.pop("ssrt_contact_shadow_visibility", None)
+        if not plan.needs_refraction:
+            resources.pop("ssrt_refraction_texture", None)
         if not plan.specular_active:
             resources.pop("ssr_texture", None)
 
@@ -1084,6 +1146,18 @@ class RenderPipeline:
             getattr(self.config, "ssr_resolution_scale", 1.0),
         )
         self.ssr_compose_pass.resize(width, height)
+        self.ssrt_contact_shadow_pass.resize(
+            width,
+            height,
+            getattr(self.config, "ssrt_contact_shadow_resolution_scale", 1.0),
+        )
+        self.ssrt_refraction_pass.resize(
+            width,
+            height,
+            getattr(self.config, "ssrt_refraction_resolution_scale", 1.0),
+        )
+        self.ssrt_transmission_pass.resize(width, height)
+        self.ssrt_refraction_composite_pass.resize(width, height)
         self.taa_pass.resize(width, height)
         self.fxaa_pass.resize(width, height)
         self.smaa_pass.resize(width, height)
@@ -1256,6 +1330,39 @@ class RenderPipeline:
         # Stage 8.3: current-frame SSRT-GI sample support (debug view 32).
         amrgi_support_tex = ctx.resources.get("amrgi_support_texture", self.amrgi_pass.black_fallback)
         amrgi_support_tex.use(location=23)
+        # Stage 12.1: bent/open diffuse direction (debug view 33).
+        ssrt_dir_tex = ctx.resources.get("ssrt_diffuse_direction_raw", self.amrgi_pass.black_fallback)
+        ssrt_dir_tex.use(location=24)
+        # Stage 12.3: short-range specular visibility (debug view 34).
+        # A missing resource means "no occlusion evidence" -> white (open).
+        # The consumer uses the FILTERED visibility (stable, roughness-aware);
+        # the raw trace is kept for the debug view.
+        ssrt_spec_vis_tex = ctx.resources.get(
+            "ssrt_specular_visibility", self.ssr_pass.white_fallback
+        )
+        ssrt_spec_vis_tex.use(location=25)
+        # Stage 12.5: directed contact-shadow visibility (debug view 35).
+        ssrt_contact_tex = ctx.resources.get(
+            "ssrt_contact_shadow_visibility", self.ssr_pass.white_fallback
+        )
+        ssrt_contact_tex.use(location=26)
+        # Stage 12.6: screen-space refraction transport (debug view 36).
+        # A missing resource means "no refraction data" -> neutral grey.
+        ssrt_refraction_tex = ctx.resources.get(
+            "ssrt_refraction_texture", self.ssr_pass.black_fallback
+        )
+        ssrt_refraction_tex.use(location=27)
+        # Stage 12 repair: specular direction (view 38) and transmission attributes.
+        ssrt_spec_dir_tex = ctx.resources.get(
+            "ssrt_specular_direction", self.ssr_pass.black_fallback
+        )
+        ssrt_spec_dir_tex.use(location=28)
+        trans_mask_tex = ctx.resources.get("ssrt_transmission_mask", self.ssr_pass.black_fallback)
+        trans_mask_tex.use(location=29)
+        trans_normal_tex = ctx.resources.get("ssrt_transmission_normal", self.ssr_pass.black_fallback)
+        trans_normal_tex.use(location=30)
+        trans_depth_tex = ctx.resources.get("ssrt_transmission_depth", self.ssr_pass.black_fallback)
+        trans_depth_tex.use(location=31)
 
         # Current-frame direct radiance (debug visualization).
         direct_radiance_tex = ctx.resources.get("direct_radiance_texture", None)
@@ -1325,6 +1432,37 @@ class RenderPipeline:
             self._u_ibl_enabled.value = 1 if self.config.ibl_enabled else 0
         if self._u_ssr_enabled is not None:
             self._u_ssr_enabled.value = 1 if ssr_enabled else 0
+        # Stage 12.2: directional AO is only meaningful when the bent direction
+        # is actually produced by the active plan.
+        directional_ao = bool(
+            getattr(self.config, "ssrt_ao_directional", False)
+            and self._active_ssrt_plan.needs_direction
+        )
+        if self._u_ssrt_directional_ao is not None:
+            self._u_ssrt_directional_ao.value = 1 if directional_ao else 0
+        if self._u_ssrt_directional_strength is not None:
+            self._u_ssrt_directional_strength.value = min(
+                max(float(getattr(self.config, "ssrt_ao_directional_strength", 0.5)), 0.0), 1.0
+            )
+        # Stage 12.3: specular occlusion is only meaningful when the specular
+        # visibility signal is actually produced by the active plan.
+        spec_occ = bool(
+            getattr(self.config, "ssrt_specular_occlusion", False)
+            and self._active_ssrt_plan.needs_specular_visibility
+        )
+        if self._u_ssrt_specular_occlusion is not None:
+            self._u_ssrt_specular_occlusion.value = 1 if spec_occ else 0
+        if self._u_ssrt_specular_occlusion_strength is not None:
+            self._u_ssrt_specular_occlusion_strength.value = min(
+                max(float(getattr(self.config, "ssrt_specular_occlusion_strength", 1.0)), 0.0), 1.0
+            )
+        # Stage 12.5: contact shadows only when the directed signal is produced.
+        contact_shadows = bool(
+            getattr(self.config, "ssrt_contact_shadows", False)
+            and self._active_ssrt_plan.needs_directed
+        )
+        if self._u_ssrt_contact_shadows is not None:
+            self._u_ssrt_contact_shadows.value = 1 if contact_shadows else 0
         if self._u_energy_compensation_enabled is not None:
             self._u_energy_compensation_enabled.value = (
                 1 if getattr(self.config, "energy_compensation_enabled", True) else 0
@@ -1700,6 +1838,13 @@ class RenderPipeline:
             self._u_specular_aa_enabled.value = 1 if getattr(self.config, "specular_aa_enabled", True) else 0
         if self._u_specular_aa_strength is not None:
             self._u_specular_aa_strength.value = float(getattr(self.config, "specular_aa_strength", 1.0))
+        # Stage 12.6 (repaired): exclude transmissive materials from the opaque
+        # G-buffer when the dedicated refraction path is active, so the tracer
+        # sees the opaque background behind the glass instead of the glass.
+        if self._u_gbuffer_transmissive_excluded is not None:
+            self._u_gbuffer_transmissive_excluded.value = (
+                1 if self._active_ssrt_plan.needs_refraction else 0
+            )
         if self._u_gbuffer_car_paint_layer is not None:
             self._u_gbuffer_car_paint_layer.value = float(self.texture_atlas.name_to_layer.get("car_body_paint", 2))
         if self._u_gbuffer_car_glass_layer is not None:
@@ -1812,6 +1957,22 @@ class RenderPipeline:
         self._activate_ssrt_plan()
         ssrt_plan = self._active_ssrt_plan
         ctx.ssrt_plan = ssrt_plan
+
+        # ---- PASS 2.7: SSRT Transmission Surface Pass (Stage 12.6 repair) ----
+        # Renders transmissive materials into dedicated transmission attributes,
+        # separate from the opaque G-buffer. Runs after the opaque G-buffer so it
+        # can depth-test against opaque depth (opaque foreground hides glass).
+        # The MDI command list built for the G-buffer pass is still valid here
+        # (it is only reset at frame start), so we re-submit it.
+        if ssrt_plan.needs_refraction:
+            self.ssrt_transmission_pass.execute(ctx, self.mdi, self.g_buffer)
+        # A G-buffer debug view replaces the resolved scene with a diagnostic
+        # image. Every post-resolve pass (SSR compose, clouds, fog, water,
+        # particles, refraction composite, optics, TAA, motion blur, bloom)
+        # would otherwise overwrite that image, so the user would see the lit
+        # scene instead of the requested channel. When a debug view is active we
+        # skip those passes and tonemap the diagnostic image directly.
+        debug_view_active = int(getattr(self.config, "debug_gbuffer", 0)) != 0
         if self.config.gi_mode == "RMGI":
             ctx.resources["prev_view"] = self._prev_view_mat
             self.ssgi_pass.invalidate_history()
@@ -1841,7 +2002,15 @@ class RenderPipeline:
         # even when AMRGI is not the active GI backend. The AMRGI pass runs a
         # visibility-only trace in that case (no GI reconstruction, no history
         # advance). When AMRGI is active it already ran above with both outputs.
-        if self.config.gi_mode != "AMRGI" and ssrt_plan.has(SSRTCapability.DIFFUSE_VISIBILITY):
+        #
+        # Stage 12 repair: directional AO is an independent consumer that needs
+        # the bent direction, which is produced by the SAME shared trace. Gate on
+        # the trace capability (not just visibility) so a direction-only plan
+        # still runs the trace.
+        if self.config.gi_mode != "AMRGI" and (
+            ssrt_plan.has(SSRTCapability.DIFFUSE_VISIBILITY)
+            or ssrt_plan.has(SSRTCapability.DIFFUSE_TRACE)
+        ):
             with profiler.region("AMRGI total"):
                 self.amrgi_pass.execute(ctx)
 
@@ -1851,6 +2020,16 @@ class RenderPipeline:
         # resolve consumes `ao_texture`, so this ordering is safe for all modes.
         with profiler.region("AO"):
             self.ao_pass.execute(ctx)
+
+        # ---- PASS 5.6: SSRT Contact Shadows (directed transport) ----
+        # Directed rays toward the sun. Runs before the deferred resolve so the
+        # resolve can attenuate direct sun light by the contact visibility.
+        if ssrt_plan.needs_directed:
+            self.ssrt_contact_shadow_pass.execute(ctx)
+
+        # ---- PASS 5.7: SSRT Screen-Space Refraction (transmissive materials) ----
+        # Deferred to after the deferred resolve (see PASS 7.05) so the trace
+        # samples this frame's opaque scene rather than a stale frame.
 
         # ---- PASS 6: Image-Based Lighting (SSR now runs after the base resolve) ----
         self.ibl_pass.execute(ctx)
@@ -1868,7 +2047,7 @@ class RenderPipeline:
         # frame's radiance. Resolve once into the base HDR target, run SSR
         # against that, then compose only the specular delta into the final
         # HDR target (no second full deferred resolve).
-        ssr_active = ssrt_plan.needs_specular_bundle
+        ssr_active = ssrt_plan.needs_specular_bundle and not debug_view_active
         if ssr_active:
             self._run_deferred_resolve(
                 ctx, w, h, env, true_sun_dir,
@@ -1900,16 +2079,66 @@ class RenderPipeline:
                 profiler_label="Deferred resolve",
             )
 
-        env.render_clouds(
-            hdr_fbo=self.post_process.hdr_fbo,
-            depth_texture=self.g_buffer.depth_texture,
-            inverse_projection=self._inv_proj,
-            inverse_view=self._inv_view,
-            camera_position=(float(self._cam_pos[0]), float(self._cam_pos[1]), float(self._cam_pos[2])),
-            sun_direction=true_sun_dir,
-            sun_color=active_sun_col,
-            time_elapsed=time_elapsed,
-        )
+        # Debug views that display a trace's own output (specular visibility,
+        # refraction) need that trace to run even though the debug image replaces
+        # the lit scene. The traces write only their own targets (no read/write
+        # feedback), so running them here is safe and does not affect the debug
+        # image, which was already written by the resolve above.
+        if debug_view_active:
+            # Debug views that display a trace's own output need that trace to
+            # run BEFORE the debug image is resolved, otherwise the view samples
+            # a stale/empty target. The traces must also sample the REAL opaque
+            # scene, not the debug image. So: resolve the real scene into
+            # base_hdr (debug view temporarily disabled), run the traces, then
+            # re-resolve the debug view into hdr_fbo so the user sees the
+            # diagnostic image built from fresh trace data.
+            needs_trace = (ssrt_plan.needs_specular_bundle
+                           or ssrt_plan.needs_refraction)
+            if needs_trace:
+                saved_debug = self.config.debug_gbuffer
+                self.config.debug_gbuffer = 0
+                try:
+                    self._run_deferred_resolve(
+                        ctx, w, h, env, true_sun_dir,
+                        target_fbo=self.post_process.base_hdr_fbo,
+                        ssr_enabled=False,
+                        profiler_label="Deferred base resolve (debug)",
+                    )
+                finally:
+                    self.config.debug_gbuffer = saved_debug
+                ctx.resources["base_hdr"] = self.post_process.base_hdr_texture
+                if ssrt_plan.needs_specular_bundle:
+                    self.ssr_pass.execute(ctx)
+                if ssrt_plan.needs_refraction:
+                    self.ssrt_refraction_pass.execute(ctx)
+                self._run_deferred_resolve(
+                    ctx, w, h, env, true_sun_dir,
+                    target_fbo=self.post_process.hdr_fbo,
+                    ssr_enabled=False,
+                    profiler_label="Deferred resolve (debug)",
+                )
+
+        # ---- PASS 7.05: SSRT Refraction Trace (transmissive materials) ----
+        # Runs after the deferred resolve so the trace samples THIS frame's
+        # opaque scene (hdr_texture) rather than a stale frame. It reads the
+        # opaque scene and writes only its own refraction target, so there is no
+        # read/write feedback and no recursive refraction of composited
+        # transparency (water/particles run later).
+        if ssrt_plan.needs_refraction and not debug_view_active:
+            ctx.resources["base_hdr"] = self.post_process.hdr_fbo.color_attachments[0]
+            self.ssrt_refraction_pass.execute(ctx)
+
+        if not debug_view_active:
+            env.render_clouds(
+                hdr_fbo=self.post_process.hdr_fbo,
+                depth_texture=self.g_buffer.depth_texture,
+                inverse_projection=self._inv_proj,
+                inverse_view=self._inv_view,
+                camera_position=(float(self._cam_pos[0]), float(self._cam_pos[1]), float(self._cam_pos[2])),
+                sun_direction=true_sun_dir,
+                sun_color=active_sun_col,
+                time_elapsed=time_elapsed,
+            )
 
         # ---- PASS 7.1: GPU Auto-Exposure (histogram + temporal adaptation) ----
         # Runs on the resolved HDR scene before any additive effect, so the
@@ -1929,10 +2158,11 @@ class RenderPipeline:
         ctx.resources["csm"] = self.csm
         ctx.resources["g_buffer"] = self.g_buffer
         ctx.resources["hdr_fbo"] = self.post_process.hdr_fbo
-        self.volumetric_fog_pass.execute(ctx)
+        if not debug_view_active:
+            self.volumetric_fog_pass.execute(ctx)
 
         # ---- PASS 7.65: Dynamic Water Simulation & Screen-Space Refraction (Phase 4) ----
-        if self.water_pass is not None:
+        if self.water_pass is not None and not debug_view_active:
             self.water_pass.render_water(
                 hdr_fbo=self.post_process.hdr_fbo,
                 depth_texture=self.g_buffer.depth_texture,
@@ -1946,14 +2176,33 @@ class RenderPipeline:
                 dt=calc_dt,
                 camera_pos=(float(self._cam_pos[0]), float(self._cam_pos[1]), float(self._cam_pos[2])),
             )
-            self.particle_pass.render(
-                hdr_fbo=self.post_process.hdr_fbo,
-                depth_texture=self.g_buffer.depth_texture,
+            if not debug_view_active:
+                self.particle_pass.render(
+                    hdr_fbo=self.post_process.hdr_fbo,
+                    depth_texture=self.g_buffer.depth_texture,
+                )
+
+        # ---- PASS 7.75: SSRT Refraction Composite (transmissive materials) ----
+        # The real consumer of the refraction transport. Runs after Forward+
+        # transparency (water, particles) so the transmitted contribution is
+        # blended into the final HDR frame. Only transmissive pixels are touched;
+        # opaque geometry and ordinary alpha particles are left byte-identical.
+        #
+        # The composite reads the scene and writes the result, so it must not
+        # read and write the same texture (undefined GL behaviour that leaks the
+        # blend across the whole frame). Snapshot the composed HDR into the
+        # (free at this point) base_hdr target and composite from there.
+        if ssrt_plan.needs_refraction and not debug_view_active:
+            self.ctx.copy_framebuffer(
+                self.post_process.base_hdr_fbo, self.post_process.hdr_fbo
             )
+            ctx.resources["base_hdr_texture"] = self.post_process.base_hdr_texture
+            ctx.resources["compose_target_fbo"] = self.post_process.hdr_fbo
+            self.ssrt_refraction_composite_pass.execute(ctx)
 
         # ---- PASS 7.8: Cinematic Camera Optics & Lens Flares (Phase 3) ----
         flare_tex = None
-        if self.camera_optics_pass is not None:
+        if self.camera_optics_pass is not None and not debug_view_active:
             optics_needed = getattr(self.config, "dof_enabled", False)
             if optics_needed:
                 scene_hdr_tex = self.post_process.hdr_fbo.color_attachments[0]
@@ -1985,7 +2234,7 @@ class RenderPipeline:
 
         # ---- PASS 7.9: Temporal Anti-Aliasing (TAA in linear HDR space before Tonemapping) ----
         aa_mode = getattr(self.config, "aa_mode", "OFF")
-        taa_active = aa_mode == "TAA"
+        taa_active = aa_mode == "TAA" and not debug_view_active
         if taa_active:
             ctx.resources["hdr_color"] = self.post_process.hdr_fbo.color_attachments[0]
             ctx.resources["g_buffer"] = self.g_buffer
@@ -1994,14 +2243,14 @@ class RenderPipeline:
             self.ctx.copy_framebuffer(self.post_process.hdr_fbo, self.taa_pass.output_fbo)
 
         # ---- PASS 7.95: Velocity-Buffer Motion Blur (after TAA, before bloom) ----
-        if getattr(self.config, "motion_blur_enabled", False) and self.motion_blur_pass is not None:
+        if getattr(self.config, "motion_blur_enabled", False) and self.motion_blur_pass is not None and not debug_view_active:
             ctx.resources["hdr_color"] = self.post_process.hdr_fbo.color_attachments[0]
             ctx.resources["g_buffer"] = self.g_buffer
             self.motion_blur_pass.execute(ctx)
             self.ctx.copy_framebuffer(self.post_process.hdr_fbo, self.motion_blur_pass.output_fbo)
 
         bloom_tex = None
-        if self.config.bloom_enabled:
+        if self.config.bloom_enabled and not debug_view_active:
             bloom_tex = self.bloom_pass.render(
                 self.post_process.hdr_fbo.color_attachments[0],
                 threshold=self.config.bloom_threshold,
@@ -2171,6 +2420,7 @@ class RenderPipeline:
             "diffuse_active": active.diffuse_active,
             "specular_active": active.specular_active,
             "directed_active": active.directed_active,
+            "refraction_active": active.refraction_active,
             "shares_diffuse": active.shares_diffuse,
             "diffuse_bundle": getattr(
                 getattr(self, "amrgi_pass", None), "trace_state", SSRTResourceState.ABSENT
@@ -2178,8 +2428,24 @@ class RenderPipeline:
             "gi_bundle": getattr(
                 getattr(self, "amrgi_pass", None), "gi_state", SSRTResourceState.ABSENT
             ).value,
+            "direction_bundle": getattr(
+                getattr(self, "amrgi_pass", None), "direction_state", SSRTResourceState.ABSENT
+            ).value,
             "specular_bundle": getattr(
                 getattr(self, "ssr_pass", None), "resource_state", SSRTResourceState.ABSENT
+            ).value,
+            "specular_visibility_bundle": getattr(
+                getattr(self, "ssr_pass", None), "spec_vis_state", SSRTResourceState.ABSENT
+            ).value,
+            "directed_bundle": getattr(
+                getattr(self, "ssrt_contact_shadow_pass", None),
+                "resource_state",
+                SSRTResourceState.ABSENT,
+            ).value,
+            "refraction_bundle": getattr(
+                getattr(self, "ssrt_refraction_pass", None),
+                "resource_state",
+                SSRTResourceState.ABSENT,
             ).value,
             "plan_error": self._ssrt_plan_error,
         }
@@ -2204,6 +2470,10 @@ class RenderPipeline:
         self.lights_pass.destroy()
         self.ssr_pass.destroy()
         self.ssr_compose_pass.destroy()
+        self.ssrt_contact_shadow_pass.destroy()
+        self.ssrt_refraction_pass.destroy()
+        self.ssrt_transmission_pass.destroy()
+        self.ssrt_refraction_composite_pass.destroy()
         self.spot_shadow_map.destroy()
         self.taa_pass.destroy()
         self.fxaa_pass.destroy()

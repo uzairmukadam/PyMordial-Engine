@@ -2,6 +2,17 @@
 
 in vec2 v_UV;
 layout (location = 0) out vec4 out_SSR;
+// Stage 12.3: short-range specular visibility for specular occlusion.
+// RGBA16F channel layout (documented contract, producer = this shader):
+//   R = visibility (1 = open, 0 = blocked)
+//   G = hit distance / max range (0 on miss)
+//   B = validity (1 = a specular hit was found, 0 = miss / no evidence)
+//   A = material roughness (used by the occlusion filter for lobe width)
+// Written only when u_SpecularVisibilityRequested != 0.
+layout (location = 1) out vec4 out_SpecularVisibility;
+// Stage 12 repair: specular reflection direction (view space, octahedral RG),
+// B = validity. Written only when u_SpecularVisibilityRequested != 0.
+layout (location = 2) out vec4 out_SpecularDirection;
 
 layout (binding = 0) uniform sampler2D u_GBufferAlbedoRoughness;
 layout (binding = 1) uniform sampler2D u_GBufferNormalMetallic;
@@ -40,6 +51,26 @@ uniform float u_SSR_MaxRoughness = 0.65;
 // than the full viewport size, otherwise a downscaled SSR target mis-measures
 // ray lengths in pixels.
 uniform vec2 u_TargetResolution = vec2(1.0);
+// Stage 12.3: 1 = also emit short-range specular visibility (specular occlusion).
+uniform int u_SpecularVisibilityRequested = 0;
+// Short-range distance used for the specular occlusion visibility estimate.
+uniform float u_SpecularOcclusionRange = 1.0;
+// Stage 12.4: material roughness drives the reflection lobe. The debug override
+// is explicit and off by default, so material roughness is authoritative.
+uniform int u_RoughnessOverrideEnabled = 0;
+uniform float u_RoughnessOverride = 0.0;
+// Glossy lobe strength: how far roughness spreads the reflection direction.
+uniform float u_GlossyLobeStrength = 1.0;
+// 1 = time-varying sub-texel jitter (only useful with temporal accumulation).
+uniform int u_TemporalJitterEnabled = 1;
+// Bounded jitter sequence index. The sub-texel offset advances for the first
+// few frames so temporal accumulation can average different samples, then it
+// LOCKS. A continuously advancing (time-based) offset never converges: the
+// trace keeps sampling a new sub-texel position every frame, so a static
+// reflection visibly flows like a wave forever. Locking after
+// u_JitterSequenceLength frames lets the history converge to a stable result.
+uniform int u_JitterFrame = 0;
+uniform int u_JitterSequenceLength = 16;
 
 #include "shaders/common/depth.glsl"
 #include "shaders/common/pbr_brdf.glsl"
@@ -52,6 +83,12 @@ float InterleavedGradientNoise(vec2 screen_pos) {
 }
 
 void main() {
+    // Stage 12.3: default to fully open (no occlusion) so a miss or an early-out
+    // never darkens the frame. B (validity) stays 0 so consumers know there is
+    // no evidence; A carries roughness for the occlusion filter.
+    out_SpecularVisibility = vec4(1.0, 0.0, 0.0, 0.0);
+    out_SpecularDirection = vec4(0.5, 0.5, 0.0, 0.0);
+
     float raw_depth = texture(u_GBufferDepth, v_UV).r;
     if (raw_depth <= 0.000001) {
         out_SSR = vec4(0.0);
@@ -59,7 +96,12 @@ void main() {
     }
 
     vec4 albedo_rough = texture(u_GBufferAlbedoRoughness, v_UV);
+    // Stage 12.4: material roughness is authoritative. The debug override is
+    // explicit and opt-in, so it can never silently replace material values.
     float roughness = albedo_rough.a;
+    if (u_RoughnessOverrideEnabled != 0) {
+        roughness = clamp(u_RoughnessOverride, 0.0, 1.0);
+    }
 
     // Skip rough surfaces that don't produce specular reflections
     if (roughness > u_SSR_MaxRoughness) {
@@ -79,18 +121,58 @@ void main() {
     vec3 view_dir = -view_pos / v_len;
     vec3 R = reflect(-view_dir, view_normal);
 
+    // Stage 12.4: roughness-driven glossy lobe. A mirror (roughness ~0) keeps a
+    // single sharp direction; increasing roughness perturbs the reflection
+    // direction within a cone whose width grows with roughness.
+    //
+    // The perturbation is a STABLE per-pixel offset (no time term). A
+    // time-varying lobe made static reflections visibly flow like waves, because
+    // the direction changed every frame while the scene did not. The existing
+    // roughness-scaled bilateral blur (ssr_blur.frag) provides the spatial
+    // spread, so a fixed per-pixel stochastic offset is sufficient and stable.
+    if (roughness > 0.02 && u_GlossyLobeStrength > 0.0) {
+        float lobe = clamp(roughness * roughness * u_GlossyLobeStrength, 0.0, 1.0);
+        float jitterA = InterleavedGradientNoise(gl_FragCoord.xy + vec2(37.0, 17.0));
+        float jitterB = InterleavedGradientNoise(gl_FragCoord.xy + vec2(11.0, 53.0));
+        float phi = 6.28318530718 * jitterA;
+        float cosTheta = sqrt(max(1.0 - lobe * jitterB, 0.0));
+        float sinTheta = sqrt(max(1.0 - cosTheta * cosTheta, 0.0));
+        vec3 lobeTangent, lobeBitangent;
+        SSRT_BuildBasis(R, lobeTangent, lobeBitangent);
+        vec3 perturbed = normalize(
+            lobeTangent * (cos(phi) * sinTheta) + lobeBitangent * (sin(phi) * sinTheta) + R * cosTheta
+        );
+        // Never let the glossy lobe point back into the surface.
+        if (dot(view_normal, perturbed) > 0.001) {
+            R = perturbed;
+        }
+    }
+
     // If reflection ray points towards the surface or into camera clipping plane, abort
     if (dot(view_normal, R) <= 0.001) {
         out_SSR = vec4(0.0);
         return;
     }
 
-    // Interleaved Gradient Noise for sub-texel ray jittering. The golden-ratio
-    // time offset makes the jitter vary per frame so temporal accumulation can
-    // average different sub-texel samples and converge (a fixed per-pixel jitter
-    // would re-accumulate the same sample and never denoise).
-    float jitter = fract(InterleavedGradientNoise(gl_FragCoord.xy)
-                         + u_CameraPos_Time.w * 0.61803398875);
+    // Stage 12 repair: publish the specular reflection direction (view space,
+    // octahedral RG) with validity in B. This is the geometric reflection
+    // direction, NOT the bent diffuse direction, and is never multiplied by
+    // visibility so the debug view shows a smooth vector field.
+    if (u_SpecularVisibilityRequested != 0) {
+        out_SpecularDirection = vec4(OctahedralEncode(R), 1.0, 1.0);
+    }
+
+    // Interleaved Gradient Noise for sub-texel ray jittering. When temporal
+    // accumulation is active the offset advances through a bounded sequence so
+    // successive frames average different sub-texel samples, then locks once
+    // the sequence is exhausted so the history converges instead of drifting
+    // forever. When temporal is OFF there is nothing to average against, so the
+    // jitter is held fixed per pixel.
+    float jitter = InterleavedGradientNoise(gl_FragCoord.xy);
+    if (u_TemporalJitterEnabled != 0) {
+        int seq = clamp(u_JitterFrame, 0, max(u_JitterSequenceLength - 1, 0));
+        jitter = fract(jitter + float(seq) * 0.61803398875);
+    }
 
     // Normal offset to avoid self-reflection acne
     vec3 ray_origin = view_pos + view_normal * 0.02;
@@ -171,6 +253,20 @@ void main() {
         float alpha = edge_factor * dist_fade * rough_fade * grazing_fade * energy_fade;
         if (isnan(alpha) || isinf(alpha)) alpha = 0.0;
         out_SSR = vec4(reflected_color, clamp(alpha, 0.0, 1.0));
+
+        // Stage 12.3: short-range specular visibility. A hit closer than the
+        // occlusion range means the specular lobe is locally blocked, so the
+        // environment/specular contribution should be reduced. This is a
+        // continuous signal (no binary popping) and is independent of whether
+        // the reflection itself was accepted.
+        if (u_SpecularVisibilityRequested != 0) {
+            float range = max(u_SpecularOcclusionRange, 1e-3);
+            float local = 1.0 - smoothstep(0.0, range, hit_dist);
+            out_SpecularVisibility = vec4(clamp(1.0 - local, 0.0, 1.0),
+                                          clamp(hit_dist / range, 0.0, 1.0),
+                                          1.0,
+                                          roughness);
+        }
     } else {
         out_SSR = vec4(0.0);
     }

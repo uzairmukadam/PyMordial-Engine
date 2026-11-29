@@ -63,6 +63,7 @@ class AMRGIPass(RenderPass):
         "prev_aux_tex",
         "visibility_tex",
         "support_tex",
+        "direction_tex",
         "resolved_tex",
         "history_tex",
         "length_tex",
@@ -88,6 +89,7 @@ class AMRGIPass(RenderPass):
         "fallback_reason",
         "trace_state",
         "gi_state",
+        "direction_state",
     )
 
     def __init__(
@@ -121,6 +123,7 @@ class AMRGIPass(RenderPass):
         self.prev_aux_tex = None
         self.visibility_tex = None
         self.support_tex = None
+        self.direction_tex = None
         self.resolved_tex = None
         self.history_tex = None
         self.length_tex = None
@@ -130,11 +133,14 @@ class AMRGIPass(RenderPass):
         self.lone_reject_tex = None
         self.trace_state = SSRTResourceState.ABSENT
         self.gi_state = SSRTResourceState.ABSENT
+        self.direction_state = SSRTResourceState.ABSENT
         if plan is None:
             self._create_trace_targets()
             self._create_gi_targets()
+            self._create_direction_target()
             self.trace_state = SSRTResourceState.ACTIVE
             self.gi_state = SSRTResourceState.ACTIVE
+            self.direction_state = SSRTResourceState.ACTIVE
         else:
             self._apply_plan(plan)
 
@@ -153,6 +159,7 @@ class AMRGIPass(RenderPass):
                 "u_Thickness", "u_Intensity", "u_RayCount", "u_RadianceClamp",
                 "u_HistoryValid", "u_MidRate", "u_FarRate", "u_AORadius",
                 "u_RadianceRequested", "u_VisibilityRequested",
+                "u_DirectionRequested",
             )
         }
         self._u_recon = {
@@ -214,6 +221,21 @@ class AMRGIPass(RenderPass):
         self.support_tex.repeat_x = False
         self.support_tex.repeat_y = False
 
+    def _create_direction_target(self) -> None:
+        """Allocates the bent/open direction target (Stage 12.1).
+
+        RGBA16F at trace resolution: RG = octahedral view-space direction,
+        B = direction support, A = 1.0 validity marker. RGBA16F is used because
+        the octahedral encoding needs signed values and the support channel must
+        survive alongside it without a second texture.
+        """
+        self.direction_tex = self._make_tex(self.width, self.height)
+
+    def _release_direction_target(self) -> None:
+        if self.direction_tex is not None:
+            self.direction_tex.release()
+        self.direction_tex = None
+
     def _create_gi_targets(self) -> None:
         """Allocates the full-resolution GI reconstruction/denoise bundle."""
         self.resolved_tex = self._make_tex(self.full_width, self.full_height)
@@ -261,11 +283,13 @@ class AMRGIPass(RenderPass):
         """Allocates both bundles (legacy entry point used by resize)."""
         self._create_trace_targets()
         self._create_gi_targets()
+        self._create_direction_target()
 
     def _release_targets(self) -> None:
         """Releases both bundles (legacy entry point used by destroy)."""
         self._release_trace_targets()
         self._release_gi_targets()
+        self._release_direction_target()
 
     def _apply_plan(self, plan: SSRTPlan) -> None:
         """Reconciles allocated bundles with the plan's requirements.
@@ -294,6 +318,16 @@ class AMRGIPass(RenderPass):
             # A dormant GI bundle must not resume from stale history.
             self._first_frame = True
 
+        # Stage 12.1: the bent direction is its own optional bundle so ordinary
+        # GI/AO never pay for it.
+        if plan.needs_direction:
+            if self.direction_state is SSRTResourceState.ABSENT:
+                self._create_direction_target()
+                self._clear_direction_target()
+            self.direction_state = SSRTResourceState.ACTIVE
+        elif self.direction_state is SSRTResourceState.ACTIVE:
+            self.direction_state = SSRTResourceState.READY
+
     def _clear_tex(self, tex: moderngl.Texture, r: float, g: float, b: float, a: float) -> None:
         """Clears a texture to a neutral value via a throwaway framebuffer."""
         fbo = self.ctx.framebuffer(color_attachments=[tex])
@@ -319,6 +353,10 @@ class AMRGIPass(RenderPass):
             self.lone_reject_tex,
         ):
             self._clear_tex(tex, 0.0, 0.0, 0.0, 0.0)
+
+    def _clear_direction_target(self) -> None:
+        """Neutral direction: zero support, zero encoded direction."""
+        self._clear_tex(self.direction_tex, 0.0, 0.0, 0.0, 0.0)
 
     def apply_plan(self, plan: SSRTPlan) -> None:
         """Public entry point for the pipeline's atomic plan activation."""
@@ -354,6 +392,9 @@ class AMRGIPass(RenderPass):
         if self.gi_state is not SSRTResourceState.ABSENT:
             self._release_gi_targets()
             self._create_gi_targets()
+        if self.direction_state is not SSRTResourceState.ABSENT:
+            self._release_direction_target()
+            self._create_direction_target()
         self._first_frame = True
 
     # ------------------------------------------------------------------
@@ -369,9 +410,10 @@ class AMRGIPass(RenderPass):
             plan = resolve_ssrt_plan(context.config)
         radiance_requested = plan.has(SSRTCapability.DIFFUSE_RADIANCE)
         visibility_requested = plan.has(SSRTCapability.DIFFUSE_VISIBILITY)
+        direction_requested = plan.needs_direction
         self.requested_backend = "ADAPTIVE"
         self.fallback_reason = None
-        if not radiance_requested and not visibility_requested:
+        if not radiance_requested and not visibility_requested and not direction_requested:
             self.active_backend = "OFF"
             context.resources["amrgi_texture"] = self.black_fallback
             self.invalidate_history()
@@ -397,9 +439,11 @@ class AMRGIPass(RenderPass):
         profiler = getattr(context, "profiler", None)
         if profiler is not None:
             with profiler.region("AMRGI trace"):
-                self._trace(context, g_buffer, radiance_requested, visibility_requested)
+                self._trace(context, g_buffer, radiance_requested, visibility_requested,
+                            direction_requested)
         else:
-            self._trace(context, g_buffer, radiance_requested, visibility_requested)
+            self._trace(context, g_buffer, radiance_requested, visibility_requested,
+                        direction_requested)
         # Publish raw + aux diagnostics BEFORE the ping-pong swap so the
         # resources reference this frame's freshly written textures.
         context.resources["amrgi_raw_texture"] = self.raw_radiance_tex
@@ -408,6 +452,9 @@ class AMRGIPass(RenderPass):
         context.resources["ssrt_diffuse_visibility_raw"] = self.visibility_tex
         # Stage 8.3: current-frame sample support (trace resolution).
         context.resources["amrgi_support_texture"] = self.support_tex
+        # Stage 12.1: bent/open direction, published only when it is produced.
+        if direction_requested and self.direction_tex is not None:
+            context.resources["ssrt_diffuse_direction_raw"] = self.direction_tex
 
         if radiance_requested and self.gi_state is not SSRTResourceState.ABSENT:
             if profiler is not None:
@@ -456,12 +503,17 @@ class AMRGIPass(RenderPass):
             self.invalidate_history()
 
     def _trace(self, context: RenderGraphContext, g_buffer,
-               radiance_requested: bool = True, visibility_requested: bool = True) -> None:
+               radiance_requested: bool = True, visibility_requested: bool = True,
+               direction_requested: bool = False) -> None:
         cfg = context.config
         self.raw_radiance_tex.bind_to_image(0, read=False, write=True)
         self.aux_tex.bind_to_image(1, read=False, write=True)
         self.visibility_tex.bind_to_image(2, read=False, write=True)
         self.support_tex.bind_to_image(3, read=False, write=True)
+        # Stage 12.1: the direction image must always be bound (the shader
+        # declares it), but it is only written when requested.
+        direction_tex = self.direction_tex if self.direction_tex is not None else self.support_tex
+        direction_tex.bind_to_image(4, read=False, write=True)
 
         g_buffer.depth_texture.use(location=1)
         g_buffer.normal_metallic_texture.use(location=2)
@@ -500,7 +552,15 @@ class AMRGIPass(RenderPass):
         if u["u_Intensity"] is not None:
             u["u_Intensity"].value = float(getattr(cfg, "amrgi_intensity", 1.0))
         if u["u_RayCount"] is not None:
-            u["u_RayCount"].value = max(1, min(32, int(getattr(cfg, "amrgi_ray_count", 1))))
+            ray_count = max(1, min(32, int(getattr(cfg, "amrgi_ray_count", 1))))
+            # Stage 12 repair: the bent direction is a *directional statistic*
+            # (the openness-weighted mean of the sampled hemisphere). A single
+            # ray cannot estimate a mean, so it produces pure per-pixel noise
+            # that is useless to any consumer. When the direction is requested we
+            # raise the ray count to a minimum that yields a stable estimate.
+            if direction_requested:
+                ray_count = max(ray_count, 8)
+            u["u_RayCount"].value = ray_count
         if u["u_RadianceClamp"] is not None:
             u["u_RadianceClamp"].value = max(0.1, float(getattr(cfg, "amrgi_radiance_clamp", 4.0)))
         if u["u_HistoryValid"] is not None:
@@ -515,6 +575,8 @@ class AMRGIPass(RenderPass):
             u["u_RadianceRequested"].value = 1 if radiance_requested else 0
         if u["u_VisibilityRequested"] is not None:
             u["u_VisibilityRequested"].value = 1 if visibility_requested else 0
+        if u["u_DirectionRequested"] is not None:
+            u["u_DirectionRequested"].value = 1 if direction_requested else 0
 
         gx = (self.width + 7) // 8
         gy = (self.height + 7) // 8

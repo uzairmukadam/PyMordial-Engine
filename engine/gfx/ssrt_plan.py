@@ -52,14 +52,28 @@ class SSRTCapability(IntFlag):
     DIFFUSE_SUPPORT = 1 << 3
     SPECULAR_TRACE = 1 << 4
     SPECULAR_RADIANCE = 1 << 5
+    # Stage 12.1: dominant open/bent direction derived from the SAME diffuse
+    # rays. Requested only by consumers that genuinely use it (directional AO).
+    DIFFUSE_DIRECTION = 1 << 6
+    # Stage 12.3: short-range specular visibility derived from the SAME specular
+    # rays. Requested only by specular occlusion.
+    SPECULAR_VISIBILITY = 1 << 7
+    # Stage 12.5: directed transport. Rays whose direction is dictated by a
+    # specific query (contact shadows: toward the light) rather than sampled.
+    DIRECTED_TRACE = 1 << 8
+    DIRECTED_VISIBILITY = 1 << 9
+    # Stage 12.6: screen-space refraction for transmissive materials.
+    REFRACTION_TRACE = 1 << 10
+    REFRACTION_RADIANCE = 1 << 11
 
 
 class SSRTFamily(Enum):
-    """Transport families. ``DIRECTED`` is reserved and currently inert."""
+    """Transport families."""
 
     DIFFUSE = "diffuse"
     SPECULAR = "specular"
     DIRECTED = "directed"
+    REFRACTION = "refraction"
 
 
 class SSRTResourceState(Enum):
@@ -78,7 +92,11 @@ class SSRTResourceState(Enum):
 # Consumer identifiers used in diagnostics and requirement resolution.
 CONSUMER_GI = "GI"
 CONSUMER_AO = "AO"
+CONSUMER_DIRECTIONAL_AO = "DIRECTIONAL_AO"
 CONSUMER_SSR = "SSR"
+CONSUMER_SPECULAR_OCCLUSION = "SPECULAR_OCCLUSION"
+CONSUMER_CONTACT_SHADOWS = "CONTACT_SHADOWS"
+CONSUMER_REFRACTION = "REFRACTION"
 
 
 @dataclass(frozen=True)
@@ -104,13 +122,32 @@ class SSRTPlan:
 
     @property
     def directed_active(self) -> bool:
-        """Directed transport is reserved for Stage 12 and never active here."""
-        return False
+        """Directed transport is active when a directed consumer is enabled."""
+        return bool(self.capabilities & SSRTCapability.DIRECTED_TRACE)
+
+    @property
+    def needs_directed(self) -> bool:
+        """The directed transport bundle must be allocated."""
+        return self.directed_active
+
+    @property
+    def refraction_active(self) -> bool:
+        return bool(self.capabilities & SSRTCapability.REFRACTION_TRACE)
+
+    @property
+    def needs_refraction(self) -> bool:
+        """The refraction bundle must be allocated."""
+        return self.refraction_active
 
     @property
     def needs_diffuse_trace(self) -> bool:
         """The shared half-resolution diffuse trace bundle must be allocated."""
         return self.diffuse_active
+
+    @property
+    def needs_direction(self) -> bool:
+        """The bent/open direction output is required by an active consumer."""
+        return self.has(SSRTCapability.DIFFUSE_DIRECTION)
 
     @property
     def needs_gi_bundle(self) -> bool:
@@ -121,6 +158,11 @@ class SSRTPlan:
     def needs_specular_bundle(self) -> bool:
         """The SSR trace/blur/history bundle is required."""
         return self.specular_active
+
+    @property
+    def needs_specular_visibility(self) -> bool:
+        """Short-range specular visibility is required (specular occlusion)."""
+        return self.has(SSRTCapability.SPECULAR_VISIBILITY)
 
     @property
     def shares_diffuse(self) -> bool:
@@ -145,6 +187,7 @@ class SSRTPlan:
             SSRTFamily.DIFFUSE.value: self.diffuse_active,
             SSRTFamily.SPECULAR.value: self.specular_active,
             SSRTFamily.DIRECTED.value: self.directed_active,
+            SSRTFamily.REFRACTION.value: self.refraction_active,
         }
 
     def describe(self) -> dict[str, Any]:
@@ -188,16 +231,53 @@ def resolve_ssrt_plan(config: Any) -> SSRTPlan:
         consumers.add(CONSUMER_AO)
         capabilities |= SSRTCapability.DIFFUSE_TRACE | SSRTCapability.DIFFUSE_VISIBILITY
 
+    # Stage 12.2: directional AO consumes the bent direction. It is a property of
+    # the diffuse trace itself (the same rays produce it), so it must be requested
+    # whenever the user enables it -- not only when ao_mode == "SSRT". Previously
+    # it was nested under the SSRT-AO branch, so enabling "Directional AO" with
+    # any other AO mode silently produced no direction data and the toggle had no
+    # visible effect.
+    if bool(getattr(config, "ssrt_ao_directional", False)):
+        consumers.add(CONSUMER_DIRECTIONAL_AO)
+        capabilities |= SSRTCapability.DIFFUSE_TRACE | SSRTCapability.DIFFUSE_DIRECTION
+
     if ssr_enabled:
         consumers.add(CONSUMER_SSR)
         capabilities |= SSRTCapability.SPECULAR_TRACE | SSRTCapability.SPECULAR_RADIANCE
+
+    # Stage 12.3: specular occlusion needs a short-range specular visibility
+    # signal. It shares the SSR trace when SSR is enabled; otherwise it runs the
+    # same trace with radiance output disabled (no reflection composition).
+    if bool(getattr(config, "ssrt_specular_occlusion", False)):
+        consumers.add(CONSUMER_SPECULAR_OCCLUSION)
+        capabilities |= (
+            SSRTCapability.SPECULAR_TRACE | SSRTCapability.SPECULAR_VISIBILITY
+        )
+
+    # Stage 12.5: contact shadows are the first directed-transport consumer.
+    if bool(getattr(config, "ssrt_contact_shadows", False)):
+        consumers.add(CONSUMER_CONTACT_SHADOWS)
+        capabilities |= (
+            SSRTCapability.DIRECTED_TRACE | SSRTCapability.DIRECTED_VISIBILITY
+        )
+
+    # Stage 12.6: screen-space refraction for transmissive materials.
+    if bool(getattr(config, "ssrt_refraction", False)):
+        consumers.add(CONSUMER_REFRACTION)
+        capabilities |= (
+            SSRTCapability.REFRACTION_TRACE | SSRTCapability.REFRACTION_RADIANCE
+        )
 
     return SSRTPlan(capabilities=capabilities, consumers=frozenset(consumers))
 
 
 __all__ = [
     "CONSUMER_AO",
+    "CONSUMER_CONTACT_SHADOWS",
+    "CONSUMER_DIRECTIONAL_AO",
     "CONSUMER_GI",
+    "CONSUMER_REFRACTION",
+    "CONSUMER_SPECULAR_OCCLUSION",
     "CONSUMER_SSR",
     "SSRTCapability",
     "SSRTFamily",
