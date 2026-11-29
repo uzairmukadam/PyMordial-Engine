@@ -489,7 +489,6 @@ class AMRGIPass(RenderPass):
                 published = self.denoise_tex
 
             context.resources["amrgi_texture"] = published
-            context.resources["amrgi_length_texture"] = self.length_tex
 
             # Ping-pong: resolved becomes next frame's history; aux becomes prev-aux.
             self.resolved_tex, self.history_tex = self.history_tex, self.resolved_tex

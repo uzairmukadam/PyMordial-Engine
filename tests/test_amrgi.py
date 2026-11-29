@@ -208,10 +208,6 @@ class TestAMRGIShaderContracts:
         assert "frameU * 2u + 0u" in src and "frameU * 2u + 1u" in src
         assert "uint(pixel.x)" in src and "uint(pixel.y)" in src
 
-    def test_history_length_texture_published(self):
-        src = open("engine/gfx/passes/amrgi_pass.py", encoding="utf-8").read()
-        assert 'context.resources["amrgi_length_texture"] = self.length_tex' in src
-
     def test_thickness_scales_with_step(self):
         src = load_shader("amrgi_trace.comp")
         # Thickness must cover the inter-sample gap so coarse steps cannot skip

@@ -1076,14 +1076,12 @@ class RenderPipeline:
                 "amrgi_raw_texture",
                 "amrgi_aux_texture",
                 "amrgi_support_texture",
-                "amrgi_length_texture",
                 "ssrt_diffuse_visibility_raw",
             ):
                 resources.pop(key, None)
         elif not plan.needs_gi_bundle:
             # Visibility-only: no GI reconstruction output is produced.
             resources.pop("amrgi_texture", None)
-            resources.pop("amrgi_length_texture", None)
         if not plan.needs_direction:
             resources.pop("ssrt_diffuse_direction_raw", None)
         if not plan.needs_specular_visibility:
