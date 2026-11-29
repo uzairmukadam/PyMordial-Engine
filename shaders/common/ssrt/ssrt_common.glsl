@@ -2,7 +2,7 @@
 //  Shared Screen-Space Ray Tracing (SSRT) — Common Utilities
 //
 //  Generic, effect-agnostic helpers shared by every screen-space ray tracer
-//  (GI, reflections, AO, contact shadows, refraction). These were extracted
+//  (GI, reflections, AO, refraction). These were extracted
 //  verbatim from the AMRGI trace shader so the current behaviour is preserved
 //  exactly; they contain no GI-specific logic.
 //

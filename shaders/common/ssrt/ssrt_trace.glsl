@@ -2,7 +2,7 @@
 //  Shared Screen-Space Ray Tracing (SSRT) — Linear Traversal
 //
 //  The generic view-space linear ray march shared by every screen-space ray
-//  tracer (diffuse GI, reflections, and later AO / contact shadows / refraction).
+//  tracer (diffuse GI, reflections, AO, refraction).
 //  The traversal mathematics, sign conventions and early-exit behaviour are the
 //  same as the original AMRGI ``MarchRange``; effect-specific policies (thickness
 //  constants, self-hit / backface / orientation rejection, refinement bounds)

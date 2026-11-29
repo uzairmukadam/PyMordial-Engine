@@ -5,11 +5,14 @@ Stage 11 introduces a single place that answers one question:
     "Given the current graphics configuration, which SSRT transport work
      must actually run this frame?"
 
-The engine has three SSRT consumers today:
+The engine has these SSRT consumers today:
 
     AMRGI        screen-space ray-traced diffuse global illumination
     SSRT AO      ambient occlusion driven by the shared diffuse visibility
+    Directional AO  reorients ambient integration along the bent direction
     SSR          screen-space specular reflections
+    Specular Occlusion  attenuates indirect specular by short-range visibility
+    Refraction   screen-space transmission for transmissive materials
 
 AMRGI and SSRT AO already share one diffuse trace: ``amrgi_trace.comp``
 accumulates radiance and near-range visibility from the *same* rays, gated by
@@ -26,13 +29,66 @@ Capability vocabulary
 ``DIFFUSE_RADIANCE``    incoming indirect diffuse radiance is consumed (GI)
 ``DIFFUSE_VISIBILITY``  local near-range visibility is consumed (SSRT AO)
 ``DIFFUSE_SUPPORT``     per-pixel hit support is consumed (GI lone rejection)
+``DIFFUSE_DIRECTION``   dominant open/bent direction is consumed (directional AO)
 ``SPECULAR_TRACE``      the specular reflection ray march must run (SSR)
 ``SPECULAR_RADIANCE``   reflected radiance is consumed (SSR)
+``SPECULAR_VISIBILITY`` short-range specular visibility is consumed (specular occlusion)
+``REFRACTION_TRACE``    the screen-space refraction march must run
+``REFRACTION_RADIANCE`` transmitted radiance is consumed (refraction composite)
 
-``DIRECTED_TRACE`` / ``DIRECTED_VISIBILITY`` are deliberately *not* defined.
-Stage 12 may add directed transport (contact shadows, refraction); until an
-existing effect genuinely needs it, representing it would only invite
-speculative allocation. The family enum below reserves the conceptual slot.
+The directed transport family (contact shadows) was removed in the final SSRT
+cleanup stage; it had no remaining consumer.
+
+Final SSRT data contract
+------------------------
+
+DIFFUSE (producer: ``amrgi_trace.comp``, trace resolution)
+
+    ``amrgi_texture`` / ``amrgi_raw_texture``  RGBA16F
+        RGB = cosine-weighted mean incoming radiance (irradiance / PI),
+              linear HDR, clamped by the consumer.
+        A   = confidence in [0, 1].
+    ``ssrt_diffuse_visibility_raw``  R16F
+        R = near-range local visibility in [0, 1] (1 = open). Consumed by
+            SSRT AO. A miss reads as open.
+    ``ssrt_diffuse_direction_raw``  RGBA16F
+        RG = octahedral-encoded VIEW-space bent direction (decode then rotate
+             by ``u_InvView`` for world-space use).
+        B  = direction support/confidence in [0, 1] (0 = fallback to normal).
+        A  = 1.0 validity marker.
+        Fallback (no evidence): geometric normal with support 0.
+    ``amrgi_support_texture``  R16F
+        R = useful-hit support in [0, 1] (GI lone-sample rejection).
+
+SPECULAR (producer: ``ssr.frag``, SSR resolution)
+
+    ``ssr_texture``  RGBA16F
+        RGB = reflected radiance, A = reflection confidence.
+    ``ssrt_specular_visibility_raw``  RGBA16F
+        R = short-range visibility in [0, 1] (1 = open).
+        G = hit distance / occlusion range in [0, 1] (0 on miss).
+        B = validity (1 = a specular hit was found, 0 = miss / no evidence).
+        A = material roughness in [0, 1].
+        Miss default: ``vec4(1, 0, 0, 0)`` (open, no evidence).
+    ``ssrt_specular_visibility``  RGBA16F
+        Geometry-aware bilateral filter of the raw signal (same channel layout).
+        This is what the specular-occlusion consumer reads.
+    ``ssrt_specular_direction``  RGBA16F
+        RG = octahedral-encoded VIEW-space reflection direction.
+        B  = validity, A = 1.0. Never multiplied by visibility.
+
+TRANSMISSION (producer: ``ssrt_transmission.frag``, full resolution)
+
+    ``ssrt_transmission_mask``   R16F   R = 1 where a transmissive surface is
+                                        present, 0 elsewhere.
+    ``ssrt_transmission_normal`` RGBA16F RG = octahedral VIEW-space normal,
+                                        B = roughness.
+    ``ssrt_transmission_tint``   RGBA16F RGB = material tint, A = IOR.
+    ``ssrt_transmission_depth``  R32F   R = front-surface VIEW depth (metres),
+                                        0 = no transmissive surface.
+    ``ssrt_refraction_texture``  RGBA16F (producer: ``ssrt_refraction.comp``)
+        RGB = sampled opaque-scene radiance through the surface.
+        A   = validity in [0, 1] (0 = miss / TIR / off-screen -> fallback).
 """
 
 from __future__ import annotations
@@ -58,13 +114,9 @@ class SSRTCapability(IntFlag):
     # Stage 12.3: short-range specular visibility derived from the SAME specular
     # rays. Requested only by specular occlusion.
     SPECULAR_VISIBILITY = 1 << 7
-    # Stage 12.5: directed transport. Rays whose direction is dictated by a
-    # specific query (contact shadows: toward the light) rather than sampled.
-    DIRECTED_TRACE = 1 << 8
-    DIRECTED_VISIBILITY = 1 << 9
     # Stage 12.6: screen-space refraction for transmissive materials.
-    REFRACTION_TRACE = 1 << 10
-    REFRACTION_RADIANCE = 1 << 11
+    REFRACTION_TRACE = 1 << 8
+    REFRACTION_RADIANCE = 1 << 9
 
 
 class SSRTFamily(Enum):
@@ -72,7 +124,6 @@ class SSRTFamily(Enum):
 
     DIFFUSE = "diffuse"
     SPECULAR = "specular"
-    DIRECTED = "directed"
     REFRACTION = "refraction"
 
 
@@ -95,7 +146,6 @@ CONSUMER_AO = "AO"
 CONSUMER_DIRECTIONAL_AO = "DIRECTIONAL_AO"
 CONSUMER_SSR = "SSR"
 CONSUMER_SPECULAR_OCCLUSION = "SPECULAR_OCCLUSION"
-CONSUMER_CONTACT_SHADOWS = "CONTACT_SHADOWS"
 CONSUMER_REFRACTION = "REFRACTION"
 
 
@@ -119,16 +169,6 @@ class SSRTPlan:
     @property
     def specular_active(self) -> bool:
         return bool(self.capabilities & SSRTCapability.SPECULAR_TRACE)
-
-    @property
-    def directed_active(self) -> bool:
-        """Directed transport is active when a directed consumer is enabled."""
-        return bool(self.capabilities & SSRTCapability.DIRECTED_TRACE)
-
-    @property
-    def needs_directed(self) -> bool:
-        """The directed transport bundle must be allocated."""
-        return self.directed_active
 
     @property
     def refraction_active(self) -> bool:
@@ -186,7 +226,6 @@ class SSRTPlan:
         return {
             SSRTFamily.DIFFUSE.value: self.diffuse_active,
             SSRTFamily.SPECULAR.value: self.specular_active,
-            SSRTFamily.DIRECTED.value: self.directed_active,
             SSRTFamily.REFRACTION.value: self.refraction_active,
         }
 
@@ -254,13 +293,6 @@ def resolve_ssrt_plan(config: Any) -> SSRTPlan:
             SSRTCapability.SPECULAR_TRACE | SSRTCapability.SPECULAR_VISIBILITY
         )
 
-    # Stage 12.5: contact shadows are the first directed-transport consumer.
-    if bool(getattr(config, "ssrt_contact_shadows", False)):
-        consumers.add(CONSUMER_CONTACT_SHADOWS)
-        capabilities |= (
-            SSRTCapability.DIRECTED_TRACE | SSRTCapability.DIRECTED_VISIBILITY
-        )
-
     # Stage 12.6: screen-space refraction for transmissive materials.
     if bool(getattr(config, "ssrt_refraction", False)):
         consumers.add(CONSUMER_REFRACTION)
@@ -273,7 +305,6 @@ def resolve_ssrt_plan(config: Any) -> SSRTPlan:
 
 __all__ = [
     "CONSUMER_AO",
-    "CONSUMER_CONTACT_SHADOWS",
     "CONSUMER_DIRECTIONAL_AO",
     "CONSUMER_GI",
     "CONSUMER_REFRACTION",

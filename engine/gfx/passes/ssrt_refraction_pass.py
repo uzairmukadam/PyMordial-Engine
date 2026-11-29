@@ -60,7 +60,7 @@ class SSRTRefractionPass(RenderPass):
         self._u = {
             name: self.prog.get(name, None)
             for name in (
-                "u_TargetResolution", "u_MaxDistance", "u_Steps",
+                "u_TargetResolution", "u_MaxDistance",
                 "u_Thickness", "u_IOR", "u_TransmissionEnabled",
             )
         }
@@ -167,8 +167,6 @@ class SSRTRefractionPass(RenderPass):
             u["u_MaxDistance"].value = max(
                 0.01, float(getattr(cfg, "ssrt_refraction_max_distance", 8.0))
             )
-        if u["u_Steps"] is not None:
-            u["u_Steps"].value = max(1, min(128, int(getattr(cfg, "ssrt_refraction_steps", 32))))
         if u["u_Thickness"] is not None:
             u["u_Thickness"].value = max(
                 0.001, float(getattr(cfg, "ssrt_refraction_thickness", 0.2))

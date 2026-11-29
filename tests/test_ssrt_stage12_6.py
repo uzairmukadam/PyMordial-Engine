@@ -50,7 +50,6 @@ class TestRefractionRequirement:
         plan = resolve_ssrt_plan(_cfg(refraction=True))
         assert not plan.diffuse_active
         assert not plan.specular_active
-        assert not plan.directed_active
 
     def test_refraction_coexists_with_all(self):
         plan = resolve_ssrt_plan(

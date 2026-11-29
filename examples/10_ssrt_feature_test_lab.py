@@ -43,7 +43,6 @@ Controls:
 Debug views of interest (F2 -> G-Buffer Debug):
     SSRT_DIRECTION (33)            bent/open diffuse direction
     SSRT_SPECULAR_VISIBILITY (34)  short-range specular visibility
-    SSRT_CONTACT_SHADOW (35)       directed contact-shadow visibility
     SSRT_REFRACTION (36)           screen-space refraction transport
     SSRT_VISIBILITY_RAW (30)       shared local-diffuse visibility
     SSRT_AO (31)                   final SSRT ambient occlusion

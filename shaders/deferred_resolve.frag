@@ -38,8 +38,6 @@ layout (binding = 23) uniform sampler2D u_AMRGISupportTexture;
 layout (binding = 24) uniform sampler2D u_SSRTDirectionTexture;
 // Stage 12.3: short-range specular visibility (RG16F, R=visibility). Unit 25.
 layout (binding = 25) uniform sampler2D u_SSRTSpecularVisibility;
-// Stage 12.5: directed contact-shadow visibility (R16F, 1=open). Unit 26.
-layout (binding = 26) uniform sampler2D u_SSRTContactShadowVisibility;
 // Stage 12.6: screen-space refraction transport (RGBA16F, A=validity). Unit 27.
 layout (binding = 27) uniform sampler2D u_SSRTRefractionTexture;
 // Stage 12 repair: specular reflection direction (RGBA16F, RG=oct view dir). Unit 28.
@@ -150,8 +148,6 @@ uniform float u_SSRTDirectionalStrength = 0.5;
 // Stage 12.3: SSRT specular occlusion (0 = off, 1 = suppress by specular visibility).
 uniform int u_SSRTSpecularOcclusion = 0;
 uniform float u_SSRTSpecularOcclusionStrength = 1.0;
-// Stage 12.5: SSRT contact shadows (0 = off, 1 = attenuate direct sun).
-uniform int u_SSRTContactShadows = 0;
 uniform int u_EnergyCompensationEnabled = 1;
 uniform int u_PointLightCount = 0;
 uniform int u_SpotLightCount = 0;
@@ -273,8 +269,7 @@ void main() {
             // Visibility debug views treat "no surface" as "no occlusion
             // evidence", which must read as white (open), not black. Other
             // diagnostic views keep the conventional black background.
-            if (u_GBufferDebug == 34 || u_GBufferDebug == 35 ||
-                u_GBufferDebug == 41) {
+            if (u_GBufferDebug == 34 || u_GBufferDebug == 41) {
                 out_HDRColor = vec4(1.0, 1.0, 1.0, 1.0);
             } else {
                 out_HDRColor = vec4(0.0, 0.0, 0.0, 1.0);
@@ -447,15 +442,7 @@ void main() {
         energy_comp = GGXEnergyCompensation(F0, roughness, E);
     }
 
-    // Stage 12.5: SSRT contact shadows supplement the shadow map for small-scale
-    // contact detail. A miss leaves the shadow map result untouched, so an
-    // unavailable signal can never darken the frame.
-    float contact_shadow = 1.0;
-    if (u_SSRTContactShadows == 1) {
-        contact_shadow = clamp(texture(u_SSRTContactShadowVisibility, v_UV).r, 0.0, 1.0);
-    }
-
-    vec3 direct_sun = (kD * albedo / PI + specular * energy_comp) * radiance * NdotL * shadow * direct_crevice * contact_shadow;
+    vec3 direct_sun = (kD * albedo / PI + specular * energy_comp) * radiance * NdotL * shadow * direct_crevice;
 
     // Dynamic Clustered Point Lights (SSBO 3)
     vec3 point_lights_accum = vec3(0.0);
@@ -661,11 +648,6 @@ void main() {
     } else if (u_GBufferDebug == 34) {
         // Stage 12.3: short-range specular visibility. White = open, black = blocked.
         float v = clamp(texture(u_SSRTSpecularVisibility, v_UV).r, 0.0, 1.0);
-        out_HDRColor = vec4(vec3(v), 1.0);
-        return;
-    } else if (u_GBufferDebug == 35) {
-        // Stage 12.5: directed contact-shadow visibility. White = open, black = occluded.
-        float v = clamp(texture(u_SSRTContactShadowVisibility, v_UV).r, 0.0, 1.0);
         out_HDRColor = vec4(vec3(v), 1.0);
         return;
     } else if (u_GBufferDebug == 36) {

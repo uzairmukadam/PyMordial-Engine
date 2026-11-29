@@ -38,7 +38,6 @@ def _cfg(**kw) -> RenderConfig:
     cfg.ssr_enabled = kw.get("ssr", False)
     cfg.ssrt_ao_directional = kw.get("directional", False)
     cfg.ssrt_specular_occlusion = kw.get("spec_occ", False)
-    cfg.ssrt_contact_shadows = kw.get("contact", False)
     cfg.ssrt_refraction = kw.get("refraction", False)
     cfg.amrgi_ray_count = 4
     cfg.amrgi_denoise_iterations = 2
@@ -72,12 +71,11 @@ def main() -> int:
         ("GI + bent direction (dirAO)", dict(gi="AMRGI"), dict(gi="AMRGI", ao="SSRT", directional=True)),
         ("SSR only", dict(), dict(ssr=True)),
         ("SSR + specular occlusion", dict(ssr=True), dict(ssr=True, spec_occ=True)),
-        ("contact shadows only", dict(), dict(contact=True)),
         ("refraction only", dict(), dict(refraction=True)),
         ("GI + AO + SSR", dict(), dict(gi="AMRGI", ao="SSRT", ssr=True)),
         ("full Stage 12", dict(), dict(
             gi="AMRGI", ao="SSRT", ssr=True, directional=True,
-            spec_occ=True, contact=True, refraction=True,
+            spec_occ=True, refraction=True,
         )),
     ]
 
@@ -100,7 +98,6 @@ def main() -> int:
     for label, kw in (
         ("bent direction", dict(gi="AMRGI", ao="SSRT", directional=True)),
         ("specular occlusion", dict(ssr=True, spec_occ=True)),
-        ("contact shadows", dict(contact=True)),
         ("refraction", dict(refraction=True)),
     ):
         ctx = RenderContext.create_headless(width=1280, height=720)

@@ -1102,44 +1102,6 @@ class DebugMenu:
                             et.ssrt_specular_occlusion_strength = sos_val
                             et.mark_custom()
 
-                # ---- Stage 12.5: SSRT contact shadows (directed transport) ----
-                imgui.separator()
-                imgui.text_disabled("SSRT Contact Shadows (Stage 12.5)")
-                cs_changed, cs_val = imgui.checkbox(
-                    "Contact Shadows", et.ssrt_contact_shadows
-                )
-                if cs_changed:
-                    et.ssrt_contact_shadows = cs_val
-                    et.mark_custom()
-                    self.toast.show(
-                        f"Contact Shadows: {'ON' if cs_val else 'OFF'}", duration=1.5
-                    )
-                if et.ssrt_contact_shadows:
-                    csd_changed, csd_val = imgui.slider_float(
-                        "  Distance", et.ssrt_contact_shadow_distance, 0.05, 3.0, "%.2f m"
-                    )
-                    if csd_changed:
-                        et.ssrt_contact_shadow_distance = csd_val
-                        et.mark_custom()
-                    css_changed, css_val = imgui.slider_int(
-                        "  Steps", et.ssrt_contact_shadow_steps, 4, 64
-                    )
-                    if css_changed:
-                        et.ssrt_contact_shadow_steps = css_val
-                        et.mark_custom()
-                    cst_changed, cst_val = imgui.slider_float(
-                        "  Thickness", et.ssrt_contact_shadow_thickness, 0.005, 0.5, "%.3f m"
-                    )
-                    if cst_changed:
-                        et.ssrt_contact_shadow_thickness = cst_val
-                        et.mark_custom()
-                    csstr_changed, csstr_val = imgui.slider_float(
-                        "  Strength", et.ssrt_contact_shadow_strength, 0.0, 1.0, "%.2f"
-                    )
-                    if csstr_changed:
-                        et.ssrt_contact_shadow_strength = csstr_val
-                        et.mark_custom()
-
                 # ---- Stage 12.6: SSRT screen-space refraction ----
                 imgui.separator()
                 imgui.text_disabled("SSRT Refraction (Stage 12.6)")
@@ -2249,7 +2211,6 @@ class DebugMenu:
             imgui.text_disabled(
                 f"  diffuse={'ON' if ssrt['diffuse_active'] else 'off'} "
                 f"specular={'ON' if ssrt['specular_active'] else 'off'} "
-                f"directed={'ON' if ssrt['directed_active'] else 'off'} "
                 f"refraction={'ON' if ssrt.get('refraction_active') else 'off'} "
                 f"shared={'yes' if ssrt['shares_diffuse'] else 'no'}"
             )
@@ -2260,8 +2221,7 @@ class DebugMenu:
                 f"specvis={ssrt.get('specular_visibility_bundle', '-')}"
             )
             imgui.text_disabled(
-                f"  directed={ssrt.get('directed_bundle', '-')} "
-                f"refr={ssrt.get('refraction_bundle', '-')}"
+                f"  refr={ssrt.get('refraction_bundle', '-')}"
             )
             if ssrt["plan_error"]:
                 imgui.text_colored(imgui.ImVec4(1.0, 0.55, 0.35, 1.0), f"  {ssrt['plan_error']}")

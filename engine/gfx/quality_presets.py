@@ -210,22 +210,12 @@ class RenderConfig:
     # How far roughness spreads the reflection direction (0 = mirror only).
     ssr_glossy_lobe_strength: float = 1.0
 
-    # Stage 12.5: SSRT contact shadows (directed transport). Supplements existing
-    # shadow maps with small-scale contact detail. Off by default.
-    ssrt_contact_shadows: bool = False
-    ssrt_contact_shadow_distance: float = 0.5
-    ssrt_contact_shadow_steps: int = 16
-    ssrt_contact_shadow_thickness: float = 0.05
-    ssrt_contact_shadow_strength: float = 0.8
-    ssrt_contact_shadow_resolution_scale: float = 1.0
-
     # Stage 12.6: screen-space refraction for transmissive materials. Forward+
     # remains responsible for transparent shading; this only adds the
     # transmitted scene contribution. Off by default.
     ssrt_refraction: bool = False
     ssrt_refraction_ior: float = 1.5
     ssrt_refraction_max_distance: float = 8.0
-    ssrt_refraction_steps: int = 32
     ssrt_refraction_thickness: float = 0.2
     ssrt_refraction_resolution_scale: float = 1.0
     # How strongly a valid refraction sample replaces the base frame (0..1).

@@ -63,7 +63,6 @@ layout(std140, binding = 0) uniform FrameData {
 
 uniform vec2 u_TargetResolution;
 uniform float u_MaxDistance;
-uniform int u_Steps;
 uniform float u_Thickness;
 uniform float u_IOR;              // material index of refraction
 uniform float u_TransmissionEnabled; // 1 = refraction enabled for this frame

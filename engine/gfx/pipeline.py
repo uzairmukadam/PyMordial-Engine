@@ -46,7 +46,6 @@ from engine.gfx.passes.ssdm_pass import SSDMPass
 from engine.gfx.passes.ssgi_pass import SSGIPass
 from engine.gfx.passes.ssr_pass import SSRPass
 from engine.gfx.passes.ssr_specular_compose_pass import SSRSpecularComposePass
-from engine.gfx.passes.ssrt_contact_shadow_pass import SSRTContactShadowPass
 from engine.gfx.passes.ssrt_refraction_pass import SSRTRefractionPass
 from engine.gfx.passes.ssrt_transmission_pass import SSRTTransmissionPass
 from engine.gfx.passes.ssrt_refraction_composite_pass import SSRTRefractionCompositePass
@@ -113,7 +112,6 @@ class RenderPipeline:
         "lights_pass",
         "ssr_pass",
         "ssr_compose_pass",
-        "ssrt_contact_shadow_pass",
         "ssrt_refraction_pass",
         "ssrt_transmission_pass",
         "ssrt_refraction_composite_pass",
@@ -208,7 +206,6 @@ class RenderPipeline:
         "_u_ssrt_directional_strength",
         "_u_ssrt_specular_occlusion",
         "_u_ssrt_specular_occlusion_strength",
-        "_u_ssrt_contact_shadows",
         "_u_energy_compensation_enabled",
         "_u_specular_aa_enabled",
         "_u_specular_aa_strength",
@@ -401,13 +398,6 @@ class RenderPipeline:
             plan=self._active_ssrt_plan,
         )
         self.ssr_compose_pass = SSRSpecularComposePass(self.ctx, w, h)
-        self.ssrt_contact_shadow_pass = SSRTContactShadowPass(
-            self.ctx,
-            w,
-            h,
-            resolution_scale=getattr(self.config, "ssrt_contact_shadow_resolution_scale", 1.0),
-            plan=self._active_ssrt_plan,
-        )
         self.ssrt_refraction_pass = SSRTRefractionPass(
             self.ctx,
             w,
@@ -596,7 +586,6 @@ class RenderPipeline:
         self._u_ssrt_specular_occlusion_strength = self.resolve_prog.get(
             "u_SSRTSpecularOcclusionStrength", None
         )
-        self._u_ssrt_contact_shadows = self.resolve_prog.get("u_SSRTContactShadows", None)
         self._u_energy_compensation_enabled = self.resolve_prog.get("u_EnergyCompensationEnabled", None)
         self._u_specular_aa_enabled = self.gbuffer_prog.get("u_SpecularAAEnabled", None)
         self._u_specular_aa_strength = self.gbuffer_prog.get("u_SpecularAAStrength", None)
@@ -1044,8 +1033,6 @@ class RenderPipeline:
                 self.amrgi_pass.apply_plan(requested)
             if self.ssr_pass is not None:
                 self.ssr_pass.apply_plan(requested)
-            if self.ssrt_contact_shadow_pass is not None:
-                self.ssrt_contact_shadow_pass.apply_plan(requested)
             if self.ssrt_refraction_pass is not None:
                 self.ssrt_refraction_pass.apply_plan(requested)
             if self.ssrt_transmission_pass is not None:
@@ -1059,8 +1046,6 @@ class RenderPipeline:
                     self.amrgi_pass.apply_plan(previous)
                 if self.ssr_pass is not None:
                     self.ssr_pass.apply_plan(previous)
-                if self.ssrt_contact_shadow_pass is not None:
-                    self.ssrt_contact_shadow_pass.apply_plan(previous)
                 if self.ssrt_refraction_pass is not None:
                     self.ssrt_refraction_pass.apply_plan(previous)
                 if self.ssrt_transmission_pass is not None:
@@ -1105,8 +1090,6 @@ class RenderPipeline:
             resources.pop("ssrt_specular_visibility_raw", None)
             resources.pop("ssrt_specular_visibility", None)
             resources.pop("ssrt_specular_direction", None)
-        if not plan.needs_directed:
-            resources.pop("ssrt_contact_shadow_visibility", None)
         if not plan.needs_refraction:
             resources.pop("ssrt_refraction_texture", None)
         if not plan.specular_active:
@@ -1146,11 +1129,6 @@ class RenderPipeline:
             getattr(self.config, "ssr_resolution_scale", 1.0),
         )
         self.ssr_compose_pass.resize(width, height)
-        self.ssrt_contact_shadow_pass.resize(
-            width,
-            height,
-            getattr(self.config, "ssrt_contact_shadow_resolution_scale", 1.0),
-        )
         self.ssrt_refraction_pass.resize(
             width,
             height,
@@ -1341,11 +1319,6 @@ class RenderPipeline:
             "ssrt_specular_visibility", self.ssr_pass.white_fallback
         )
         ssrt_spec_vis_tex.use(location=25)
-        # Stage 12.5: directed contact-shadow visibility (debug view 35).
-        ssrt_contact_tex = ctx.resources.get(
-            "ssrt_contact_shadow_visibility", self.ssr_pass.white_fallback
-        )
-        ssrt_contact_tex.use(location=26)
         # Stage 12.6: screen-space refraction transport (debug view 36).
         # A missing resource means "no refraction data" -> neutral grey.
         ssrt_refraction_tex = ctx.resources.get(
@@ -1456,13 +1429,6 @@ class RenderPipeline:
             self._u_ssrt_specular_occlusion_strength.value = min(
                 max(float(getattr(self.config, "ssrt_specular_occlusion_strength", 1.0)), 0.0), 1.0
             )
-        # Stage 12.5: contact shadows only when the directed signal is produced.
-        contact_shadows = bool(
-            getattr(self.config, "ssrt_contact_shadows", False)
-            and self._active_ssrt_plan.needs_directed
-        )
-        if self._u_ssrt_contact_shadows is not None:
-            self._u_ssrt_contact_shadows.value = 1 if contact_shadows else 0
         if self._u_energy_compensation_enabled is not None:
             self._u_energy_compensation_enabled.value = (
                 1 if getattr(self.config, "energy_compensation_enabled", True) else 0
@@ -2021,12 +1987,6 @@ class RenderPipeline:
         with profiler.region("AO"):
             self.ao_pass.execute(ctx)
 
-        # ---- PASS 5.6: SSRT Contact Shadows (directed transport) ----
-        # Directed rays toward the sun. Runs before the deferred resolve so the
-        # resolve can attenuate direct sun light by the contact visibility.
-        if ssrt_plan.needs_directed:
-            self.ssrt_contact_shadow_pass.execute(ctx)
-
         # ---- PASS 5.7: SSRT Screen-Space Refraction (transmissive materials) ----
         # Deferred to after the deferred resolve (see PASS 7.05) so the trace
         # samples this frame's opaque scene rather than a stale frame.
@@ -2419,7 +2379,6 @@ class RenderPipeline:
             "active_capabilities": active.capability_names(),
             "diffuse_active": active.diffuse_active,
             "specular_active": active.specular_active,
-            "directed_active": active.directed_active,
             "refraction_active": active.refraction_active,
             "shares_diffuse": active.shares_diffuse,
             "diffuse_bundle": getattr(
@@ -2436,11 +2395,6 @@ class RenderPipeline:
             ).value,
             "specular_visibility_bundle": getattr(
                 getattr(self, "ssr_pass", None), "spec_vis_state", SSRTResourceState.ABSENT
-            ).value,
-            "directed_bundle": getattr(
-                getattr(self, "ssrt_contact_shadow_pass", None),
-                "resource_state",
-                SSRTResourceState.ABSENT,
             ).value,
             "refraction_bundle": getattr(
                 getattr(self, "ssrt_refraction_pass", None),
@@ -2470,7 +2424,6 @@ class RenderPipeline:
         self.lights_pass.destroy()
         self.ssr_pass.destroy()
         self.ssr_compose_pass.destroy()
-        self.ssrt_contact_shadow_pass.destroy()
         self.ssrt_refraction_pass.destroy()
         self.ssrt_transmission_pass.destroy()
         self.ssrt_refraction_composite_pass.destroy()

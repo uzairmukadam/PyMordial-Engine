@@ -33,16 +33,9 @@ STAGE12_FIELDS = (
     "ssr_roughness_override_enabled",
     "ssr_roughness_override",
     "ssr_glossy_lobe_strength",
-    "ssrt_contact_shadows",
-    "ssrt_contact_shadow_distance",
-    "ssrt_contact_shadow_steps",
-    "ssrt_contact_shadow_thickness",
-    "ssrt_contact_shadow_strength",
-    "ssrt_contact_shadow_resolution_scale",
     "ssrt_refraction",
     "ssrt_refraction_ior",
     "ssrt_refraction_max_distance",
-    "ssrt_refraction_steps",
     "ssrt_refraction_thickness",
     "ssrt_refraction_resolution_scale",
     "ssrt_refraction_transmission",
@@ -72,7 +65,6 @@ class TestF2ExposesStage12Controls:
             "Specular Occlusion",
             "Roughness Debug Override",
             "Glossy Lobe Strength",
-            "Contact Shadows",
             "Refraction",
         )
         missing = [lbl for lbl in required_labels if lbl not in src]
@@ -88,7 +80,6 @@ class TestF2ExposesStage12Controls:
             "SSRT Directional AO (Stage 12.2)",
             "SSRT Specular Occlusion (Stage 12.3)",
             "SSRT Reflections (Stage 12.4)",
-            "SSRT Contact Shadows (Stage 12.5)",
             "SSRT Refraction (Stage 12.6)",
         ):
             assert header in src, f"missing group header: {header}"
@@ -96,7 +87,6 @@ class TestF2ExposesStage12Controls:
     def test_debug_views_registered(self):
         assert GBufferDebugMode.SSRT_DIRECTION == 33
         assert GBufferDebugMode.SSRT_SPECULAR_VISIBILITY == 34
-        assert GBufferDebugMode.SSRT_CONTACT_SHADOW == 35
 
 
 class TestF2RoutesThroughRuntimeConfig:
@@ -110,11 +100,6 @@ class TestF2RoutesThroughRuntimeConfig:
         et.ssr_roughness_override_enabled = True
         et.ssr_roughness_override = 0.3
         et.ssr_glossy_lobe_strength = 0.8
-        et.ssrt_contact_shadows = True
-        et.ssrt_contact_shadow_distance = 1.2
-        et.ssrt_contact_shadow_steps = 24
-        et.ssrt_contact_shadow_thickness = 0.08
-        et.ssrt_contact_shadow_strength = 0.7
         et.ssrt_refraction = True
         et.ssrt_refraction_ior = 1.6
         et.ssrt_refraction_transmission = 0.9
@@ -143,11 +128,6 @@ class TestF2RoutesThroughRuntimeConfig:
         assert c.ssr_roughness_override_enabled is True
         assert abs(c.ssr_roughness_override - 0.3) < 1e-6
         assert abs(c.ssr_glossy_lobe_strength - 0.8) < 1e-6
-        assert c.ssrt_contact_shadows is True
-        assert abs(c.ssrt_contact_shadow_distance - 1.2) < 1e-6
-        assert c.ssrt_contact_shadow_steps == 24
-        assert abs(c.ssrt_contact_shadow_thickness - 0.08) < 1e-6
-        assert abs(c.ssrt_contact_shadow_strength - 0.7) < 1e-6
         assert c.ssrt_refraction is True
         assert abs(c.ssrt_refraction_ior - 1.6) < 1e-6
         assert abs(c.ssrt_refraction_transmission - 0.9) < 1e-6
@@ -156,28 +136,19 @@ class TestF2RoutesThroughRuntimeConfig:
 
     def test_sync_from_config_roundtrip(self):
         cfg = RenderConfig()
-        cfg.ssrt_contact_shadows = True
-        cfg.ssrt_contact_shadow_steps = 40
         cfg.ssrt_refraction = True
         cfg.ssrt_refraction_ior = 1.7
         et = EngineTweaks()
         et.sync_from_config(cfg)
-        assert et.ssrt_contact_shadows is True
-        assert et.ssrt_contact_shadow_steps == 40
         assert et.ssrt_refraction is True
         assert abs(et.ssrt_refraction_ior - 1.7) < 1e-6
 
     def test_to_dict_from_dict_roundtrip(self):
         et = EngineTweaks()
-        et.ssrt_contact_shadows = True
-        et.ssrt_contact_shadow_steps = 33
         et.ssrt_refraction_ior = 1.42
         data = et.to_dict()
-        assert "ssrt_contact_shadows" in data
         et2 = EngineTweaks()
         et2.from_dict(data)
-        assert et2.ssrt_contact_shadows is True
-        assert et2.ssrt_contact_shadow_steps == 33
         assert abs(et2.ssrt_refraction_ior - 1.42) < 1e-6
 
     def test_f2_toggles_activate_all_families(self):
@@ -193,7 +164,6 @@ class TestF2RoutesThroughRuntimeConfig:
         et.csm_cascade_distances = (10.0, 25.0, 50.0, 100.0)
         et.ssrt_ao_directional = True
         et.ssrt_specular_occlusion = True
-        et.ssrt_contact_shadows = True
         et.ssrt_refraction = True
         try:
             et.apply_to_pipeline(pipeline, force=True)
@@ -211,11 +181,9 @@ class TestF2RoutesThroughRuntimeConfig:
             families = pipeline._active_ssrt_plan.family_states()
             assert families["diffuse"] is True
             assert families["specular"] is True
-            assert families["directed"] is True
             assert families["refraction"] is True
             assert pipeline.amrgi_pass.direction_state.value == "ACTIVE"
             assert pipeline.ssr_pass.spec_vis_state.value == "ACTIVE"
-            assert pipeline.ssrt_contact_shadow_pass.resource_state.value == "ACTIVE"
             assert pipeline.ssrt_refraction_pass.resource_state.value == "ACTIVE"
         finally:
             pipeline.destroy()
@@ -365,14 +333,13 @@ class TestSSRIsTemporallyStable:
 # ---------------------------------------------------------------------------
 
 
-def _render_debug_view(debug_id: int, *, ssr: bool, spec_occ: bool, contact: bool,
+def _render_debug_view(debug_id: int, *, ssr: bool, spec_occ: bool,
                        frames: int = 8) -> np.ndarray:
     cfg = RenderConfig()
     cfg.gi_mode = "OFF"
     cfg.ao_mode = "OFF"
     cfg.ssr_enabled = ssr
     cfg.ssrt_specular_occlusion = spec_occ
-    cfg.ssrt_contact_shadows = contact
     cfg.aa_mode = "OFF"
     cfg.bloom_enabled = False
     cfg.particles_enabled = False
@@ -397,14 +364,12 @@ def _render_debug_view(debug_id: int, *, ssr: bool, spec_occ: bool, contact: boo
 class TestDebugViewSemantics:
     def test_visibility_views_have_distinct_ids(self):
         assert GBufferDebugMode.SSRT_SPECULAR_VISIBILITY == 34
-        assert GBufferDebugMode.SSRT_CONTACT_SHADOW == 35
-        assert GBufferDebugMode.SSRT_SPECULAR_VISIBILITY != GBufferDebugMode.SSRT_CONTACT_SHADOW
+        assert GBufferDebugMode.SSRT_REFRACTION == 36
 
     def test_visibility_views_use_distinct_samplers_and_units(self):
         from engine.gfx.shader_utils import load_shader
         src = load_shader("deferred_resolve.frag")
         assert "layout (binding = 25) uniform sampler2D u_SSRTSpecularVisibility;" in src
-        assert "layout (binding = 26) uniform sampler2D u_SSRTContactShadowVisibility;" in src
 
     def test_visibility_views_bind_distinct_texture_objects(self):
         cfg = RenderConfig()
@@ -412,7 +377,6 @@ class TestDebugViewSemantics:
         cfg.ao_mode = "OFF"
         cfg.ssr_enabled = True
         cfg.ssrt_specular_occlusion = True
-        cfg.ssrt_contact_shadows = True
         cfg.aa_mode = "OFF"
         cfg.bloom_enabled = False
         cfg.particles_enabled = False
@@ -428,9 +392,7 @@ class TestDebugViewSemantics:
                 )
             res = pipeline._graph_context.resources
             spec = res.get("ssrt_specular_visibility_raw")
-            contact = res.get("ssrt_contact_shadow_visibility")
-            assert spec is not None and contact is not None
-            assert spec.glo != contact.glo
+            assert spec is not None
         finally:
             pipeline.destroy()
 
@@ -439,39 +401,30 @@ class TestDebugViewSemantics:
         from engine.gfx.shader_utils import load_shader
         src = load_shader("deferred_resolve.frag")
         start = src.index("} else if (u_GBufferDebug == 34) {")
-        end = src.index("} else if (u_GBufferDebug == 35) {", start)
+        end = src.index("} else if (u_GBufferDebug == 36) {", start)
         block = src[start:end]
         assert "u_GBufferDepth" not in block
         assert "u_SSRTSpecularVisibility" in block
 
     def test_inactive_visibility_views_are_neutral_white(self):
         """With no visibility resource the view must read white (open), not black."""
-        img = _render_debug_view(34, ssr=False, spec_occ=False, contact=False)
-        assert float(img[..., :3].mean()) > 250.0
-        img = _render_debug_view(35, ssr=False, spec_occ=False, contact=False)
+        img = _render_debug_view(34, ssr=False, spec_occ=False)
         assert float(img[..., :3].mean()) > 250.0
 
     def test_debug_views_bypass_post_resolve_compositing(self):
         """A debug view must be identical whether SSR is on or off."""
-        off = _render_debug_view(34, ssr=False, spec_occ=True, contact=True)
-        on = _render_debug_view(34, ssr=True, spec_occ=True, contact=True)
+        off = _render_debug_view(34, ssr=False, spec_occ=True)
+        on = _render_debug_view(34, ssr=True, spec_occ=True)
         assert np.array_equal(off, on), "post-resolve passes overwrote the debug view"
-
-    def test_visibility_views_differ_in_controlled_scene(self):
-        v34 = _render_debug_view(34, ssr=True, spec_occ=True, contact=True)
-        v35 = _render_debug_view(35, ssr=True, spec_occ=True, contact=True)
-        diff = np.abs(v34[..., :3].astype(np.float32) - v35[..., :3].astype(np.float32))
-        assert float(diff.max()) > 10.0, "specular visibility and contact shadow look identical"
 
 
 class TestEffectIntegration:
-    def _render_lit(self, *, spec_occ: bool, contact: bool) -> np.ndarray:
+    def _render_lit(self, *, spec_occ: bool) -> np.ndarray:
         cfg = RenderConfig()
         cfg.gi_mode = "OFF"
         cfg.ao_mode = "OFF"
         cfg.ssr_enabled = True
         cfg.ssrt_specular_occlusion = spec_occ
-        cfg.ssrt_contact_shadows = contact
         cfg.ssrt_specular_occlusion_range = 2.0
         cfg.aa_mode = "OFF"
         cfg.bloom_enabled = False
@@ -494,18 +447,12 @@ class TestEffectIntegration:
             pipeline.destroy()
 
     def test_specular_occlusion_changes_only_localized_region(self):
-        base = self._render_lit(spec_occ=False, contact=False)
-        on = self._render_lit(spec_occ=True, contact=False)
+        base = self._render_lit(spec_occ=False)
+        on = self._render_lit(spec_occ=True)
         diff = np.abs(base[..., :3] - on[..., :3]).max(axis=2)
         changed = float((diff > 0.002).mean() * 100.0)
         # Localized: a small fraction of the frame, never a global darkening.
         assert changed < 25.0
-
-    def test_contact_shadows_do_not_globally_darken(self):
-        base = self._render_lit(spec_occ=False, contact=False)
-        on = self._render_lit(spec_occ=False, contact=True)
-        # Mean luminance must not drop globally.
-        assert float(on[..., :3].mean()) >= float(base[..., :3].mean()) - 1e-4
 
 
 # ---------------------------------------------------------------------------

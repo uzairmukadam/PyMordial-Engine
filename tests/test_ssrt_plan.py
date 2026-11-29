@@ -50,7 +50,6 @@ class TestRequirementResolution:
         assert plan.consumers == frozenset()
         assert not plan.diffuse_active
         assert not plan.specular_active
-        assert not plan.directed_active
 
     def test_gi_only(self):
         plan = resolve_ssrt_plan(_cfg(gi="AMRGI"))
@@ -99,11 +98,6 @@ class TestRequirementResolution:
         # RMGI/SSGI are not SSRT consumers; GTAO/SSAO are not SSRT AO.
         plan = resolve_ssrt_plan(_cfg(gi="RMGI", ao="GTAO"))
         assert plan.is_empty
-
-    def test_directed_family_is_never_active(self):
-        plan = resolve_ssrt_plan(_cfg(gi="AMRGI", ao="SSRT", ssr=True))
-        assert plan.directed_active is False
-        assert plan.family_states()["directed"] is False
 
     def test_plan_is_immutable(self):
         plan = resolve_ssrt_plan(_cfg(gi="AMRGI"))
@@ -450,7 +444,6 @@ class TestIntrospection:
             assert state["active_consumers"] == ["AO", "GI", "SSR"]
             assert state["diffuse_active"] is True
             assert state["specular_active"] is True
-            assert state["directed_active"] is False
             assert state["shares_diffuse"] is True
             assert state["diffuse_bundle"] == "ACTIVE"
             assert state["gi_bundle"] == "ACTIVE"

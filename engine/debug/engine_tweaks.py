@@ -45,7 +45,6 @@ class GBufferDebugMode(IntEnum):
     AMRGI_SUPPORT = 32  # SSRT-GI sample support heatmap (Stage 8.3)
     SSRT_DIRECTION = 33  # Bent/open diffuse direction (Stage 12.1)
     SSRT_SPECULAR_VISIBILITY = 34  # Short-range specular visibility (Stage 12.3)
-    SSRT_CONTACT_SHADOW = 35  # Directed contact-shadow visibility (Stage 12.5)
     SSRT_REFRACTION = 36  # Screen-space refraction transport (Stage 12.6)
     # Stage 12 repair: separated, unambiguous SSRT diagnostic views.
     SSRT_BENT_CONFIDENCE = 37  # Bent-direction support/confidence (grayscale)
@@ -171,16 +170,9 @@ class EngineTweaks:
         "ssr_roughness_override_enabled",
         "ssr_roughness_override",
         "ssr_glossy_lobe_strength",
-        "ssrt_contact_shadows",
-        "ssrt_contact_shadow_distance",
-        "ssrt_contact_shadow_steps",
-        "ssrt_contact_shadow_thickness",
-        "ssrt_contact_shadow_strength",
-        "ssrt_contact_shadow_resolution_scale",
         "ssrt_refraction",
         "ssrt_refraction_ior",
         "ssrt_refraction_max_distance",
-        "ssrt_refraction_steps",
         "ssrt_refraction_thickness",
         "ssrt_refraction_resolution_scale",
         "ssrt_refraction_transmission",
@@ -469,16 +461,9 @@ class EngineTweaks:
         self.ssr_roughness_override_enabled = False
         self.ssr_roughness_override = 0.0
         self.ssr_glossy_lobe_strength = 1.0
-        self.ssrt_contact_shadows = False
-        self.ssrt_contact_shadow_distance = 0.5
-        self.ssrt_contact_shadow_steps = 16
-        self.ssrt_contact_shadow_thickness = 0.05
-        self.ssrt_contact_shadow_strength = 0.8
-        self.ssrt_contact_shadow_resolution_scale = 1.0
         self.ssrt_refraction = False
         self.ssrt_refraction_ior = 1.5
         self.ssrt_refraction_max_distance = 8.0
-        self.ssrt_refraction_steps = 32
         self.ssrt_refraction_thickness = 0.2
         self.ssrt_refraction_resolution_scale = 1.0
         self.ssrt_refraction_transmission = 1.0
@@ -913,18 +898,9 @@ class EngineTweaks:
             p_cfg.ssr_roughness_override_enabled = bool(self.ssr_roughness_override_enabled)
             p_cfg.ssr_roughness_override = float(self.ssr_roughness_override)
             p_cfg.ssr_glossy_lobe_strength = float(self.ssr_glossy_lobe_strength)
-            p_cfg.ssrt_contact_shadows = bool(self.ssrt_contact_shadows)
-            p_cfg.ssrt_contact_shadow_distance = float(self.ssrt_contact_shadow_distance)
-            p_cfg.ssrt_contact_shadow_steps = int(self.ssrt_contact_shadow_steps)
-            p_cfg.ssrt_contact_shadow_thickness = float(self.ssrt_contact_shadow_thickness)
-            p_cfg.ssrt_contact_shadow_strength = float(self.ssrt_contact_shadow_strength)
-            p_cfg.ssrt_contact_shadow_resolution_scale = float(
-                self.ssrt_contact_shadow_resolution_scale
-            )
             p_cfg.ssrt_refraction = bool(self.ssrt_refraction)
             p_cfg.ssrt_refraction_ior = float(self.ssrt_refraction_ior)
             p_cfg.ssrt_refraction_max_distance = float(self.ssrt_refraction_max_distance)
-            p_cfg.ssrt_refraction_steps = int(self.ssrt_refraction_steps)
             p_cfg.ssrt_refraction_thickness = float(self.ssrt_refraction_thickness)
             p_cfg.ssrt_refraction_resolution_scale = float(
                 self.ssrt_refraction_resolution_scale
@@ -1232,17 +1208,10 @@ class EngineTweaks:
             "ssr_roughness_override_enabled",
             "ssr_roughness_override",
             "ssr_glossy_lobe_strength",
-            "ssrt_contact_shadows",
-            "ssrt_contact_shadow_distance",
-            "ssrt_contact_shadow_steps",
-            "ssrt_contact_shadow_thickness",
-            "ssrt_contact_shadow_strength",
-            "ssrt_contact_shadow_resolution_scale",
             "ssrt_refraction",
             "ssrt_refraction_ior",
             "ssrt_refraction_max_distance",
-            "ssrt_refraction_steps",
-            "ssrt_refraction_thickness",
+                "ssrt_refraction_thickness",
             "ssrt_refraction_resolution_scale",
             "ssrt_refraction_transmission",
             "fxaa_subpixel",
@@ -1509,18 +1478,9 @@ class EngineTweaks:
             "ssr_roughness_override_enabled": bool(self.ssr_roughness_override_enabled),
             "ssr_roughness_override": float(self.ssr_roughness_override),
             "ssr_glossy_lobe_strength": float(self.ssr_glossy_lobe_strength),
-            "ssrt_contact_shadows": bool(self.ssrt_contact_shadows),
-            "ssrt_contact_shadow_distance": float(self.ssrt_contact_shadow_distance),
-            "ssrt_contact_shadow_steps": int(self.ssrt_contact_shadow_steps),
-            "ssrt_contact_shadow_thickness": float(self.ssrt_contact_shadow_thickness),
-            "ssrt_contact_shadow_strength": float(self.ssrt_contact_shadow_strength),
-            "ssrt_contact_shadow_resolution_scale": float(
-                self.ssrt_contact_shadow_resolution_scale
-            ),
             "ssrt_refraction": bool(self.ssrt_refraction),
             "ssrt_refraction_ior": float(self.ssrt_refraction_ior),
             "ssrt_refraction_max_distance": float(self.ssrt_refraction_max_distance),
-            "ssrt_refraction_steps": int(self.ssrt_refraction_steps),
             "ssrt_refraction_thickness": float(self.ssrt_refraction_thickness),
             "ssrt_refraction_resolution_scale": float(self.ssrt_refraction_resolution_scale),
             "ssrt_refraction_transmission": float(self.ssrt_refraction_transmission),
