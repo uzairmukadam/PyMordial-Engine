@@ -36,6 +36,9 @@ MAT_FLAG_DISP_SHIFT = 1
 MAT_FLAG_DISP_MASK = 0x3
 MAT_FLAG_VEHICLE_CHASSIS = 1 << 3
 MAT_FLAG_VEHICLE_WHEEL = 1 << 4
+# Stage 12.6: transmissive/refractive material. Only these surfaces request
+# screen-space refraction work; smoke/dust/alpha particles never do.
+MAT_FLAG_TRANSMISSIVE = 1 << 5
 
 
 def encode_mat_flags(
@@ -43,6 +46,7 @@ def encode_mat_flags(
     disp_mode: DisplacementMode | int = DisplacementMode.NONE,
     is_vehicle_chassis: bool = False,
     is_vehicle_wheel: bool = False,
+    is_transmissive: bool = False,
 ) -> float:
     """Encodes material flags, displacement mode, and vehicle tags into a float for material_data[entity, 7]."""
     mode_val = int(disp_mode)
@@ -51,6 +55,8 @@ def encode_mat_flags(
         flags |= MAT_FLAG_VEHICLE_CHASSIS
     if is_vehicle_wheel:
         flags |= MAT_FLAG_VEHICLE_WHEEL
+    if is_transmissive:
+        flags |= MAT_FLAG_TRANSMISSIVE
     return float(flags)
 
 

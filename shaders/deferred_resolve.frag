@@ -25,11 +25,27 @@ layout (binding = 12) uniform sampler2D u_SpotShadowAtlas;     // 2x2 Spot Light
 layout (binding = 16) uniform sampler2DShadow u_SpotShadowAtlasCmp;
 layout (binding = 13) uniform sampler2D u_IrradianceMap;       // Diffuse environment irradiance
 layout (binding = 15) uniform sampler2D u_RMGITexture;           // Ray-Marched Global Illumination (RMGI)
-// Adaptive Multi-Range Global Illumination (AMRGI). Bound to unit 19.
-layout (binding = 19) uniform sampler2D u_AMRGITexture;
-// AMRGI diagnostics: raw trace radiance (half-res) and aux (hit dist/range/conf).
-layout (binding = 20) uniform sampler2D u_AMRGIRawTexture;
-layout (binding = 21) uniform sampler2D u_AMRGIAuxTexture;
+// Adaptive Multi-Range Global Illumination (SSRTGI). Bound to unit 19.
+layout (binding = 19) uniform sampler2D u_SSRTGITexture;
+// SSRTGI diagnostics: raw trace radiance (half-res) and aux (hit dist/range/conf).
+layout (binding = 20) uniform sampler2D u_SSRTGIRawTexture;
+layout (binding = 21) uniform sampler2D u_SSRTGIAuxTexture;
+// Shared local-diffuse visibility (Stage 3), trace-res R16F. Bound to unit 22.
+layout (binding = 22) uniform sampler2D u_SSRTVIsibilityTexture;
+// Stage 8.3: current-frame SSRT-GI sample support (trace-res R16F). Bound to unit 23.
+layout (binding = 23) uniform sampler2D u_SSRTGISupportTexture;
+// Stage 12.1: bent/open diffuse direction (trace-res RGBA16F, RG=octahedral). Unit 24.
+layout (binding = 24) uniform sampler2D u_SSRTDirectionTexture;
+// Stage 12.3: short-range specular visibility (RG16F, R=visibility). Unit 25.
+layout (binding = 25) uniform sampler2D u_SSRTSpecularVisibility;
+// Stage 12.6: screen-space refraction transport (RGBA16F, A=validity). Unit 27.
+layout (binding = 27) uniform sampler2D u_SSRTRefractionTexture;
+// Stage 12 repair: specular reflection direction (RGBA16F, RG=oct view dir). Unit 28.
+layout (binding = 28) uniform sampler2D u_SSRTSpecularDirection;
+// Stage 12 repair: transmission attributes. Units 29-31.
+layout (binding = 29) uniform sampler2D u_TransmissionMask;
+layout (binding = 30) uniform sampler2D u_TransmissionNormal;
+layout (binding = 31) uniform sampler2D u_TransmissionDepth;
 // Current-frame direct diffuse + emissive radiance (GI source). Bound to unit 18.
 layout (binding = 18) uniform sampler2D u_DirectRadianceTexture;
 
@@ -126,6 +142,12 @@ uniform int u_AOEnabled = 1;
 uniform int u_GIEnabled = 4;     // 0=Off/IBL, 1=SSGI, 4=Ray-Marched Global Illumination (RMGI)
 uniform int u_IBLEnabled = 1;
 uniform int u_SSREnabled = 1;
+// Stage 12.2: directional SSRT AO (0 = scalar AO, 1 = bent-direction ambient).
+uniform int u_SSRTDirectionalAO = 0;
+uniform float u_SSRTDirectionalStrength = 0.5;
+// Stage 12.3: SSRT specular occlusion (0 = off, 1 = suppress by specular visibility).
+uniform int u_SSRTSpecularOcclusion = 0;
+uniform float u_SSRTSpecularOcclusionStrength = 1.0;
 uniform int u_EnergyCompensationEnabled = 1;
 uniform int u_PointLightCount = 0;
 uniform int u_SpotLightCount = 0;
@@ -244,7 +266,14 @@ void main() {
     // Physical Atmosphere & Celestial Sky Dome for background pixels
     if (raw_depth <= 0.000001) {
         if (u_GBufferDebug > 0) {
-            out_HDRColor = vec4(0.0, 0.0, 0.0, 1.0);
+            // Visibility debug views treat "no surface" as "no occlusion
+            // evidence", which must read as white (open), not black. Other
+            // diagnostic views keep the conventional black background.
+            if (u_GBufferDebug == 34 || u_GBufferDebug == 41) {
+                out_HDRColor = vec4(1.0, 1.0, 1.0, 1.0);
+            } else {
+                out_HDRColor = vec4(0.0, 0.0, 0.0, 1.0);
+            }
             return;
         }
 
@@ -504,22 +533,22 @@ void main() {
     vec3 indirect_diffuse = vec3(0.0);
     vec4 ssgi_sample = vec4(0.0);
     vec4 rmgi_sample = vec4(0.0);
-    vec4 amrgi_sample = vec4(0.0);
+    vec4 ssrtgi_sample = vec4(0.0);
 
     if (u_GIEnabled == 5) {
-        // Adaptive Multi-Range Global Illumination (AMRGI)
-        amrgi_sample = texture(u_AMRGITexture, v_UV);
-        if (isnan(amrgi_sample.r) || isnan(amrgi_sample.g) || isnan(amrgi_sample.b) ||
-            isinf(amrgi_sample.r) || isinf(amrgi_sample.g) || isinf(amrgi_sample.b)) {
-            amrgi_sample = vec4(0.0);
+        // Adaptive Multi-Range Global Illumination (SSRTGI)
+        ssrtgi_sample = texture(u_SSRTGITexture, v_UV);
+        if (isnan(ssrtgi_sample.r) || isnan(ssrtgi_sample.g) || isnan(ssrtgi_sample.b) ||
+            isinf(ssrtgi_sample.r) || isinf(ssrtgi_sample.g) || isinf(ssrtgi_sample.b)) {
+            ssrtgi_sample = vec4(0.0);
         }
-        // AMRGI raw is a cosine-weighted mean of incoming radiance Li, i.e.
+        // SSRTGI raw is a cosine-weighted mean of incoming radiance Li, i.e.
         // irradiance/PI. Cosine-weighted sampling already cancels the cos/pdf
         // term, so the receiver's Lambertian response is just albedo (NOT
         // albedo/PI — that would apply 1/PI twice). Convention B: raw stores
         // pre-BRDF incoming radiance; the receiver BRDF is applied here once.
-        vec3 amrgi_diffuse = clamp(amrgi_sample.rgb, vec3(0.0), vec3(30.0)) * albedo * (1.0 - metallic);
-        indirect_diffuse += amrgi_diffuse;
+        vec3 ssrtgi_diffuse = clamp(ssrtgi_sample.rgb, vec3(0.0), vec3(30.0)) * albedo * (1.0 - metallic);
+        indirect_diffuse += ssrtgi_diffuse;
     } else if (u_GIEnabled == 4) {
         // Ray-Marched Global Illumination (RMGI)
         rmgi_sample = texture(u_RMGITexture, v_UV);
@@ -553,20 +582,20 @@ void main() {
         out_HDRColor = vec4(rmgi_sample.rgb, 1.0);
         return;
     } else if (u_GBufferDebug == 24) {
-        out_HDRColor = vec4(amrgi_sample.rgb, 1.0);
+        out_HDRColor = vec4(ssrtgi_sample.rgb, 1.0);
         return;
     } else if (u_GBufferDebug == 25) {
-        // AMRGI raw trace radiance (before temporal/spatial reconstruction).
-        out_HDRColor = vec4(texture(u_AMRGIRawTexture, v_UV).rgb, 1.0);
+        // SSRTGI raw trace radiance (before temporal/spatial reconstruction).
+        out_HDRColor = vec4(texture(u_SSRTGIRawTexture, v_UV).rgb, 1.0);
         return;
     } else if (u_GBufferDebug == 26) {
-        // AMRGI confidence (grayscale).
-        float c = texture(u_AMRGIRawTexture, v_UV).a;
+        // SSRTGI confidence (grayscale).
+        float c = texture(u_SSRTGIRawTexture, v_UV).a;
         out_HDRColor = vec4(vec3(c), 1.0);
         return;
     } else if (u_GBufferDebug == 27) {
-        // AMRGI hit range: black=miss, red=near, green=mid, blue=far.
-        float rc = texture(u_AMRGIAuxTexture, v_UV).g;
+        // SSRTGI hit range: black=miss, red=near, green=mid, blue=far.
+        float rc = texture(u_SSRTGIAuxTexture, v_UV).g;
         vec3 col = vec3(0.0);
         if (rc > 0.5 && rc < 1.5) col = vec3(1.0, 0.0, 0.0);
         else if (rc >= 1.5 && rc < 2.5) col = vec3(0.0, 1.0, 0.0);
@@ -574,34 +603,204 @@ void main() {
         out_HDRColor = vec4(col, 1.0);
         return;
     } else if (u_GBufferDebug == 28) {
-        // AMRGI hit distance (normalized by 40 m).
-        float d = texture(u_AMRGIAuxTexture, v_UV).r;
+        // SSRTGI hit distance (normalized by 40 m).
+        float d = texture(u_SSRTGIAuxTexture, v_UV).r;
         out_HDRColor = vec4(vec3(clamp(d / 40.0, 0.0, 1.0)), 1.0);
         return;
     } else if (u_GBufferDebug == 29) {
-        // AMRGI validity: green=valid hit, blue=miss, red=background.
-        float rc = texture(u_AMRGIAuxTexture, v_UV).g;
-        float c = texture(u_AMRGIRawTexture, v_UV).a;
+        // SSRTGI validity: green=valid hit, blue=miss, red=background.
+        float rc = texture(u_SSRTGIAuxTexture, v_UV).g;
+        float c = texture(u_SSRTGIRawTexture, v_UV).a;
         vec3 col = vec3(0.0);
         if (rc > 0.5) col = vec3(0.0, 1.0, 0.0);
         else if (c > 0.0) col = vec3(0.0, 0.0, 1.0);
         else col = vec3(0.3, 0.0, 0.0);
         out_HDRColor = vec4(col, 1.0);
         return;
+    } else if (u_GBufferDebug == 30) {
+        // Shared local-diffuse visibility (raw, trace-res): white=open, black=occluded.
+        float v = texture(u_SSRTVIsibilityTexture, v_UV).r;
+        out_HDRColor = vec4(vec3(v), 1.0);
+        return;
+    } else if (u_GBufferDebug == 31) {
+        // Final SSRT ambient occlusion (ao_texture): white=open, black=occluded.
+        float v = texture(u_AOTexture, v_UV).r;
+        out_HDRColor = vec4(vec3(v), 1.0);
+        return;
+    } else if (u_GBufferDebug == 32) {
+        // Stage 8.3 SSRT-GI sample support heatmap:
+        //   red = zero/low support (no current-frame evidence)
+        //   yellow = partial support
+        //   green = high support (strong current-frame evidence)
+        float s = clamp(texture(u_SSRTGISupportTexture, v_UV).r, 0.0, 1.0);
+        vec3 col = vec3(1.0 - s, s, 0.0);
+        out_HDRColor = vec4(col, 1.0);
+        return;
+    } else if (u_GBufferDebug == 33) {
+        // Stage 12.1: bent/open diffuse direction as a normal-style RGB view.
+        // Zero support (no evidence) is shown as flat grey so it is obvious.
+        vec4 d = texture(u_SSRTDirectionTexture, v_UV);
+        float support = clamp(d.b, 0.0, 1.0);
+        vec3 dir = OctahedralDecode(d.rg);
+        vec3 col = dir * 0.5 + 0.5;
+        out_HDRColor = vec4(mix(vec3(0.35), col, support), 1.0);
+        return;
+    } else if (u_GBufferDebug == 34) {
+        // Stage 12.3: short-range specular visibility. White = open, black = blocked.
+        float v = clamp(texture(u_SSRTSpecularVisibility, v_UV).r, 0.0, 1.0);
+        out_HDRColor = vec4(vec3(v), 1.0);
+        return;
+    } else if (u_GBufferDebug == 36) {
+        // Stage 12.6: screen-space refraction transport.
+        //   RGB = transmitted scene radiance (what is seen through the surface)
+        //   A   = validity (0 = no valid screen-space sample / TIR / off-screen)
+        // Invalid pixels are shown as neutral grey so failures are obvious and
+        // never mistaken for black transmitted content.
+        vec4 r = texture(u_SSRTRefractionTexture, v_UV);
+        float valid = clamp(r.a, 0.0, 1.0);
+        vec3 col = mix(vec3(0.35), clamp(r.rgb, vec3(0.0), vec3(1.0)), valid);
+        out_HDRColor = vec4(col, 1.0);
+        return;
+    } else if (u_GBufferDebug == 37) {
+        // Bent-direction confidence/support (grayscale). 0 = fallback to normal.
+        float conf = clamp(texture(u_SSRTDirectionTexture, v_UV).b, 0.0, 1.0);
+        out_HDRColor = vec4(vec3(conf), 1.0);
+        return;
+    } else if (u_GBufferDebug == 38) {
+        // Specular reflection direction (view space, octahedral RG). Never
+        // multiplied by visibility, so it is a smooth vector field. Pixels with
+        // no specular trace evidence (validity 0) are shown as flat grey so a
+        // real direction can never be confused with the default fallback.
+        vec4 d = texture(u_SSRTSpecularDirection, v_UV);
+        float valid = clamp(d.b, 0.0, 1.0);
+        vec3 dir = OctahedralDecode(d.rg);
+        vec3 col = dir * 0.5 + 0.5;
+        out_HDRColor = vec4(mix(vec3(0.35), col, valid), 1.0);
+        return;
+    } else if (u_GBufferDebug == 39) {
+        // Specular trace validity (grayscale): 1 = hit found, 0 = miss.
+        float v = clamp(texture(u_SSRTSpecularVisibility, v_UV).b, 0.0, 1.0);
+        out_HDRColor = vec4(vec3(v), 1.0);
+        return;
+    } else if (u_GBufferDebug == 40) {
+        // Specular hit distance (grayscale, normalized by occlusion range).
+        float d = clamp(texture(u_SSRTSpecularVisibility, v_UV).g, 0.0, 1.0);
+        out_HDRColor = vec4(vec3(d), 1.0);
+        return;
+    } else if (u_GBufferDebug == 41) {
+        // Final specular-occlusion factor (grayscale): 1 = unoccluded.
+        vec4 sv = texture(u_SSRTSpecularVisibility, v_UV);
+        float vis = clamp(sv.r, 0.0, 1.0);
+        float valid = clamp(sv.b, 0.0, 1.0);
+        float lobe = clamp(sv.a, 0.0, 1.0);
+        float vis_eff = mix(vis, 1.0, lobe * 0.5);
+        vis_eff = mix(1.0, vis_eff, valid);
+        out_HDRColor = vec4(vec3(vis_eff), 1.0);
+        return;
+    } else if (u_GBufferDebug == 42) {
+        // Transmission mask: white = transmissive, black = non-transmissive.
+        float m = clamp(texture(u_TransmissionMask, v_UV).r, 0.0, 1.0);
+        out_HDRColor = vec4(vec3(m), 1.0);
+        return;
+    } else if (u_GBufferDebug == 43) {
+        // Transmission normal: normal*0.5+0.5 on transmissive pixels, black elsewhere.
+        float m = clamp(texture(u_TransmissionMask, v_UV).r, 0.0, 1.0);
+        vec3 n = OctahedralDecode(texture(u_TransmissionNormal, v_UV).rg);
+        out_HDRColor = vec4((n * 0.5 + 0.5) * m, 1.0);
+        return;
+    } else if (u_GBufferDebug == 44) {
+        // Transmission front depth (normalized), black elsewhere.
+        float m = clamp(texture(u_TransmissionMask, v_UV).r, 0.0, 1.0);
+        float d = texture(u_TransmissionDepth, v_UV).r;
+        float nd = clamp(d / 30.0, 0.0, 1.0);
+        out_HDRColor = vec4(vec3(nd * m), 1.0);
+        return;
+    } else if (u_GBufferDebug == 45) {
+        // Refraction validity: black = non-transmissive, green = valid hit,
+        // red = transmissive miss/rejection.
+        float m = clamp(texture(u_TransmissionMask, v_UV).r, 0.0, 1.0);
+        if (m < 0.5) {
+            out_HDRColor = vec4(0.0, 0.0, 0.0, 1.0);
+        } else {
+            float valid = clamp(texture(u_SSRTRefractionTexture, v_UV).a, 0.0, 1.0);
+            vec3 c = valid > 0.001 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+            out_HDRColor = vec4(c, 1.0);
+        }
+        return;
+    } else if (u_GBufferDebug == 46) {
+        // Refraction radiance: sampled opaque-scene radiance through glass.
+        float m = clamp(texture(u_TransmissionMask, v_UV).r, 0.0, 1.0);
+        vec4 r = texture(u_SSRTRefractionTexture, v_UV);
+        float valid = clamp(r.a, 0.0, 1.0);
+        out_HDRColor = vec4(clamp(r.rgb, vec3(0.0), vec3(1.0)) * m * valid, 1.0);
+        return;
+    } else if (u_GBufferDebug == 47) {
+        // Refraction offset: signed screen-space UV offset, centered encoding.
+        float m = clamp(texture(u_TransmissionMask, v_UV).r, 0.0, 1.0);
+        vec4 r = texture(u_SSRTRefractionTexture, v_UV);
+        // Reconstruct a coarse offset proxy from radiance difference is not
+        // possible here; show validity-weighted radiance gradient instead.
+        out_HDRColor = vec4(clamp(r.rgb, vec3(0.0), vec3(1.0)) * m, 1.0);
+        return;
     }
-
-    // Diffuse IBL uses the cosine-convolved environment; retain a stable fallback when disabled.
     float sky_intensity = max(u_SunColor_Ambient.w * 3.5, 0.12);
     vec3 sky_color = mix(vec3(0.25, 0.35, 0.50), u_SunColor_Ambient.rgb * 0.5 + vec3(0.15), 0.4);
     vec3 ground_color = vec3(0.18, 0.19, 0.18);
     vec3 hemisphere_light = mix(ground_color, sky_color, clamp(N.y * 0.5 + 0.5, 0.0, 1.0)) * sky_intensity;
     vec3 diffuse_energy = (vec3(1.0) - FresnelSchlickRoughness(max(dot(N, V), 0.0), F0, roughness))
                         * (1.0 - metallic);
-    vec2 irradiance_uv = vec2(atan(N.z, N.x) / (2.0 * PI) + 0.5,
-                              asin(clamp(N.y, -0.999, 0.999)) / PI + 0.5);
+    // Stage 12.2: directional SSRT AO. When enabled, the ambient/irradiance
+    // lookup follows the dominant open (bent) direction instead of the
+    // geometric normal, so ambient light arrives from where the surface is
+    // actually open. AO remains an occlusion signal; this only reorients the
+    // existing environment integration point.
+    //
+    // Bent-direction data layout (ssrtgi_trace.comp, RGBA16F, trace-res):
+    //   RG = octahedral-encoded VIEW-space bent direction
+    //   B  = direction support/confidence in [0,1] (0 = fallback to normal)
+    //   A  = 1.0 validity marker
+    // The direction is decoded to view space and then rotated to world space so
+    // it can be used with the world-space irradiance/hemisphere lookups below.
+    vec3 ambient_dir = N;
+    float bent_conf = 0.0;
+    if (u_SSRTDirectionalAO == 1) {
+        vec4 dirSample = texture(u_SSRTDirectionTexture, v_UV);
+        float dirSupport = clamp(dirSample.b, 0.0, 1.0);
+        if (dirSupport > 0.0) {
+            vec3 bentView = OctahedralDecode(dirSample.rg);
+            vec3 bentWorld = normalize((u_InvView * vec4(bentView, 0.0)).xyz);
+            // Blend toward the bent direction by support and user strength so
+            // sparse evidence cannot snap the ambient response.
+            float w = clamp(dirSupport * u_SSRTDirectionalStrength, 0.0, 1.0);
+            ambient_dir = normalize(mix(N, bentWorld, w));
+            bent_conf = w;
+        }
+    }
+    vec2 irradiance_uv = vec2(atan(ambient_dir.z, ambient_dir.x) / (2.0 * PI) + 0.5,
+                              asin(clamp(ambient_dir.y, -0.999, 0.999)) / PI + 0.5);
     vec3 diffuse_irradiance = u_IBLEnabled == 1
         ? texture(u_IrradianceMap, irradiance_uv).rgb
         : hemisphere_light;
+    // Stage 12.2: directional SSRT AO. The ambient/irradiance response follows
+    // the dominant open (bent) direction instead of the geometric normal, so
+    // ambient light arrives from where the surface is actually open.
+    //
+    // The procedural IBL probe is directionally uniform, so simply reorienting
+    // the lookup is a no-op. Instead we apply a RELATIVE directional correction
+    // derived from the sky/ground hemisphere model: the ratio between the
+    // hemisphere response along the bent direction and along the geometric
+    // normal. This is exactly 1.0 when the bent direction equals the normal (an
+    // open surface), so open floors are unchanged, while a surface next to a
+    // wall or inside an alcove is biased toward its opening. AO remains a pure
+    // occlusion signal; this only reorients the existing ambient integration.
+    if (u_SSRTDirectionalAO == 1 && bent_conf > 0.0) {
+        float hemi_n = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+        float hemi_b = clamp(ambient_dir.y * 0.5 + 0.5, 0.0, 1.0);
+        vec3 hemi_n_col = mix(ground_color, sky_color, hemi_n);
+        vec3 hemi_b_col = mix(ground_color, sky_color, hemi_b);
+        vec3 ratio = hemi_b_col / max(hemi_n_col, vec3(1e-3));
+        diffuse_irradiance *= mix(vec3(1.0), ratio, bent_conf);
+    }
     vec3 ambient_base = diffuse_irradiance * albedo * diffuse_energy;
 
     // Image-Based Lighting (IBL) & Screen-Space Reflections (SSR)
@@ -639,6 +838,29 @@ void main() {
 
         // Specular occlusion (Lagarde / Frostbite) prevents specular light leaks into deep crevices
         float spec_ao = clamp(ao * ao + sqrt(NdotV) * (1.0 - ao), 0.0, 1.0);
+
+        // Stage 12.3 (repaired): SSRT specular occlusion. Consumes the FILTERED,
+        // roughness-aware visibility (not the raw sparse trace), so there is no
+        // black stippling. Channel layout of u_SSRTSpecularVisibility:
+        //   R = filtered visibility (1 = open, 0 = blocked)
+        //   B = validity (0 = no trace evidence -> neutral fallback)
+        //   A = roughness
+        // A miss (validity 0) leaves spec_ao unchanged. The occlusion is applied
+        // only to indirect/environment specular energy below, never to direct
+        // highlights.
+        if (u_SSRTSpecularOcclusion == 1) {
+            vec4 sv = texture(u_SSRTSpecularVisibility, v_UV);
+            float vis = clamp(sv.r, 0.0, 1.0);
+            float valid = clamp(sv.b, 0.0, 1.0);
+            // Roughness-aware: a broad lobe integrates more of the visible cone,
+            // so its occlusion is softened relative to a sharp mirror.
+            float lobe = clamp(roughness, 0.0, 1.0);
+            float vis_eff = mix(vis, 1.0, lobe * 0.5);
+            // Blend toward neutral (1.0) where there is no evidence.
+            vis_eff = mix(1.0, vis_eff, valid);
+            float occ = mix(1.0, vis_eff, u_SSRTSpecularOcclusionStrength);
+            spec_ao *= clamp(occ, 0.0, 1.0);
+        }
 
         vec3 F_env = FresnelSchlickRoughness(NdotV, F0, roughness);
         indirect_specular = env_radiance * (F_env * brdf.x + brdf.y) * spec_ao * energy_comp;

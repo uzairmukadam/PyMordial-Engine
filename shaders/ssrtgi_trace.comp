@@ -1,6 +1,6 @@
 #version 430 core
 // ============================================================================
-//  Adaptive Multi-Range Global Illumination (AMRGI) — Trace Stage
+//  Adaptive Multi-Range Global Illumination (SSRTGI) — Trace Stage
 //
 //  One frame-rotated cosine-weighted hemisphere ray per active half-resolution
 //  sample. The SAME ray is continued continuously through near -> mid -> far
@@ -30,6 +30,16 @@ layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(rgba16f, binding = 0) writeonly uniform image2D u_OutputRadiance;
 layout(rgba16f, binding = 1) writeonly uniform image2D u_OutputAux;
+// Shared local-diffuse visibility (Stage 3). Accumulated from the SAME near-range
+// SSRT hit that produces GI radiance, so no second traversal is required.
+layout(r16f, binding = 2) writeonly uniform image2D u_OutputVisibility;
+// Stage 8.3: current-frame sample support = usefulHits / rayCount, in [0, 1].
+// Derived from the SAME traversal that produces radiance -- no extra rays.
+layout(r16f, binding = 3) writeonly uniform image2D u_OutputSupport;
+// Stage 12.1: dominant open/bent direction (octahedral-encoded view-space
+// normal in RG, support in B). Derived from the SAME rays -- no extra traversal.
+// Only written when u_DirectionRequested != 0; otherwise left untouched.
+layout(rgba16f, binding = 4) writeonly uniform image2D u_OutputDirection;
 
 layout(binding = 1) uniform sampler2D u_GBufferDepth;
 layout(binding = 2) uniform sampler2D u_GBufferNormalMetallic;
@@ -55,6 +65,9 @@ layout(std140, binding = 0) uniform FrameData {
 };
 
 #include "shaders/common/depth.glsl"
+#include "shaders/common/pbr_brdf.glsl"
+#include "shaders/common/ssrt/ssrt_common.glsl"
+#include "shaders/common/ssrt/ssrt_trace.glsl"
 
 uniform vec2 u_TargetResolution;   // half-resolution trace domain
 uniform float u_NearEnd;           // ~3 m
@@ -71,147 +84,30 @@ uniform float u_RadianceClamp;     // stabilization clamp on hit radiance
 uniform int u_HistoryValid;        // 0 on first frame / after reset
 uniform int u_MidRate;             // 1 in N pixels trace mid when not requested
 uniform int u_FarRate;             // 1 in N pixels trace far when not requested
+uniform float u_AORadius;          // local visibility radius (m) for shared SSRT AO
+// Output requests for the shared diffuse SSRT workload (Stage 3.1).
+// radiance -> SSRTGI indirect diffuse; visibility -> SSRT AO. Both may be set,
+// in which case the SAME local hit feeds both consumers (no extra rays).
+uniform int u_RadianceRequested;   // 1 = accumulate GI radiance
+uniform int u_VisibilityRequested; // 1 = accumulate local visibility
+// Stage 12.1: 1 = accumulate the dominant open/bent direction (directional AO).
+uniform int u_DirectionRequested;
 
-const float PI = 3.14159265359;
+// PI comes from common/pbr_brdf.glsl (macro). Its literal rounds to the same
+// float32 value as the previous local constant, so behaviour is unchanged.
 const float GOLDEN_RATIO = 1.61803398875;
-
-vec3 OctahedralDecode(vec2 f) {
-    f = f * 2.0 - 1.0;
-    vec3 n = vec3(f.x, f.y, 1.0 - abs(f.x) - abs(f.y));
-    float t = clamp(-n.z, 0.0, 1.0);
-    n.x += n.x >= 0.0 ? -t : t;
-    n.y += n.y >= 0.0 ? -t : t;
-    return normalize(n);
-}
-
-float InterleavedNoise(vec2 p) {
-    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
-}
-
-// Integer bit-mixing hash (PCG-style). Unlike InterleavedNoise — which is a
-// smooth gradient and therefore produces a visible checkerboard when used as a
-// per-pixel seed — this decorrelates neighbouring pixels and independent
-// dimensions. Returns a well-distributed value in [0, 1).
-uint HashUint(uint x) {
-    x = x * 747796405u + 2891336453u;
-    uint w = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
-    return (w >> 22u) ^ w;
-}
-
-float Hash01(uvec3 v) {
-    uint h = HashUint(v.x ^ HashUint(v.y ^ HashUint(v.z)));
-    return float(h) * (1.0 / 4294967296.0);
-}
-
-// Stable normal-oriented basis with a finite fallback for degenerate normals.
-void BuildBasis(vec3 n, out vec3 tangent, out vec3 bitangent) {
-    vec3 up = abs(n.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
-    tangent = cross(up, n);
-    float len = length(tangent);
-    tangent = (len > 1e-5) ? (tangent / len) : vec3(1.0, 0.0, 0.0);
-    bitangent = cross(n, tangent);
-}
 
 // One cosine-weighted hemisphere direction. `u1` and `u2` must be independent
 // low-discrepancy values; deriving both from one scalar collapses the samples
 // onto a 1D spiral and leaves directional gaps that miss bounce paths.
+// (Diffuse ray generation is GI-specific and intentionally stays here.)
 vec3 CosineHemisphereRay(vec3 n, float u1, float u2) {
     float phi = 2.0 * PI * fract(u1);
     float cosTheta = sqrt(fract(u2));
     float sinTheta = sqrt(max(1.0 - cosTheta * cosTheta, 0.0));
     vec3 tangent, bitangent;
-    BuildBasis(n, tangent, bitangent);
+    SSRT_BuildBasis(n, tangent, bitangent);
     return normalize(tangent * (cos(phi) * sinTheta) + bitangent * (sin(phi) * sinTheta) + n * cosTheta);
-}
-
-struct Hit {
-    bool hit;
-    vec2 uv;
-    float distance;
-    int rangeClass;   // 1 near, 2 mid, 3 far
-};
-
-// Marches the SAME ray from tStart to tEnd. Returns a hit or miss; never
-// restarts the ray. `prevT` carries the last sampled t for refinement.
-Hit MarchRange(vec3 origin, vec3 dir, vec2 centerUV, float noise,
-               float tStart, float tEnd, int steps, int rangeClass,
-               float originSurfaceID, vec3 normalView, bool allowRefine) {
-    Hit h;
-    h.hit = false;
-    h.uv = vec2(0.0);
-    h.distance = 0.0;
-    h.rangeClass = 0;
-
-    float span = max(tEnd - tStart, 1e-4);
-    float step_len = span / float(max(steps, 1));
-    float prevT = tStart;
-    for (int s = 0; s < steps; ++s) {
-        float f = (float(s) + 0.5 + noise) / float(steps);
-        float t = tStart + span * f;
-        vec3 p = origin + dir * t;
-
-        vec4 clip = u_Projection * vec4(p, 1.0);
-        if (clip.w <= 1e-5) break;                       // invalid projection
-        vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
-        if (!IsUVInBounds(uv)) break;                    // viewport exit
-
-        if (distance(uv, centerUV) < 0.006 || t < max(tStart, 0.05)) {
-            prevT = t;
-            continue;                                    // self-UV / min distance
-        }
-
-        float sceneDepth = texture(u_GBufferDepth, uv).r;
-        if (IsBackgroundDepth(sceneDepth)) { prevT = t; continue; }
-
-        float sceneZ = ReconstructViewPosition(uv, sceneDepth, u_InvProjection).z;
-        float depthDelta = sceneZ - p.z;
-        // Thickness must cover the gap between consecutive samples, otherwise a
-        // coarse mid/far step can pass straight over a surface and miss it. It is
-        // bounded so very coarse far steps cannot create huge leaky slabs.
-        float thickness = max(u_Thickness, min(step_len * 1.35, 1.5)) * (1.0 + abs(p.z) * 0.03);
-        if (depthDelta >= 0.0 && depthDelta < thickness) {
-            // Surface-ID self-hit rejection.
-            float hitID = texture(u_GBufferSurfaceID, uv).r;
-            vec3 hitN = normalize(mat3(u_View) * OctahedralDecode(texture(u_GBufferNormalMetallic, uv).rg));
-            vec3 hitPos = ReconstructViewPosition(uv, sceneDepth, u_InvProjection);
-            float tangentDist = abs(dot(normalView, hitPos - origin));
-            bool selfHit = originSurfaceID > 0.0 &&
-                           abs(hitID - originSurfaceID) < 0.25 &&
-                           dot(normalView, hitN) > 0.96 &&
-                           tangentDist < max(0.03, t * 0.02);
-            if (selfHit) { prevT = t; continue; }
-
-            // Backface rejection.
-            if (dot(hitN, -dir) <= 0.0) { prevT = t; continue; }
-
-            // Optional bounded refinement (near range only).
-            vec2 hitUV = uv;
-            float hitT = t;
-            if (allowRefine) {
-                float a = prevT, b = t;
-                for (int r = 0; r < u_RefineIters; ++r) {
-                    float m = 0.5 * (a + b);
-                    vec3 mp = origin + dir * m;
-                    vec4 mc = u_Projection * vec4(mp, 1.0);
-                    if (mc.w <= 1e-5) break;
-                    vec2 muv = mc.xy / mc.w * 0.5 + 0.5;
-                    float md = texture(u_GBufferDepth, muv).r;
-                    if (IsBackgroundDepth(md)) { a = m; continue; }
-                    float mz = ReconstructViewPosition(muv, md, u_InvProjection).z;
-                    if (mz - mp.z >= 0.0) { b = m; hitUV = muv; hitT = m; }
-                    else { a = m; }
-                }
-            }
-
-            h.hit = true;
-            h.uv = hitUV;
-            h.distance = hitT;
-            h.rangeClass = rangeClass;
-            return h;
-        }
-        prevT = t;
-    }
-    return h;
 }
 
 void main() {
@@ -224,8 +120,14 @@ void main() {
     if (IsBackgroundDepth(depth)) {
         imageStore(u_OutputRadiance, pixel, vec4(0.0));
         imageStore(u_OutputAux, pixel, vec4(0.0));
+        imageStore(u_OutputVisibility, pixel, vec4(1.0));  // open sky = fully visible
+        imageStore(u_OutputSupport, pixel, vec4(0.0));
         return;
     }
+
+    bool wantRadiance = u_RadianceRequested != 0;
+    bool wantVisibility = u_VisibilityRequested != 0;
+    bool wantDirection = u_DirectionRequested != 0;
 
     vec3 origin = ReconstructViewPosition(uv, depth, u_InvProjection);
     vec3 normalView = normalize(mat3(u_View) * OctahedralDecode(texture(u_GBufferNormalMetallic, uv).rg));
@@ -245,22 +147,43 @@ void main() {
     // hemisphere angles from one smooth gradient hash, which produced a visible
     // checkerboard (corr(rot,rot2) = -0.41, spatial autocorr lag1 = -0.5). Each
     // dimension now comes from an independent integer hash of (pixel, frame).
-    float rot  = Hash01(uvec3(uint(pixel.x), uint(pixel.y), frameU * 2u + 0u));
-    float rot2 = Hash01(uvec3(uint(pixel.x), uint(pixel.y), frameU * 2u + 1u));
+    float rot  = SSRT_Hash01(uvec3(uint(pixel.x), uint(pixel.y), frameU * 2u + 0u));
+    float rot2 = SSRT_Hash01(uvec3(uint(pixel.x), uint(pixel.y), frameU * 2u + 1u));
     // Per-pixel jitter for the march step offset (decorrelated from the angles).
-    float noise = Hash01(uvec3(uint(pixel.x) + 7919u, uint(pixel.y) + 104729u, frameU));
+    float noise = SSRT_Hash01(uvec3(uint(pixel.x) + 7919u, uint(pixel.y) + 104729u, frameU));
 
     // Sparse rotating schedule: hash(pixel, frame) selects mid/far refresh.
-    float h = InterleavedNoise(vec2(pixel) * 1.7 + vec2(frameIndex * 13.0, frameIndex * 7.0));
+    float h = SSRT_InterleavedGradientNoise(vec2(pixel) * 1.7 + vec2(frameIndex * 13.0, frameIndex * 7.0));
     bool midScheduled = (int(mod(float(pixel.x + pixel.y * 3 + int(frameIndex)), float(max(u_MidRate, 1)))) == 0);
     bool farScheduled = (int(mod(float(pixel.x * 5 + pixel.y * 7 + int(frameIndex)), float(max(u_FarRate, 1)))) == 0);
 
     // Hysteresis: stable near hit reduces mid/far frequency; repeated miss
     // temporarily increases mid/far opportunity; stable far keeps sparse refresh.
-    bool wantMid = midScheduled || prevClass <= 1 || missStreak > 0.5;
-    bool wantFar = farScheduled || prevClass == 3 || missStreak > 0.75;
+    bool wantMid = wantRadiance && (midScheduled || prevClass <= 1 || missStreak > 0.5);
+    bool wantFar = wantRadiance && (farScheduled || prevClass == 3 || missStreak > 0.75);
 
     vec3 dir = CosineHemisphereRay(normalView, rot, rot2);
+
+    // ---- Shared SSRT trace policy (diffuse GI) ----
+    // Reproduces the Stage 1 equations exactly: unbounded thickness
+    //   max(base, min(step_len*1.35, 1.5)) * (1 + |z|*0.03)
+    // with surface-ID + backface self-hit rejection and unbounded refinement.
+    SSRT_TraceConfig traceCfg;
+    traceCfg.baseThickness       = u_Thickness;
+    traceCfg.thicknessStepScale  = 1.35;
+    traceCfg.thicknessStepCap    = 1.5;
+    traceCfg.thicknessDepthScale = 0.03;
+    traceCfg.thicknessMin        = 0.0;
+    traceCfg.thicknessMax        = 1e30;
+    traceCfg.refineSteps         = u_RefineIters;
+    traceCfg.flags               = SSRT_TRACE_REJECT_SELF_ID | SSRT_TRACE_REJECT_BACKFACE;
+    traceCfg.planeThreshold      = 0.0;
+    traceCfg.convexNormalDot     = 0.0;
+    traceCfg.convexNearDist      = 0.0;
+    traceCfg.convexPlaneDist     = 0.0;
+    traceCfg.orientationThreshold = 0.0;
+    traceCfg.nearClipZ          = 1e30;    // diffuse GI never aborts on near plane
+    traceCfg.selfUVEpsilon      = 0.006;
 
     // ---- Multi-ray accumulation (distinct low-discrepancy directions) ----
     int rayCount = clamp(u_RayCount, 1, 32);
@@ -270,6 +193,17 @@ void main() {
     int rangeClass = 0;
     float nearestHit = 1e20;
     int hits = 0;
+    // Shared local visibility (Stage 3): accumulated from the SAME near-range hit
+    // that produces GI radiance. Only near-range hits contribute; mid/far hits are
+    // GI-only. 1.0 = open, 0.0 = fully occluded.
+    float aoRadius = max(u_AORadius, 1e-3);
+    float visSum = 0.0;
+    int visCount = 0;
+    // Stage 12.1: dominant open direction. Each ray contributes its direction
+    // weighted by how open it was (1 = unobstructed, 0 = blocked at the surface).
+    // This reuses the SAME rays; no second traversal is launched.
+    vec3 dirSum = vec3(0.0);
+    float dirWeight = 0.0;
 
     for (int r = 0; r < rayCount; ++r) {
         // Distinct direction per ray: offset both low-discrepancy values.
@@ -277,18 +211,30 @@ void main() {
         float rayRot2 = fract(rot2 + float(r) * 0.38196601125);
         vec3 rdir = (r == 0) ? dir : CosineHemisphereRay(normalView, rayRot, rayRot2);
 
-        Hit hit = MarchRange(origin, rdir, uv, noise, 0.0, u_NearEnd, u_NearSteps, 1,
-                             originSurfaceID, normalView, true);
+        // Range classification is SSRTGI-specific and stays in the caller: the
+        // shared tracer returns only generic traversal information.
+        int hitRange = 0;
+        SSRT_TraceConfig nearCfg = traceCfg;
+        nearCfg.refineSteps = u_RefineIters;
+        SSRT_Hit hit = SSRT_TraceLinear(origin, rdir, uv, noise, 0.0, u_NearEnd, u_NearSteps,
+                             originSurfaceID, normalView, nearCfg);
+        if (hit.hit) hitRange = 1;
         if (!hit.hit && wantMid) {
-            hit = MarchRange(origin, rdir, uv, noise, u_NearEnd, u_MidEnd, u_MidSteps, 2,
-                             originSurfaceID, normalView, false);
+            SSRT_TraceConfig midCfg = traceCfg;
+            midCfg.refineSteps = 0;
+            hit = SSRT_TraceLinear(origin, rdir, uv, noise, u_NearEnd, u_MidEnd, u_MidSteps,
+                             originSurfaceID, normalView, midCfg);
+            if (hit.hit) hitRange = 2;
         }
         if (!hit.hit && wantFar) {
-            hit = MarchRange(origin, rdir, uv, noise, u_MidEnd, u_FarEnd, u_FarSteps, 3,
-                             originSurfaceID, normalView, false);
+            SSRT_TraceConfig farCfg = traceCfg;
+            farCfg.refineSteps = 0;
+            hit = SSRT_TraceLinear(origin, rdir, uv, noise, u_MidEnd, u_FarEnd, u_FarSteps,
+                             originSurfaceID, normalView, farCfg);
+            if (hit.hit) hitRange = 3;
         }
 
-        if (hit.hit) {
+        if (hit.hit && wantRadiance) {
             vec3 L = texture(u_DirectRadiance, hit.uv).rgb;
             if (any(isnan(L)) || any(isinf(L))) L = vec3(0.0);
 
@@ -313,8 +259,37 @@ void main() {
             if (hit.distance < nearestHit) {
                 nearestHit = hit.distance;
                 hitDist = hit.distance;
-                rangeClass = hit.rangeClass;
+                rangeClass = hitRange;
             }
+        }
+
+        // ---- Shared local visibility (Stage 3) ----
+        // Consume the SAME hit for AO. Only near-range hits (hitRange == 1) are
+        // local enough to occlude; mid/far hits are GI-only. A near miss inside
+        // the AO radius is treated as open (no occluder found). The weight is a
+        // bounded, monotonic falloff: 1 at the surface, 0 at the AO radius.
+        if (hitRange == 1 && wantVisibility) {
+            float occ = 0.0;
+            if (hit.hit) {
+                float d = clamp(hit.distance / aoRadius, 0.0, 1.0);
+                occ = 1.0 - d * d;   // quadratic falloff, bounded [0,1]
+            }
+            visSum += (1.0 - occ);
+            visCount += 1;
+        }
+
+        // ---- Stage 12.1: dominant open direction (same rays) ----
+        // Weight each ray by its openness so blocked directions contribute
+        // little and unobstructed ones dominate. Near-range hits are the only
+        // ones local enough to occlude; mid/far hits are treated as open.
+        if (wantDirection) {
+            float openW = 1.0;
+            if (hitRange == 1 && hit.hit) {
+                float d = clamp(hit.distance / aoRadius, 0.0, 1.0);
+                openW = d * d;   // 0 at the surface, 1 at the AO radius
+            }
+            dirSum += rdir * openW;
+            dirWeight += openW;
         }
     }
 
@@ -333,4 +308,39 @@ void main() {
 
     imageStore(u_OutputRadiance, pixel, vec4(radiance, confidence));
     imageStore(u_OutputAux, pixel, vec4(hitDist, float(rangeClass), confidence, stateAlpha));
+
+    // Shared local visibility: average over the near-range samples only. When no
+    // near sample was traced this frame, fall back to fully open (1.0) so the
+    // reconstruction never darkens from missing data.
+    float visibility = visCount > 0 ? (visSum / float(visCount)) : 1.0;
+    imageStore(u_OutputVisibility, pixel, vec4(clamp(visibility, 0.0, 1.0)));
+
+    // Stage 8.3 sample support: fraction of launched rays that produced a usable
+    // GI hit. This is evidence quantity, NOT brightness and NOT confidence.
+    // A dark surface with many hits has high support; a bright surface with no
+    // hits has zero support.
+    float support = float(hits) / float(rayCount);
+    imageStore(u_OutputSupport, pixel, vec4(clamp(support, 0.0, 1.0)));
+
+    // ---- Stage 12.1: bent/open direction ----
+    // Neutral fallback is the geometric normal (no bending) with zero support,
+    // so a consumer can always decode a valid unit vector and knows whether the
+    // direction carries real evidence.
+    if (wantDirection) {
+        vec3 bentDir = normalView;
+        float dirSupport = 0.0;
+        if (dirWeight > 1e-4) {
+            vec3 candidate = dirSum / dirWeight;
+            float len = length(candidate);
+            if (len > 1e-4) {
+                bentDir = candidate / len;
+                dirSupport = clamp(dirWeight / float(rayCount), 0.0, 1.0);
+            }
+        }
+        // Keep the bent direction in the hemisphere of the geometric normal so
+        // it can never point into the surface.
+        if (dot(bentDir, normalView) < 0.0) bentDir = normalView;
+        imageStore(u_OutputDirection, pixel,
+                   vec4(OctahedralEncode(bentDir), dirSupport, 1.0));
+    }
 }

@@ -20,7 +20,7 @@ class GIMode(str, Enum):
     IBL = "IBL"
     SSGI = "SSGI"
     RMGI = "RMGI"
-    AMRGI = "AMRGI"
+    SSRTGI = "SSRTGI"
 
 
 FROXEL_RESOLUTIONS: dict[str, tuple[int, int, int]] = {
@@ -82,10 +82,23 @@ class RenderConfig:
     max_entities: int = 100_000  # GPU entity capacity for SSBOs and culling scratch
 
     # Ambient Occlusion (GTAO / SSAO)
-    ao_mode: str = "GTAO"  # "OFF", "SSAO", "GTAO"
+    ao_mode: str = "GTAO"  # "OFF", "SSAO", "GTAO", "SSRT"
     ao_intensity: float = 1.0
     ao_radius: float = 0.35
     ao_resolution_scale: float = 1.0  # 1.0 = full res; 0.5 = half res (cheaper, softer)
+    # SSRT AO: local visibility radius (m) for the shared diffuse-ray occlusion.
+    # Only used when ao_mode == "SSRT"; falls back to GTAO when SSRTGI visibility
+    # is unavailable.
+    ssrt_ao_radius: float = 0.5
+
+    # Stage 12.2: directional SSRT AO. When enabled, AO additionally consumes the
+    # bent/open direction produced by the shared diffuse trace so the ambient
+    # response follows the dominant open direction instead of being purely
+    # scalar. Off by default: ordinary SSRT AO never pays for the direction
+    # output.
+    ssrt_ao_directional: bool = False
+    # How strongly the bent direction biases the ambient response (0 = scalar).
+    ssrt_ao_directional_strength: float = 0.5
 
     # Global Illumination (SSGI vs Ray-Marched Global Illumination)
     gi_mode: str = "RMGI"  # "OFF", "IBL", "SSGI", "RMGI"
@@ -113,30 +126,63 @@ class RenderConfig:
     rmgi_temporal_blend: float = 0.96
     rmgi_resolution_scale: float = 1.0  # 1.0 = full res; 0.5 = half res (cheaper, softer)
 
-    # Adaptive Multi-Range Global Illumination (AMRGI) — experimental
+    # Adaptive Multi-Range Global Illumination (SSRTGI) — experimental
     # One continuous near->mid->far ray per half-res sample. Range boundaries
     # and step budgets are derived from quality presets; only intensity and
     # maximum reach are ordinary user-facing knobs.
-    amrgi_resolution_scale: float = 0.5  # trace domain scale (0.25..1.0)
-    amrgi_ray_count: int = 1            # rays per active sample (1..32)
-    amrgi_near_end: float = 3.0
-    amrgi_mid_end: float = 12.0
-    amrgi_far_end: float = 40.0
-    amrgi_near_steps: int = 7
-    amrgi_mid_steps: int = 5
-    amrgi_far_steps: int = 4
-    amrgi_near_refine_steps: int = 3    # near-hit binary refinement iterations (0..8)
-    amrgi_thickness: float = 0.30
-    amrgi_intensity: float = 1.0
-    amrgi_radiance_clamp: float = 4.0   # stabilization clamp on hit radiance
-    amrgi_temporal_blend: float = 0.90
-    amrgi_spatial_strength: float = 1.0  # 0 = nearest tap, 1 = full bilateral
-    amrgi_depth_edge: float = 1.0        # depth edge sensitivity (larger = softer)
-    amrgi_normal_edge: float = 16.0      # normal edge sensitivity (larger = softer)
-    amrgi_mid_rate: int = 2   # 1-in-N pixels trace mid when history does not request it
-    amrgi_far_rate: int = 4   # 1-in-N pixels trace far when history does not request it
-    amrgi_max_history: float = 32.0  # cap on effective temporal sample count
-    amrgi_miss_decay: float = 0.90   # per-frame history confidence decay on an evaluated miss
+    ssrtgi_resolution_scale: float = 0.5  # trace domain scale (0.25..1.0)
+    ssrtgi_ray_count: int = 1            # rays per active sample (1..32)
+    ssrtgi_near_end: float = 3.0
+    ssrtgi_mid_end: float = 12.0
+    ssrtgi_far_end: float = 40.0
+    ssrtgi_near_steps: int = 7
+    ssrtgi_mid_steps: int = 5
+    ssrtgi_far_steps: int = 4
+    ssrtgi_near_refine_steps: int = 3    # near-hit binary refinement iterations (0..8)
+    ssrtgi_thickness: float = 0.30
+    ssrtgi_intensity: float = 1.0
+    ssrtgi_radiance_clamp: float = 4.0   # stabilization clamp on hit radiance
+    ssrtgi_temporal_blend: float = 0.90
+    ssrtgi_spatial_strength: float = 1.0  # 0 = nearest tap, 1 = full bilateral
+    ssrtgi_depth_edge: float = 1.0        # depth edge sensitivity (larger = softer)
+    ssrtgi_normal_edge: float = 16.0      # normal edge sensitivity (larger = softer)
+    ssrtgi_mid_rate: int = 2   # 1-in-N pixels trace mid when history does not request it
+    ssrtgi_far_rate: int = 4   # 1-in-N pixels trace far when history does not request it
+    ssrtgi_max_history: float = 32.0  # cap on effective temporal sample count
+    ssrtgi_miss_decay: float = 0.90   # per-frame history confidence decay on an evaluated miss
+    # Motion-vector history rejection window, in full-resolution pixels/frame.
+    # History confidence is 1.0 below `start` and 0.0 above `end`. The old
+    # window (1.0, 8.0) rejected ~27% of pixels at only ~3 px/frame of ordinary
+    # camera translation, collapsing the temporal sample count and exposing the
+    # half-resolution trace. Disocclusion is still handled by the depth and
+    # surface-ID tests, so this window only needs to catch extreme motion.
+    # Set to (1.0, 8.0) to reproduce the pre-Stage-7 baseline exactly.
+    ssrtgi_motion_reject_start: float = 2.0
+    ssrtgi_motion_reject_end: float = 24.0
+
+    # Stage 8.1 experimental pipeline controls.
+    # `ssrtgi_temporal_enabled` gates the previous-frame history path. When False
+    # the reconstruction emits the current-frame result only (no history
+    # sampling, reprojection, validation or accumulation). Default True keeps
+    # the Stage 7 production behaviour.
+    ssrtgi_temporal_enabled: bool = True
+
+    # Stage 9/10 production SSRT denoiser.
+    # The Stage 8.2 experiment concluded that Weighted + Geometry-Guided
+    # filtering is the preferred configuration, so it is now the only path.
+    # `ssrtgi_denoise_iterations` = 0 disables spatial denoising entirely and
+    # leaves the lone-sample-cleaned raw result as a permanent debug baseline.
+    # The hard maximum is 5 (step 16). Wider steps (32/64/128) introduce
+    # large-scale patterns and are not reachable at runtime.
+    ssrtgi_denoise_iterations: int = 2        # 0..5 -> step widths 1, 2, 4, 8, 16
+    ssrtgi_denoise_strength: float = 1.0      # 0 = input, 1 = full filtered result
+    ssrtgi_denoise_depth_strength: float = 1.0
+    ssrtgi_denoise_normal_strength: float = 16.0
+
+    # Stage 10 lone-sample rejection (runs BEFORE denoising).
+    ssrtgi_lone_reject_enabled: bool = True
+    ssrtgi_lone_reject_min_support: int = 2   # compatible neighbours required
+    ssrtgi_lone_reject_debug: int = 0         # 0 off, 1 rejected mask
 
     # Image-Based Lighting & Screen-Space Reflections (SSR)
     ibl_enabled: bool = True
@@ -145,7 +191,45 @@ class RenderConfig:
     ssr_steps: int = 48
     ssr_max_roughness: float = 0.65
     ssr_thickness: float = 0.12
+
+    # Stage 12.3: specular occlusion. Suppresses environment/specular
+    # contribution where nearby geometry blocks the specular lobe. Shares the
+    # SSR trace when SSR is enabled; otherwise runs the same trace with radiance
+    # output disabled. Off by default.
+    ssrt_specular_occlusion: bool = False
+    # Short-range distance (m) used for the specular occlusion visibility estimate.
+    ssrt_specular_occlusion_range: float = 1.0
+    # How strongly the visibility signal suppresses indirect specular (0..1).
+    ssrt_specular_occlusion_strength: float = 1.0
+
+    # Stage 12.4: material roughness drives the SSRT reflection lobe. The debug
+    # override is explicit and off by default so material roughness stays
+    # authoritative.
+    ssr_roughness_override_enabled: bool = False
+    ssr_roughness_override: float = 0.0
+    # How far roughness spreads the reflection direction (0 = mirror only).
+    ssr_glossy_lobe_strength: float = 1.0
+
+    # Stage 12.6: screen-space refraction for transmissive materials. Forward+
+    # remains responsible for transparent shading; this only adds the
+    # transmitted scene contribution. Off by default.
+    ssrt_refraction: bool = False
+    ssrt_refraction_ior: float = 1.5
+    ssrt_refraction_max_distance: float = 8.0
+    ssrt_refraction_thickness: float = 0.2
+    ssrt_refraction_resolution_scale: float = 1.0
+    # How strongly a valid refraction sample replaces the base frame (0..1).
+    ssrt_refraction_transmission: float = 1.0
     ssr_max_distance: float = 30.0
+    # Stage 6: temporal stabilization. ssr_filter_mode selects the spatial stage
+    # after temporal accumulation: 0 = spatial only (legacy), 1 = temporal + two
+    # bilateral blurs, 2 = temporal + one bilateral cleanup, 3 = temporal only.
+    ssr_temporal_enabled: bool = True
+    ssr_filter_mode: int = 1
+    ssr_temporal_history_weight: float = 0.90
+    ssr_temporal_history_weight_rough: float = 0.96
+    ssr_temporal_depth_threshold: float = 0.05
+    ssr_temporal_normal_threshold: float = 0.90
 
     # Anti-Aliasing (Mutually Exclusive: "OFF", "FXAA", "SMAA_1X", "SMAA_2X", "SMAA_4X", "TAA")
     aa_mode: str = "OFF"
@@ -328,14 +412,14 @@ QUALITY_PRESETS: dict[GraphicsQuality, RenderConfig] = {
         ao_mode="SSAO",
         gi_mode="OFF",
         rmgi_ray_count=8,
-        amrgi_resolution_scale=0.25,
-        amrgi_ray_count=1,
-        amrgi_near_steps=6,
-        amrgi_mid_steps=4,
-        amrgi_far_steps=3,
-        amrgi_near_refine_steps=2,
-        amrgi_mid_rate=3,
-        amrgi_far_rate=6,
+        ssrtgi_resolution_scale=0.25,
+        ssrtgi_ray_count=1,
+        ssrtgi_near_steps=6,
+        ssrtgi_mid_steps=4,
+        ssrtgi_far_steps=3,
+        ssrtgi_near_refine_steps=2,
+        ssrtgi_mid_rate=3,
+        ssrtgi_far_rate=6,
         ibl_enabled=True,
         ssr_enabled=False,
         aa_mode="FXAA",
@@ -382,14 +466,14 @@ QUALITY_PRESETS: dict[GraphicsQuality, RenderConfig] = {
         ssgi_resolution_scale=1.0,
         rmgi_ray_count=12,
         rmgi_resolution_scale=1.0,
-        amrgi_resolution_scale=0.5,
-        amrgi_ray_count=1,
-        amrgi_near_steps=7,
-        amrgi_mid_steps=5,
-        amrgi_far_steps=4,
-        amrgi_near_refine_steps=3,
-        amrgi_mid_rate=2,
-        amrgi_far_rate=4,
+        ssrtgi_resolution_scale=0.5,
+        ssrtgi_ray_count=1,
+        ssrtgi_near_steps=7,
+        ssrtgi_mid_steps=5,
+        ssrtgi_far_steps=4,
+        ssrtgi_near_refine_steps=3,
+        ssrtgi_mid_rate=2,
+        ssrtgi_far_rate=4,
         ibl_enabled=True,
         ssr_enabled=False,
         ssr_resolution_scale=1.0,
@@ -443,14 +527,14 @@ QUALITY_PRESETS: dict[GraphicsQuality, RenderConfig] = {
         gi_mode="RMGI",
         rmgi_ray_count=16,
         rmgi_resolution_scale=1.0,
-        amrgi_resolution_scale=0.75,
-        amrgi_ray_count=2,
-        amrgi_near_steps=8,
-        amrgi_mid_steps=6,
-        amrgi_far_steps=5,
-        amrgi_near_refine_steps=3,
-        amrgi_mid_rate=2,
-        amrgi_far_rate=3,
+        ssrtgi_resolution_scale=0.75,
+        ssrtgi_ray_count=2,
+        ssrtgi_near_steps=8,
+        ssrtgi_mid_steps=6,
+        ssrtgi_far_steps=5,
+        ssrtgi_near_refine_steps=3,
+        ssrtgi_mid_rate=2,
+        ssrtgi_far_rate=3,
         ssgi_steps=12,
         ssgi_resolution_scale=1.0,
         ibl_enabled=True,
@@ -513,14 +597,14 @@ QUALITY_PRESETS: dict[GraphicsQuality, RenderConfig] = {
         gi_mode="RMGI",
         rmgi_ray_count=24,
         rmgi_resolution_scale=1.0,
-        amrgi_resolution_scale=0.75,
-        amrgi_ray_count=2,
-        amrgi_near_steps=9,
-        amrgi_mid_steps=7,
-        amrgi_far_steps=5,
-        amrgi_near_refine_steps=4,
-        amrgi_mid_rate=2,
-        amrgi_far_rate=3,
+        ssrtgi_resolution_scale=0.75,
+        ssrtgi_ray_count=2,
+        ssrtgi_near_steps=9,
+        ssrtgi_mid_steps=7,
+        ssrtgi_far_steps=5,
+        ssrtgi_near_refine_steps=4,
+        ssrtgi_mid_rate=2,
+        ssrtgi_far_rate=3,
         ssgi_steps=16,
         ssgi_resolution_scale=1.0,
         ibl_enabled=True,
@@ -583,14 +667,14 @@ QUALITY_PRESETS: dict[GraphicsQuality, RenderConfig] = {
         gi_mode="RMGI",
         rmgi_ray_count=32,
         rmgi_resolution_scale=1.0,
-        amrgi_resolution_scale=1.0,
-        amrgi_ray_count=4,
-        amrgi_near_steps=10,
-        amrgi_mid_steps=8,
-        amrgi_far_steps=6,
-        amrgi_near_refine_steps=4,
-        amrgi_mid_rate=1,
-        amrgi_far_rate=2,
+        ssrtgi_resolution_scale=1.0,
+        ssrtgi_ray_count=4,
+        ssrtgi_near_steps=10,
+        ssrtgi_mid_steps=8,
+        ssrtgi_far_steps=6,
+        ssrtgi_near_refine_steps=4,
+        ssrtgi_mid_rate=1,
+        ssrtgi_far_rate=2,
         ssgi_steps=24,
         ssgi_resolution_scale=1.0,
         ibl_enabled=True,
@@ -642,3 +726,5 @@ def get_quality_preset(quality: GraphicsQuality | str) -> RenderConfig:
         quality = GraphicsQuality(quality.lower())
     cfg = QUALITY_PRESETS.get(quality, QUALITY_PRESETS[GraphicsQuality.HIGH])
     return replace(cfg)
+
+

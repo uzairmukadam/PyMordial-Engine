@@ -1,7 +1,7 @@
 """GI Validation Lab — deterministic scene for comparing GI implementations.
 
 A compact, reproducible laboratory for manually and programmatically comparing
-GI Off / SSGI / RMGI / AMRGI (Low..Cinematic). It exercises neutral diffuse
+GI Off / SSGI / RMGI / SSRTGI (Low..Cinematic). It exercises neutral diffuse
 bounce, RGB color bleeding, local-light bounce, shadow-aware bounce, emissive
 bounce, near/mid/far coverage, mixed interior/exterior, thin-geometry leakage,
 temporal accumulation, moving-object disocclusion, moving-light response, and
@@ -19,8 +19,8 @@ Run::
 Controls (see on-screen help):
     1-8   camera presets (Reference, RGB, Thin, Shadow/Emissive, Doorway,
           Range, Motion, Screen-Space)
-    G     cycle GI mode (OFF -> SSGI -> RMGI -> AMRGI)
-    [ / ] cycle AMRGI quality (Low/Medium/High/Ultra/Cinematic)
+    G     cycle GI mode (OFF -> SSGI -> RMGI -> SSRTGI)
+    [ / ] cycle SSRTGI quality (Low/Medium/High/Ultra/Cinematic)
     E     equalized comparison state (GI intensity 1.0, fixed exposure)
     L     cycle light configuration (Sun only / +Point / +Spot / +Emissive / All)
     M     toggle moving object
@@ -64,14 +64,14 @@ GREEN = (0.10, 0.78, 0.18)
 BLUE = (0.10, 0.22, 0.88)
 WARM = (1.0, 0.55, 0.18)
 
-AMRGI_QUALITIES = (
+SSRTGI_QUALITIES = (
     GraphicsQuality.LOW,
     GraphicsQuality.MEDIUM,
     GraphicsQuality.HIGH,
     GraphicsQuality.ULTRA,
     GraphicsQuality.CINEMATIC,
 )
-AMRGI_QUALITY_LABELS = ("Low", "Medium", "High", "Ultra", "Cinematic")
+SSRTGI_QUALITY_LABELS = ("Low", "Medium", "High", "Ultra", "Cinematic")
 
 # Camera presets: (name, position, target, fov)
 CAMERA_PRESETS = (
@@ -237,7 +237,7 @@ class GIValidationOverlay(ProjectModule):
         self.camera = camera
         self.moving_id = moving_id
         self.gi_mode = "OFF"
-        self.amrgi_quality_idx = 1  # Medium
+        self.ssrtgi_quality_idx = 1  # Medium
         self.light_config = 0  # 0 sun only, 1 +point, 2 +spot, 3 +emissive, 4 all
         self.motion_enabled = True
         self.moving_light_enabled = False
@@ -273,7 +273,7 @@ class GIValidationOverlay(ProjectModule):
         panel.add_child(UILabel("PYMORDIAL | GI VALIDATION LAB", x=14.0, y=10.0, w=530.0, h=26.0, font_size=17))
         self.status_label = panel.add_child(UILabel("", x=14.0, y=40.0, w=530.0, h=24.0, font_size=14))
         self.help_label = panel.add_child(UILabel(
-            "1-8 camera | G GI mode | [ ] AMRGI quality | E equalize | L lights\n"
+            "1-8 camera | G GI mode | [ ] SSRTGI quality | E equalize | L lights\n"
             "M motion | N moving light | R reset | O AO | H help",
             x=14.0, y=70.0, w=530.0, h=120.0, font_size=13,
         ))
@@ -313,16 +313,16 @@ class GIValidationOverlay(ProjectModule):
     def _apply_gi_mode(self, app) -> None:
         cfg = app.pipeline.config
         cfg.gi_mode = self.gi_mode
-        if self.gi_mode == "AMRGI":
-            preset = get_quality_preset(AMRGI_QUALITIES[self.amrgi_quality_idx])
+        if self.gi_mode == "SSRTGI":
+            preset = get_quality_preset(SSRTGI_QUALITIES[self.ssrtgi_quality_idx])
             for field in (
-                "amrgi_resolution_scale", "amrgi_ray_count", "amrgi_near_steps",
-                "amrgi_mid_steps", "amrgi_far_steps", "amrgi_near_refine_steps",
-                "amrgi_mid_rate", "amrgi_far_rate",
+                "ssrtgi_resolution_scale", "ssrtgi_ray_count", "ssrtgi_near_steps",
+                "ssrtgi_mid_steps", "ssrtgi_far_steps", "ssrtgi_near_refine_steps",
+                "ssrtgi_mid_rate", "ssrtgi_far_rate",
             ):
                 setattr(cfg, field, getattr(preset, field))
         # Equalized comparison: GI intensity is always 1.0 for every mode.
-        cfg.amrgi_intensity = 1.0
+        cfg.ssrtgi_intensity = 1.0
         cfg.ssgi_intensity = 1.0
         cfg.rmgi_intensity = 1.0
         app.pipeline.apply_config(cfg)
@@ -384,7 +384,7 @@ class GIValidationOverlay(ProjectModule):
     def _update_status(self, app) -> None:
         if self.status_label is None:
             return
-        quality = AMRGI_QUALITY_LABELS[self.amrgi_quality_idx] if self.gi_mode == "AMRGI" else "-"
+        quality = SSRTGI_QUALITY_LABELS[self.ssrtgi_quality_idx] if self.gi_mode == "SSRTGI" else "-"
         lights = ("Sun", "+Point", "+Spot", "+Emissive", "All")[self.light_config]
         self.status_label.text = (
             f"GI: {self.gi_mode} ({quality}) | Lights: {lights} | "
@@ -405,18 +405,18 @@ class GIValidationOverlay(ProjectModule):
             self._set_camera_preset(app, key - pygame.K_1)
             return True
         if key == pygame.K_g:
-            modes = ("OFF", "SSGI", "RMGI", "AMRGI")
+            modes = ("OFF", "SSGI", "RMGI", "SSRTGI")
             self.gi_mode = modes[(modes.index(self.gi_mode) + 1) % len(modes)]
             self._apply_gi_mode(app)
             return True
         if key == pygame.K_RIGHTBRACKET:
-            self.amrgi_quality_idx = (self.amrgi_quality_idx + 1) % len(AMRGI_QUALITIES)
-            if self.gi_mode == "AMRGI":
+            self.ssrtgi_quality_idx = (self.ssrtgi_quality_idx + 1) % len(SSRTGI_QUALITIES)
+            if self.gi_mode == "SSRTGI":
                 self._apply_gi_mode(app)
             return True
         if key == pygame.K_LEFTBRACKET:
-            self.amrgi_quality_idx = (self.amrgi_quality_idx - 1) % len(AMRGI_QUALITIES)
-            if self.gi_mode == "AMRGI":
+            self.ssrtgi_quality_idx = (self.ssrtgi_quality_idx - 1) % len(SSRTGI_QUALITIES)
+            if self.gi_mode == "SSRTGI":
                 self._apply_gi_mode(app)
             return True
         if key == pygame.K_e:
@@ -454,7 +454,7 @@ class GIValidationOverlay(ProjectModule):
         cfg.exposure = 1.0
         cfg.exposure_compensation = 0.0
         cfg.auto_exposure_enabled = False
-        cfg.amrgi_intensity = 1.0
+        cfg.ssrtgi_intensity = 1.0
         cfg.ssgi_intensity = 1.0
         cfg.rmgi_intensity = 1.0
         app.pipeline.apply_config(cfg)
@@ -478,7 +478,7 @@ class GIValidationOverlay(ProjectModule):
         cam.fov = fov
         cam.mark_dirty()
         # Camera cut: invalidate GI temporal history so stale samples are dropped.
-        for pass_name in ("ssgi_pass", "rmgi_pass", "amrgi_pass"):
+        for pass_name in ("ssgi_pass", "rmgi_pass", "ssrtgi_pass"):
             gi_pass = getattr(app.pipeline, pass_name, None)
             if gi_pass is not None and hasattr(gi_pass, "invalidate_history"):
                 gi_pass.invalidate_history()

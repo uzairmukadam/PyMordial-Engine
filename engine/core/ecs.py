@@ -333,6 +333,7 @@ class EntityManager:
         is_static: bool = False,
         is_vehicle_chassis: bool = False,
         is_vehicle_wheel: bool = False,
+        is_transmissive: bool = False,
         water: WaterProperties | None = None,
     ) -> int:
         """Creates an entity with a built-in shape, transform, dimensions, and material."""
@@ -458,7 +459,8 @@ class EntityManager:
 
         self.material_data[dense_idx, 6] = float(resolved_layer)
         self.material_data[dense_idx, 7] = encode_mat_flags(
-            has_tex, resolved_disp, is_vehicle_chassis=chassis_flag, is_vehicle_wheel=wheel_flag
+            has_tex, resolved_disp, is_vehicle_chassis=chassis_flag,
+            is_vehicle_wheel=wheel_flag, is_transmissive=is_transmissive,
         )
 
         self.recompute_matrix(dense_idx)

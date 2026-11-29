@@ -46,6 +46,9 @@ class RenderGraphContext:
     debug_draw: DebugDraw | None = None
     # Optional GPU pass profiler (debug-only; None disables sub-region timing).
     profiler: Any = None
+    # Stage 11: the active demand-driven SSRT plan. Passes read this instead of
+    # re-deriving requirements from configuration strings.
+    ssrt_plan: Any = None
     # Shared blackboard for inter-pass texture/buffer resource exchange
     resources: dict[str, Any] = field(default_factory=dict)
 

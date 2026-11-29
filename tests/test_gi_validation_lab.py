@@ -85,9 +85,9 @@ class TestSceneDefinition:
             assert len(pos) == 3 and len(target) == 3
             assert all(np.isfinite(v) for v in (*pos, *target, fov))
 
-    def test_amrgi_quality_labels(self, lab):
-        assert lab.AMRGI_QUALITY_LABELS == ("Low", "Medium", "High", "Ultra", "Cinematic")
-        assert len(lab.AMRGI_QUALITIES) == 5
+    def test_ssrtgi_quality_labels(self, lab):
+        assert lab.SSRTGI_QUALITY_LABELS == ("Low", "Medium", "High", "Ultra", "Cinematic")
+        assert len(lab.SSRTGI_QUALITIES) == 5
 
     def test_motion_endpoints_deterministic(self, lab):
         assert lab.MOTION_A != lab.MOTION_B
@@ -104,28 +104,28 @@ class TestOverlayControls:
         for _ in range(4):
             ov.on_event(app, SimpleNamespace(type=768, key=ord("g")))
             seen.append(ov.gi_mode)
-        assert seen == ["OFF", "SSGI", "RMGI", "AMRGI", "OFF"]
+        assert seen == ["OFF", "SSGI", "RMGI", "SSRTGI", "OFF"]
 
     def test_equalize_sets_intensity_one(self, lab):
         app = _fake_app(lab)
         ov = lab.GIValidationOverlay(app._cam, moving_id=1)
         ov.on_attach(app)
-        app.pipeline.config.amrgi_intensity = 2.5
+        app.pipeline.config.ssrtgi_intensity = 2.5
         app.pipeline.config.ssgi_intensity = 3.0
         ov.equalize(app)
-        assert app.pipeline.config.amrgi_intensity == 1.0
+        assert app.pipeline.config.ssrtgi_intensity == 1.0
         assert app.pipeline.config.ssgi_intensity == 1.0
         assert app.pipeline.config.rmgi_intensity == 1.0
         assert app.pipeline.config.auto_exposure_enabled is False
 
-    def test_amrgi_quality_cycle(self, lab):
+    def test_ssrtgi_quality_cycle(self, lab):
         app = _fake_app(lab)
         ov = lab.GIValidationOverlay(app._cam, moving_id=1)
         ov.on_attach(app)
-        ov.gi_mode = "AMRGI"
-        start = ov.amrgi_quality_idx
+        ov.gi_mode = "SSRTGI"
+        start = ov.ssrtgi_quality_idx
         ov.on_event(app, SimpleNamespace(type=768, key=ord("]")))
-        assert ov.amrgi_quality_idx == (start + 1) % 5
+        assert ov.ssrtgi_quality_idx == (start + 1) % 5
 
     def test_motion_reset(self, lab):
         app = _fake_app(lab)

@@ -1,0 +1,144 @@
+#version 430 core
+// ============================================================================
+//  SSRTGI — Production Spatial Denoiser (Stage 9)
+//
+//  Weighted + Geometry-Guided 3x3 filter. This is the productionised winner of
+//  the Stage 8.2 experiment: the experimental NONE/SIMPLE neighbor modes and
+//  the Confidence / Luminance / Variance guidance branches have been retired.
+//
+//  Every iteration applies the SAME filter; only the sample step changes
+//  (1, 2, 4, 8, ...) to give the à-trous multi-scale behaviour.
+//
+//  Geometry guidance (always on):
+//      - foreground/background mismatch  -> hard reject
+//      - surface-ID mismatch             -> hard reject
+//      - gross depth discontinuity       -> hard reject, then soft falloff
+//      - normal disagreement             -> hard reject, then soft falloff
+//
+//  Output contract (RGBA16F): rgb = denoised radiance, a = centre view depth
+//  copied verbatim from the input (never filtered).
+// ============================================================================
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(rgba16f, binding = 0) writeonly uniform image2D u_OutputGI;
+layout(rgba16f, binding = 1) readonly uniform image2D u_InputGI;
+layout(rgba16f, binding = 2) readonly uniform image2D u_OriginalGI;
+
+layout(binding = 3) uniform sampler2D u_GBufferDepth;
+layout(binding = 4) uniform sampler2D u_GBufferNormalMetallic;
+layout(binding = 5) uniform sampler2D u_GBufferSurfaceID;
+
+layout(std140, binding = 0) uniform FrameData {
+    mat4 u_View;
+    mat4 u_Projection;
+    mat4 u_ViewProjection;
+    mat4 u_InvProjection;
+    mat4 u_InvView;
+    vec4 u_CameraPos_Time;
+    vec4 u_ScreenSize_Jitter;
+    vec4 u_SunDirection_Intensity;
+    vec4 u_SunColor_Ambient;
+    mat4 u_LightViewProjection[4];
+    vec4 u_CascadeSplits;
+    vec4 u_FogColor_Density;
+    vec4 u_FogParams;
+};
+
+#include "shaders/common/depth.glsl"
+
+uniform vec2 u_FullResolution;
+uniform float u_Step;
+uniform float u_DenoiseStrength;
+uniform int u_ApplyStrength;
+uniform float u_DepthStrength;
+uniform float u_NormalStrength;
+
+vec3 OctahedralDecode(vec2 f) {
+    f = f * 2.0 - 1.0;
+    vec3 n = vec3(f.x, f.y, 1.0 - abs(f.x) - abs(f.y));
+    float t = clamp(-n.z, 0.0, 1.0);
+    n.x += n.x >= 0.0 ? -t : t;
+    n.y += n.y >= 0.0 ? -t : t;
+    return normalize(n);
+}
+
+// Weighted 3x3 base kernel: [1 2 1; 2 4 2; 1 2 1].
+float BaseWeight(int x, int y) {
+    float wx = (x == 0) ? 2.0 : 1.0;
+    float wy = (y == 0) ? 2.0 : 1.0;
+    return wx * wy;
+}
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 outSize = imageSize(u_OutputGI);
+    if (pixel.x >= outSize.x || pixel.y >= outSize.y) return;
+
+    vec4 center = imageLoad(u_InputGI, pixel);
+
+    vec2 uv = (vec2(pixel) + 0.5) / u_FullResolution;
+    float centerRawDepth = texture(u_GBufferDepth, uv).r;
+    bool centerBg = IsBackgroundDepth(centerRawDepth);
+
+    vec3 centerPos = centerBg ? vec3(0.0) : ReconstructViewPosition(uv, centerRawDepth, u_InvProjection);
+    float centerZ = abs(centerPos.z);
+    vec3 centerN = normalize(mat3(u_View) * OctahedralDecode(texture(u_GBufferNormalMetallic, uv).rg));
+    float centerID = texture(u_GBufferSurfaceID, uv).r;
+
+    float depthTol = max(0.10, centerZ * 0.02) * max(u_DepthStrength, 0.1);
+    float normalPow = max(u_NormalStrength, 1.0);
+
+    vec3 accum = center.rgb * BaseWeight(0, 0);
+    float wsum = BaseWeight(0, 0);
+
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            if (x == 0 && y == 0) continue;
+            vec2 suv = uv + vec2(float(x), float(y)) * u_Step / u_FullResolution;
+            if (!IsUVInBounds(suv)) continue;
+
+            ivec2 sp = pixel + ivec2(x, y) * int(u_Step);
+            if (sp.x < 0 || sp.y < 0 || sp.x >= outSize.x || sp.y >= outSize.y) continue;
+
+            float sRawDepth = texture(u_GBufferDepth, suv).r;
+            bool sBg = IsBackgroundDepth(sRawDepth);
+            if (sBg != centerBg) continue;  // hard foreground/background reject
+
+            float w = BaseWeight(x, y);
+
+            if (!sBg) {
+                float sid = texture(u_GBufferSurfaceID, suv).r;
+                if (abs(sid - centerID) >= 0.25 && centerID > 0.0) continue;  // hard surface reject
+
+                vec3 sp3 = ReconstructViewPosition(suv, sRawDepth, u_InvProjection);
+                float dz = abs(abs(sp3.z) - centerZ);
+                if (dz > depthTol * 2.0) continue;  // hard depth reject
+                w *= 1.0 - smoothstep(depthTol, depthTol * 2.0, dz);
+
+                vec3 sn = normalize(mat3(u_View) * OctahedralDecode(texture(u_GBufferNormalMetallic, suv).rg));
+                float nd = max(dot(centerN, sn), 0.0);
+                if (nd < 0.5) continue;  // hard normal reject
+                w *= pow(nd, normalPow);
+            }
+
+            accum += imageLoad(u_InputGI, sp).rgb * w;
+            wsum += w;
+        }
+    }
+
+    vec3 filtered = wsum > 1e-6 ? accum / wsum : center.rgb;
+    if (any(isnan(filtered)) || any(isinf(filtered))) filtered = center.rgb;
+
+    vec3 result = filtered;
+    if (u_ApplyStrength != 0) {
+        vec4 original = imageLoad(u_OriginalGI, pixel);
+        result = mix(original.rgb, filtered, clamp(u_DenoiseStrength, 0.0, 1.0));
+    }
+
+    if (any(isnan(result)) || any(isinf(result))) result = center.rgb;
+    result = max(result, vec3(0.0));
+
+    // Alpha carries the centre view depth; never filtered.
+    imageStore(u_OutputGI, pixel, vec4(result, center.a));
+}

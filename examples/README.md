@@ -22,7 +22,9 @@ to select a preset explicitly.
 | `05_menu_system.py` | Main menu, controls screen, level start, pause/resume, and return-to-menu flow |
 | `06_graphics_benchmark.py` | Reproducible scene with configurable entity count, camera flight, FPS/frame-time sampling, and live GI/SSR controls |
 | `07_the_last_aqueduct.py` | A high-detail cliffside ruin demo with a rising jump route, ancient aqueduct, lantern-lit temple, flooded ravine, and per-surface water |
-| `08_gi_validation_lab.py` | Deterministic GI validation lab: neutral/RGB/local-light/shadow/emissive/thin-geometry zones, near/mid/far courtyard, doorway mixed view, motion/disocclusion, and GI Off/SSGI/RMGI/AMRGI comparison controls |
+| `08_gi_validation_lab.py` | Deterministic GI validation lab: neutral/RGB/local-light/shadow/emissive/thin-geometry zones, near/mid/far courtyard, doorway mixed view, motion/disocclusion, and GI Off/SSGI/RMGI/SSRTGI comparison controls |
+| `09_renderer_v2_ssrt_validation_lab.py` | Renderer V2 SSRT validation hall: GI, AO, SSR, thin-geometry, temporal and performance areas for the shared tracer |
+| `10_ssrt_feature_test_lab.py` | SSRT feature test lab: bent-normal, specular-occlusion, refraction, specular-visibility/SSR and screen-space stress areas for controlled per-feature validation |
 
 Run the demo with `python examples/07_the_last_aqueduct.py`. Its
 `last_aqueduct_level.json` data defines the collidable traversal route, rotated

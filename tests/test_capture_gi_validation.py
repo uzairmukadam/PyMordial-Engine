@@ -30,8 +30,8 @@ class TestCliParsing:
     def test_defaults(self, cap):
         args = cap.build_parser().parse_args([])
         assert args.resolution == (1920, 1080)
-        assert args.methods == ["OFF", "SSGI", "RMGI", "AMRGI"]
-        assert args.amrgi_quality == ["MEDIUM", "HIGH", "CINEMATIC"]
+        assert args.methods == ["OFF", "SSGI", "RMGI", "SSRTGI"]
+        assert args.ssrtgi_quality == ["MEDIUM", "HIGH", "CINEMATIC"]
         assert args.ao == "OFF"
         assert args.motion_state == "paused"
 
@@ -51,12 +51,12 @@ class TestCliParsing:
         assert args.cameras == ["reference", "doorway"]
 
     def test_method_selection(self, cap):
-        args = cap.build_parser().parse_args(["--methods", "OFF,AMRGI"])
-        assert args.methods == ["OFF", "AMRGI"]
+        args = cap.build_parser().parse_args(["--methods", "OFF,SSRTGI"])
+        assert args.methods == ["OFF", "SSRTGI"]
 
-    def test_amrgi_quality_selection(self, cap):
-        args = cap.build_parser().parse_args(["--amrgi-quality", "LOW,ULTRA"])
-        assert args.amrgi_quality == ["LOW", "ULTRA"]
+    def test_ssrtgi_quality_selection(self, cap):
+        args = cap.build_parser().parse_args(["--ssrtgi-quality", "LOW,ULTRA"])
+        assert args.ssrtgi_quality == ["LOW", "ULTRA"]
 
 
 class TestNaming:
@@ -71,18 +71,18 @@ class TestNaming:
     def test_method_slug(self, cap):
         assert cap.method_slug("OFF", None) == "off"
         assert cap.method_slug("SSGI", None) == "ssgi"
-        assert cap.method_slug("AMRGI", "HIGH") == "amrgi_high"
+        assert cap.method_slug("SSRTGI", "HIGH") == "ssrtgi_high"
 
 
 class TestMethodVariants:
-    def test_amrgi_expands_to_qualities(self, cap):
+    def test_ssrtgi_expands_to_qualities(self, cap):
         args = cap.build_parser().parse_args(
-            ["--methods", "OFF,AMRGI", "--amrgi-quality", "MEDIUM,HIGH"]
+            ["--methods", "OFF,SSRTGI", "--ssrtgi-quality", "MEDIUM,HIGH"]
         )
         variants = cap._method_variants(args)
         assert ("OFF", None) in variants
-        assert ("AMRGI", "MEDIUM") in variants
-        assert ("AMRGI", "HIGH") in variants
+        assert ("SSRTGI", "MEDIUM") in variants
+        assert ("SSRTGI", "HIGH") in variants
         assert len(variants) == 3
 
     def test_legacy_methods_single(self, cap):
@@ -96,20 +96,20 @@ class TestDebugViews:
         # Verified enum values from engine/debug/engine_tweaks.py.
         assert cap.DEBUG_VIEWS["SSGI"] == 8
         assert cap.DEBUG_VIEWS["RMGI"] == 13
-        assert cap.DEBUG_VIEWS["AMRGI"] == 24
+        assert cap.DEBUG_VIEWS["SSRTGI"] == 24
         assert cap.DEBUG_VIEWS["GI_TOTAL"] == 10
 
     def test_unsupported_diagnostics_recorded(self, cap):
         # Views that remain unimplemented must be declared unsupported.
-        assert "temporal_radiance" in cap.UNSUPPORTED_AMRGI_DIAGNOSTICS
-        assert "scheduling_mask" in cap.UNSUPPORTED_AMRGI_DIAGNOSTICS
+        assert "temporal_radiance" in cap.UNSUPPORTED_SSRTGI_DIAGNOSTICS
+        assert "scheduling_mask" in cap.UNSUPPORTED_SSRTGI_DIAGNOSTICS
 
     def test_implemented_diagnostics(self, cap):
-        # These diagnostic views are now implemented (AMRGI-3 Phase 2).
-        for view in ("AMRGI_RAW", "AMRGI_CONFIDENCE", "AMRGI_HIT_RANGE",
-                     "AMRGI_HIT_DISTANCE", "AMRGI_VALIDITY"):
+        # These diagnostic views are now implemented (SSRTGI-3 Phase 2).
+        for view in ("SSRTGI_RAW", "SSRTGI_CONFIDENCE", "SSRTGI_HIT_RANGE",
+                     "SSRTGI_HIT_DISTANCE", "SSRTGI_VALIDITY"):
             assert view in cap.DEBUG_VIEWS
-            assert view in cap.AMRGI_DIAGNOSTIC_VIEWS
+            assert view in cap.SSRTGI_DIAGNOSTIC_VIEWS
 
 
 class TestLightConfigs:
@@ -126,8 +126,8 @@ class TestSmokeCapture:
         rc = cap.main([
             "--resolution", "160x120",
             "--cameras", "reference",
-            "--methods", "OFF,AMRGI",
-            "--amrgi-quality", "MEDIUM",
+            "--methods", "OFF,SSRTGI",
+            "--ssrtgi-quality", "MEDIUM",
             "--warmup", "4", "--settle", "4",
             "--output", str(out),
             "--overwrite", "--quiet",
@@ -138,7 +138,7 @@ class TestSmokeCapture:
         assert manifest["resolution"] == {"width": 160, "height": 120}
         assert manifest["controlled_state"]["gi_intensity"] == 1.0
         assert manifest["controlled_state"]["auto_exposure_enabled"] is False
-        # OFF final + AMRGI final + AMRGI gi_buffer = 3 captures.
+        # OFF final + SSRTGI final + SSRTGI gi_buffer = 3 captures.
         assert len(manifest["captures"]) == 3
         assert all(c["success"] for c in manifest["captures"])
         # Verify a PNG exists and has the right dimensions.
