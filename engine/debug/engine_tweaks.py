@@ -38,8 +38,8 @@ class GBufferDebugMode(IntEnum):
     SSRT_GI_HIT_RANGE = 27  # SSRT-GI hit range class (R=near, G=mid, B=far)
     SSRT_GI_HIT_DISTANCE = 28  # SSRT-GI normalized hit distance
     SSRT_GI_VALIDITY = 29  # SSRT-GI validity (G=hit, B=miss, R=background)
-    SSRT_VISIBILITY_RAW = 30  # Shared local-diffuse visibility (raw, trace-res)
-    SSRT_AO = 31  # Final SSRT ambient occlusion (ao_texture)
+    SSRT_VISIBILITY_RAW = 30  # SSRT Diffuse Visibility Raw (trace-res)
+    SSRT_AO = 31  # SSRT Diffuse Visibility Temporal (stabilized, AO-res)
     SSRT_GI_SUPPORT = 32  # SSRT-GI sample support heatmap (Stage 8.3)
     SSRT_DIRECTION = 33  # Bent/open diffuse direction (Stage 12.1)
     SSRT_SPECULAR_VISIBILITY = 34  # Short-range specular visibility (Stage 12.3)
@@ -106,6 +106,8 @@ class EngineTweaks:
         "ao_resolution_scale",
         "ssrt_ao_enabled",
         "ssrt_ao_radius",
+        "ssrt_diffuse_temporal_enabled",
+        "ssrt_diffuse_temporal_blend",
         "ssrt_gi_enabled",
         "ssrt_gi_resolution_scale",
         "ssrt_gi_ray_count",
@@ -374,6 +376,8 @@ class EngineTweaks:
         self.ao_radius = 0.35
         self.ao_resolution_scale = 1.0
         self.ssrt_ao_radius = 0.5
+        self.ssrt_diffuse_temporal_enabled = False
+        self.ssrt_diffuse_temporal_blend = 0.90
         self.ssrt_gi_enabled = True
         self.ssrt_gi_resolution_scale = 0.5
         self.ssrt_gi_ray_count = 1
@@ -819,6 +823,8 @@ class EngineTweaks:
             p_cfg.ao_intensity = float(self.ao_intensity)
             p_cfg.ao_radius = float(self.ao_radius)
             p_cfg.ssrt_ao_radius = float(self.ssrt_ao_radius)
+            p_cfg.ssrt_diffuse_temporal_enabled = bool(self.ssrt_diffuse_temporal_enabled)
+            p_cfg.ssrt_diffuse_temporal_blend = float(self.ssrt_diffuse_temporal_blend)
             p_cfg.energy_compensation_enabled = bool(self.energy_compensation_enabled)
             p_cfg.specular_aa_enabled = bool(self.specular_aa_enabled)
             p_cfg.object_motion_vectors_enabled = bool(self.object_motion_vectors_enabled)
@@ -1117,6 +1123,8 @@ class EngineTweaks:
             "ao_radius",
             "ao_resolution_scale",
             "ssrt_ao_radius",
+            "ssrt_diffuse_temporal_enabled",
+            "ssrt_diffuse_temporal_blend",
             "ibl_enabled",
             "ssrt_reflections_enabled",
             "ssrt_reflections_steps",
@@ -1364,6 +1372,8 @@ class EngineTweaks:
             "ao_radius": float(self.ao_radius),
             "ao_resolution_scale": float(self.ao_resolution_scale),
             "ssrt_ao_radius": float(self.ssrt_ao_radius),
+            "ssrt_diffuse_temporal_enabled": bool(self.ssrt_diffuse_temporal_enabled),
+            "ssrt_diffuse_temporal_blend": float(self.ssrt_diffuse_temporal_blend),
             "energy_compensation_enabled": bool(self.energy_compensation_enabled),
             "specular_aa_enabled": bool(self.specular_aa_enabled),
             "object_motion_vectors_enabled": bool(self.object_motion_vectors_enabled),

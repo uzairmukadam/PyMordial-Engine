@@ -96,6 +96,14 @@ class RenderConfig:
     ao_resolution_scale: float = 1.0  # 1.0 = full res; 0.5 = half res (cheaper, softer)
     # SSRT-AO: local visibility radius (m) for the shared diffuse-ray occlusion.
     ssrt_ao_radius: float = 0.5
+    # SSRT diffuse temporal stabilization: a lightweight motion-reprojected
+    # accumulation of the shared diffuse visibility. It stabilizes the scalar
+    # visibility signal consumed by SSRT-AO. SSRT-AO has no spatial denoiser.
+    ssrt_diffuse_temporal_enabled: bool = False
+    ssrt_diffuse_temporal_blend: float = 0.90  # history weight
+    ssrt_diffuse_temporal_depth_tolerance: float = 0.05  # metric view-depth agreement (m)
+    ssrt_diffuse_temporal_motion_start: float = 2.0  # px/frame below which history is trusted
+    ssrt_diffuse_temporal_motion_end: float = 24.0  # px/frame above which history is rejected
 
     # Stage 12.2: directional SSRT-AO. When enabled, AO additionally consumes the
     # bent/open direction produced by the shared diffuse trace so the ambient

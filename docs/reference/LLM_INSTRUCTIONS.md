@@ -167,6 +167,7 @@ Avoid common hallucinated imports:
 2. **Shared SSRT Diffuse Transport**:
    - `ssrt_diffuse_trace.comp` is owned by the SSRT diffuse transport, not by SSRT-GI. It publishes `ssrt_diffuse_radiance`, `ssrt_diffuse_visibility`, `ssrt_diffuse_support` and `ssrt_diffuse_direction`, and both SSRT-GI and SSRT-AO consume it. Never rename a shared resource to `ssrt_gi_*` merely because SSRT-GI is one consumer.
    - SSRT-AO must work with SSRT-GI disabled; it must never require SSRT-GI reconstruction.
+   - SSRT-AO has **no dedicated spatial denoiser**. The shared diffuse visibility is stabilized temporally by the shared diffuse SSRT transport (`ssrt_diffuse_temporal.frag`, publishing `ssrt_diffuse_visibility`), which SSRT-AO consumes. SSRT-AO must never consume the SSRT-GI denoiser (`ssrt_gi_denoise.comp`) or the SSRT-GI radiance output, and the shared diffuse temporal stage must never touch SSRT-GI temporal state.
 3. **SSRT-GI Texture Binding**:
    - The SSRT-GI radiance texture is bound at texture location **15** in `deferred_resolve.frag`. Do not reassign this binding slot.
 4. **EngineTweaks SSRT Parameters**:

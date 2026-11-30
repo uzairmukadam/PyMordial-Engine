@@ -486,10 +486,16 @@ class TestValidatedPipelinePreserved:
         src = inspect.getsource(RenderPipeline.apply_config)
         assert "min(5, int(getattr(new_config, \"ssrt_gi_denoise_iterations\"" in src
 
-    def test_ao_does_not_use_gi_denoiser(self):
+    def test_ao_uses_shared_diffuse_temporal_not_gi_denoiser(self):
         from engine.gfx.passes.ssrt_ao_pass import SSRTAOPass
         src = inspect.getsource(SSRTAOPass)
-        assert "denoise" not in src.lower()
+        # SSRT-AO has no spatial denoiser; it consumes shared diffuse temporal.
+        assert "ssrt_ao_denoise" not in src
+        assert "ssrt_diffuse_temporal.frag" in src
+        # It must never consume the SSRT-GI denoiser or its radiance output.
+        assert "ssrt_gi_denoise" not in src
+        assert "ssrt_gi_reconstruct" not in src
+        assert "ssrt_gi_texture" not in src
 
 
 # ---------------------------------------------------------------------------

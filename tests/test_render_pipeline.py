@@ -250,8 +250,7 @@ class TestRenderPipelineHeadless:
         assert pipeline.g_buffer.height == new_h
         assert pipeline.ao_pass.width == new_w
         assert pipeline.ao_pass.height == new_h
-        assert pipeline.ao_pass.blur_pass.width == new_w
-        assert pipeline.ao_pass.blur_pass.height == new_h
+        assert pipeline.ao_pass.history_tex.size == (new_w, new_h)
         assert pipeline.post_process.width == new_w
         assert pipeline.post_process.height == new_h
         assert pipeline.post_process.hdr_texture.size == (new_w, new_h)

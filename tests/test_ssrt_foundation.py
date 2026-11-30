@@ -257,6 +257,254 @@ class TestStage3SharedVisibility:
             ctx.destroy()
 
 
+class TestSSRTDiffuseTemporal:
+    """Prompt 2.2: shared diffuse temporal stabilization; no AO spatial denoiser."""
+
+    def test_no_spatial_ao_denoiser_shader(self):
+        from engine.gfx.shader_utils import get_shader_path
+
+        # The Prompt 2 spatial AO denoiser must be gone.
+        assert not get_shader_path("ssrt_ao_denoise.frag").exists()
+
+    def test_temporal_shader_exists_and_compiles(self):
+        from engine.gfx.context import RenderContext
+        from engine.gfx.shader_utils import load_shader
+
+        src = load_shader("ssrt_diffuse_temporal.frag")
+        # Scalar visibility stabilization: no radiance reconstruction, no GI inputs.
+        assert "u_CurrentVisibility" in src
+        assert "u_HistoryVisibility" in src
+        assert "u_MotionVectors" in src
+        assert "ssrt_gi" not in src.lower()
+
+        ctx = RenderContext.create_headless(width=320, height=240)
+        try:
+            prog = ctx.ctx.program(
+                vertex_shader=load_shader("fullscreen_quad.vert"),
+                fragment_shader=src,
+            )
+            assert prog is not None
+            prog.release()
+        finally:
+            ctx.destroy()
+
+    def test_temporal_history_contract_is_rg16f(self):
+        from engine.gfx.shader_utils import load_shader
+
+        src = load_shader("ssrt_diffuse_temporal.frag")
+        # RG16F: r = accumulated visibility, g = centre view depth.
+        assert "history.g" in src
+        assert "out_VisibilityDepth" in src
+        assert "vec2(accumulated" in src or "vec2(clamp(accumulated" in src
+
+    def test_temporal_clamps_to_valid_range(self):
+        from engine.gfx.shader_utils import load_shader
+
+        src = load_shader("ssrt_diffuse_temporal.frag")
+        assert "clamp(accumulated, 0.0, 1.0)" in src
+
+    def test_ao_pass_has_no_spatial_denoiser(self):
+        import inspect
+
+        from engine.gfx.passes.ssrt_ao_pass import SSRTAOPass
+
+        src = inspect.getsource(SSRTAOPass)
+        assert "ssrt_ao_denoise" not in src
+        assert "filtered_visibility" not in src
+        assert "ssrt_ao_visibility" not in src
+        # It does own the shared diffuse temporal stage.
+        assert "ssrt_diffuse_temporal.frag" in src
+
+    def test_raw_visibility_remains_shared(self, render_ctx: RenderContext):
+        from engine.core.ecs import EntityManager
+        from engine.gfx.pipeline import RenderPipeline
+
+        pipeline = RenderPipeline(render_ctx)
+        try:
+            ecs = EntityManager()
+            ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0))
+            ecs.create_entity(position=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0))
+            pipeline.config.ssrt_gi_enabled = False
+            pipeline.config.ssrt_ao_enabled = True
+            pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.016)
+            assert "ssrt_diffuse_visibility_raw" in pipeline._graph_context.resources
+        finally:
+            pipeline.destroy()
+
+    def test_temporal_visibility_distinct_from_raw(self, render_ctx: RenderContext):
+        from engine.core.ecs import EntityManager
+        from engine.gfx.pipeline import RenderPipeline
+
+        pipeline = RenderPipeline(render_ctx)
+        try:
+            ecs = EntityManager()
+            ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0))
+            ecs.create_entity(position=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0))
+            pipeline.config.ssrt_gi_enabled = False
+            pipeline.config.ssrt_ao_enabled = True
+            pipeline.config.ssrt_diffuse_temporal_enabled = True
+            pipeline.apply_config(pipeline.config)
+            pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.016)
+            assert "ssrt_diffuse_visibility" in pipeline._graph_context.resources
+            assert (
+                pipeline._graph_context.resources["ssrt_diffuse_visibility"]
+                is not pipeline._graph_context.resources["ssrt_diffuse_visibility_raw"]
+            )
+        finally:
+            pipeline.destroy()
+
+    def test_history_valid_after_execution(self, render_ctx: RenderContext):
+        from engine.core.ecs import EntityManager
+        from engine.gfx.pipeline import RenderPipeline
+
+        pipeline = RenderPipeline(render_ctx)
+        try:
+            ecs = EntityManager()
+            ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0))
+            ecs.create_entity(position=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0))
+            pipeline.config.ssrt_gi_enabled = False
+            pipeline.config.ssrt_ao_enabled = True
+            pipeline.config.ssrt_diffuse_temporal_enabled = True
+            pipeline.apply_config(pipeline.config)
+            pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.016)
+            assert pipeline.ao_pass._history_valid is True
+        finally:
+            pipeline.destroy()
+
+    def test_history_resets_when_temporal_disabled(self, render_ctx: RenderContext):
+        from engine.core.ecs import EntityManager
+        from engine.gfx.pipeline import RenderPipeline
+
+        pipeline = RenderPipeline(render_ctx)
+        try:
+            ecs = EntityManager()
+            ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0))
+            ecs.create_entity(position=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0))
+            pipeline.config.ssrt_gi_enabled = False
+            pipeline.config.ssrt_ao_enabled = True
+            pipeline.config.ssrt_diffuse_temporal_enabled = True
+            pipeline.apply_config(pipeline.config)
+            pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.016)
+            assert pipeline.ao_pass._history_valid is True
+
+            pipeline.config.ssrt_diffuse_temporal_enabled = False
+            pipeline.apply_config(pipeline.config)
+            pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.032)
+            assert pipeline.ao_pass._history_valid is False
+            assert "ssrt_diffuse_visibility" not in pipeline._graph_context.resources
+        finally:
+            pipeline.destroy()
+
+    def test_resize_reallocates_history(self, render_ctx: RenderContext):
+        from engine.core.ecs import EntityManager
+        from engine.gfx.pipeline import RenderPipeline
+
+        pipeline = RenderPipeline(render_ctx)
+        try:
+            ecs = EntityManager()
+            ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0))
+            ecs.create_entity(position=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0))
+            pipeline.config.ssrt_gi_enabled = False
+            pipeline.config.ssrt_ao_enabled = True
+            pipeline.config.ssrt_diffuse_temporal_enabled = True
+            pipeline.apply_config(pipeline.config)
+            pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.016)
+            assert pipeline.ao_pass._history_valid is True
+
+            pipeline.resize(400, 300)
+            assert pipeline.ao_pass.history_tex.size == (400, 300)
+            assert pipeline.ao_pass._history_valid is False
+        finally:
+            pipeline.destroy()
+
+    def test_ao_off_purges_temporal_publication(self, render_ctx: RenderContext):
+        from engine.core.ecs import EntityManager
+        from engine.gfx.pipeline import RenderPipeline
+
+        pipeline = RenderPipeline(render_ctx)
+        try:
+            ecs = EntityManager()
+            ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0))
+            ecs.create_entity(position=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0))
+            pipeline.config.ssrt_gi_enabled = True
+            pipeline.config.ssrt_ao_enabled = True
+            pipeline.config.ssrt_diffuse_temporal_enabled = True
+            pipeline.apply_config(pipeline.config)
+            pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.016)
+            assert "ssrt_diffuse_visibility" in pipeline._graph_context.resources
+
+            pipeline.config.ssrt_ao_enabled = False
+            pipeline.apply_config(pipeline.config)
+            pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.032)
+            assert "ssrt_diffuse_visibility" not in pipeline._graph_context.resources
+        finally:
+            pipeline.destroy()
+
+    def test_ao_only_does_not_require_gi_reconstruction(self, render_ctx: RenderContext):
+        from engine.core.ecs import EntityManager
+        from engine.gfx.pipeline import RenderPipeline
+
+        pipeline = RenderPipeline(render_ctx)
+        try:
+            ecs = EntityManager()
+            ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0))
+            ecs.create_entity(position=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0))
+            pipeline.config.ssrt_gi_enabled = False
+            pipeline.config.ssrt_ao_enabled = True
+            pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.016)
+            assert pipeline.ao_pass.active_backend == "SSRT-AO"
+            gi_tex = pipeline._graph_context.resources.get("ssrt_gi_texture")
+            assert gi_tex is pipeline.ssrt_gi_pass.black_fallback
+        finally:
+            pipeline.destroy()
+
+    def test_temporal_result_in_range_and_finite(self, render_ctx: RenderContext):
+        import numpy as np
+
+        from engine.core.ecs import EntityManager
+        from engine.gfx.pipeline import RenderPipeline
+
+        pipeline = RenderPipeline(render_ctx)
+        try:
+            ecs = EntityManager()
+            ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0))
+            ecs.create_entity(position=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0))
+            pipeline.config.ssrt_gi_enabled = False
+            pipeline.config.ssrt_ao_enabled = True
+            pipeline.config.ssrt_diffuse_temporal_enabled = True
+            pipeline.apply_config(pipeline.config)
+            for _ in range(4):
+                pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.016)
+            tex = pipeline._graph_context.resources["ssrt_diffuse_visibility"]
+            arr = np.frombuffer(tex.read(), dtype=np.float16).astype(np.float32)[0::2]
+            assert np.all(np.isfinite(arr))
+            assert arr.min() >= 0.0 and arr.max() <= 1.0
+        finally:
+            pipeline.destroy()
+
+    def test_gi_temporal_state_untouched_by_ao_temporal(self, render_ctx: RenderContext):
+        from engine.core.ecs import EntityManager
+        from engine.gfx.pipeline import RenderPipeline
+
+        pipeline = RenderPipeline(render_ctx)
+        try:
+            ecs = EntityManager()
+            ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0))
+            ecs.create_entity(position=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0))
+            pipeline.config.ssrt_gi_enabled = True
+            pipeline.config.ssrt_ao_enabled = True
+            pipeline.config.ssrt_diffuse_temporal_enabled = True
+            pipeline.config.ssrt_gi_ray_count = 4
+            pipeline.apply_config(pipeline.config)
+            pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), time_elapsed=0.016)
+            # GI still owns its own history and shares the one diffuse trace.
+            assert pipeline.ssrt_gi_pass.history_tex is not None
+            assert pipeline.ssrt_gi_pass._u_trace["u_RadianceRequested"].value == 1
+            assert pipeline.ssrt_gi_pass._u_trace["u_VisibilityRequested"].value == 1
+            assert pipeline.ssrt_gi_pass._u_trace["u_RayCount"].value == 4
+        finally:
+            pipeline.destroy()
+
 class TestStage31IndependentSSRTAO:
     """Stage 3.1: SSRT AO runs independently of SSRTGI via a shared diffuse trace.
 
@@ -304,7 +552,7 @@ class TestStage31IndependentSSRTAO:
         import inspect
         from engine.gfx.passes import ssrt_ao_pass as ao_mod
         src = inspect.getsource(ao_mod)
-        assert "_u_ssrt_intensity" in src
+        assert "_u_rs_intensity" in src
         # The legacy fallback must be gone; only a genuine missing-resource
         # safety fallback may remain.
         assert "SSRTGI is not enabled" not in src

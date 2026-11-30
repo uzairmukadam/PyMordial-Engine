@@ -30,6 +30,8 @@ layout (binding = 20) uniform sampler2D u_SSRTGIRawTexture;
 layout (binding = 21) uniform sampler2D u_SSRTGIAuxTexture;
 // Shared local-diffuse visibility (Stage 3), trace-res R16F. Bound to unit 22.
 layout (binding = 22) uniform sampler2D u_SSRTVIsibilityTexture;
+// SSRT diffuse temporal visibility (stabilized, AO-res RG16F). Bound to unit 26.
+layout (binding = 26) uniform sampler2D u_SSRTDiffuseVisibilityTexture;
 // Stage 8.3: current-frame SSRT-GI sample support (trace-res R16F). Bound to unit 23.
 layout (binding = 23) uniform sampler2D u_SSRTGISupportTexture;
 // Stage 12.1: bent/open diffuse direction (trace-res RGBA16F, RG=octahedral). Unit 24.
@@ -587,13 +589,15 @@ void main() {
         out_HDRColor = vec4(col, 1.0);
         return;
     } else if (u_GBufferDebug == 30) {
-        // Shared local-diffuse visibility (raw, trace-res): white=open, black=occluded.
+        // SSRT Diffuse Visibility Raw: shared local-diffuse visibility (trace-res).
+        // white=open, black=occluded.
         float v = texture(u_SSRTVIsibilityTexture, v_UV).r;
         out_HDRColor = vec4(vec3(v), 1.0);
         return;
     } else if (u_GBufferDebug == 31) {
-        // Final SSRT ambient occlusion (ao_texture): white=open, black=occluded.
-        float v = texture(u_AOTexture, v_UV).r;
+        // SSRT Diffuse Visibility Temporal: stabilized visibility (AO-res).
+        // white=open, black=occluded.
+        float v = texture(u_SSRTDiffuseVisibilityTexture, v_UV).r;
         out_HDRColor = vec4(vec3(v), 1.0);
         return;
     } else if (u_GBufferDebug == 32) {

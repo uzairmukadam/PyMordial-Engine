@@ -92,7 +92,8 @@ Hard directional shadows only. The system is deliberately narrow: one orthograph
 - **Steep Parallax Occlusion Mapping (POM)**: Raymarches displacement layers in tangent space with linear search + secant root-finding and POM self-shadowing.
 
 ### 2.6 Global Illumination & Lighting Passes
-- **SSRT-AO (Ambient Occlusion)**: Screen-space ray-traced ambient occlusion. Consumes the shared SSRT diffuse visibility/direction transport and reconstructs an occlusion mask (`ssrt_ao_reconstruct.frag`). Toggle with `RenderConfig.ssrt_ao_enabled`. Renders at full resolution by default (`RenderConfig.ao_resolution_scale = 1.0`) so its screen-space radius matches the actual viewport; a downscaled target must still be told the full render size or the radius clamp silently shrinks the effect. SSRT-AO does not require SSRT-GI reconstruction.
+- **SSRT-AO (Ambient Occlusion)**: Screen-space ray-traced ambient occlusion. Consumes the shared SSRT diffuse visibility and resolves intensity (`ssrt_ao_reconstruct.frag`). Toggle with `RenderConfig.ssrt_ao_enabled`. Renders at full resolution by default (`RenderConfig.ao_resolution_scale = 1.0`) so its screen-space radius matches the actual viewport; a downscaled target must still be told the full render size or the radius clamp silently shrinks the effect. SSRT-AO does not require SSRT-GI reconstruction, and it has **no dedicated spatial denoiser**.
+  - **Shared diffuse temporal stabilization** (`RenderConfig.ssrt_diffuse_temporal_enabled`, default off): a lightweight motion-reprojected accumulation of the shared diffuse visibility (`ssrt_diffuse_temporal.frag`). It stabilizes the scalar visibility signal consumed by SSRT-AO, using depth validation, a neighbourhood clamp, and motion confidence. Measured ~72% reduction in per-pixel temporal noise versus raw visibility, with negligible disocclusion error. It is owned by the shared diffuse SSRT transport, not by SSRT-AO, and never touches SSRT-GI radiance or SSRT-GI temporal state.
 - **SSRT-GI (Global Illumination)**: Screen-space ray-traced indirect diffuse bounce. Shares the SSRT diffuse trace (`ssrt_diffuse_trace.comp`) with SSRT-AO, then reconstructs (`ssrt_gi_reconstruct.comp`) and denoises (`ssrt_gi_denoise.comp`) the result. Toggle with `RenderConfig.ssrt_gi_enabled`. Renders at half resolution by default (`RenderConfig.ssrt_gi_resolution_scale = 0.5`); lower it to trade sharpness for cost.
   - **Temporal denoiser** (`RenderConfig.ssrt_gi_temporal_enabled`, default on): a single-frame SSRT-GI estimate is inherently noisy ? a handful of rays per pixel cannot resolve a smooth irradiance field, and spatial filtering alone either leaves the noise or blurs across geometry. Accumulating across frames is what converges it and keeps it stable while the camera moves.
   - **`ssrt_gi_temporal_blend`** (default 0.90): history weight. Higher accumulates more and converges further, at the cost of slower response to lighting changes.
@@ -156,7 +157,7 @@ Scales are clamped to `[0.25, 1.0]` and re-applied on both `RenderPipeline.apply
 | --- | --- |
 | `G-buffer` | MDI + tessellated G-Buffer submission |
 | `Hi-Z` | `HiZPass.execute` (copy + downsample chain) |
-| `SSRT-AO` | `SSRTAOPass.execute` (visibility reconstruction) |
+| `SSRT-AO` | `SSRTAOPass.execute` (shared diffuse temporal + intensity resolve) |
 | `SSRT-GI` | `SSRTGIPass.execute` (shared diffuse trace + reconstruct + denoise) |
 | `SSRT-Reflections` | `SSRTReflectionsPass.execute` |
 | `Deferred resolve` | `resolve_vao.render` |
@@ -215,9 +216,20 @@ History is invalidated on resize, on the first frame, on explicit `invalidate_hi
 
 **Shared transport.** SSRT-GI and SSRT-AO both consume the SSRT diffuse trace (`ssrt_diffuse_trace.comp`), which publishes `ssrt_diffuse_radiance`, `ssrt_diffuse_visibility`, `ssrt_diffuse_support` and `ssrt_diffuse_direction`. The trace is owned by the SSRT diffuse transport, not by SSRT-GI, so SSRT-AO works with SSRT-GI disabled.
 
-### 2.13 SSRT-AO Reconstruction
+### 2.13 SSRT Diffuse Visibility Stabilization & AO Resolve
 
-`ssrt_ao_reconstruct.frag` consumes the shared SSRT diffuse visibility/direction transport and reconstructs the occlusion mask. There is no backend selection: SSRT-AO is the only AO implementation. `ao_debug_view` exposes the raw and directional AO diagnostics.
+SSRT-AO has no dedicated spatial denoiser. The scalar diffuse visibility is stabilized temporally by the shared diffuse SSRT transport, then resolved into AO.
+
+| Stage | Shader | Output |
+| --- | --- | --- |
+| Temporal stabilize (optional) | `ssrt_diffuse_temporal.frag` | `ssrt_diffuse_visibility` (RG16F: r = visibility, g = view depth) |
+| Intensity resolve | `ssrt_ao_reconstruct.frag` | `ao_texture` (R8) |
+
+The temporal stage is physically executed inside `SSRTAOPass` (today it is the only consumer of diffuse visibility), but its resources and contract are explicitly shared diffuse SSRT: it publishes `ssrt_diffuse_visibility` and never touches SSRT-GI radiance or SSRT-GI temporal state. When temporal stabilization is disabled, SSRT-AO resolves the raw `ssrt_diffuse_visibility_raw` directly.
+
+The temporal result is clamped to `[0, 1]`; missing trace evidence is never turned into arbitrary dark occlusion. SSRT-GI keeps its own separate reconstruction + temporal + spatial denoising pipeline.
+
+There is no backend selection: SSRT-AO is the only AO implementation. Debug views: `SSRT_VISIBILITY_RAW` (30, raw shared visibility), `SSRT_AO` (31, temporally stabilized visibility), `SSRT_DIRECTION` (33, directional AO).
 
 ### 2.14 Debug Menu Coverage
 

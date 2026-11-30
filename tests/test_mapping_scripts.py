@@ -171,7 +171,7 @@ def test_character_motor_moving_platform_carrier_up_down(headless_app: ProjectAp
         transform=TransformDef(position=(0.0, 10.0, 0.0), scale=(4.0, 0.4, 4.0)),
         visual=VisualDef(shape="cube"),
         collision=CollisionDef(
-            body_type="kinematic_position",
+            body_type="fixed",
             shape="box",
             dimensions=(2.0, 0.2, 2.0),
         ),
@@ -226,7 +226,7 @@ def test_character_motor_moving_platform_carrier_horizontal(headless_app: Projec
         transform=TransformDef(position=(0.0, 2.0, 0.0), scale=(4.0, 0.4, 4.0)),
         visual=VisualDef(shape="cube"),
         collision=CollisionDef(
-            body_type="kinematic_position",
+            body_type="fixed",
             shape="box",
             dimensions=(2.0, 0.2, 2.0),
         ),
@@ -270,3 +270,68 @@ def test_character_motor_moving_platform_carrier_horizontal(headless_app: Projec
     # Player's relative walking velocity must NOT have accumulated or fought the platform
     assert abs(motor.state.velocity[0]) < 0.1
     assert abs(motor.state.velocity[2]) < 0.1
+
+
+def test_character_motor_full_speed_walking_on_moving_platform(headless_app: ProjectApp) -> None:
+    """Verifies that player can walk at full speed (6.0 m/s) on a moving platform without sticking or stutter."""
+    from engine.physics.character_motor import CharacterMotor, CharacterMotorConfig
+
+    app = headless_app
+    dt = 1.0 / 60.0
+
+    platform_def = EntityDef(
+        id="wide_shuttle",
+        transform=TransformDef(position=(0.0, 2.0, 0.0), scale=(12.0, 0.4, 20.0)),
+        visual=VisualDef(shape="cube"),
+        collision=CollisionDef(
+            body_type="fixed",
+            shape="box",
+            dimensions=(6.0, 0.2, 10.0),
+        ),
+        scripts=[
+            ScriptDef("MovingPlatformScript", {"axis": [1.0, 0.0, 0.0], "distance": 8.0, "speed": 1.5})
+        ],
+    )
+    sector = SectorInstance(sector_def=SectorDef(name="wide_shuttle_sector", entities=[platform_def]))
+    app.map_manager.register_sector(sector)
+    sector.activate(app)
+
+    plat_node = sector.find_entity("wide_shuttle")
+    assert plat_node is not None
+
+    player_id = app.ecs.create_entity(shape="capsule", position=(0.0, 3.101, 0.0))
+    motor = CharacterMotor(
+        player_id,
+        app.physics,
+        app.ecs,
+        config=CharacterMotorConfig(capsule_half_height=0.55, capsule_radius=0.35, walk_speed=6.0),
+        initial_position=(0.0, 3.101, 0.0),
+    )
+
+    # Initial settle
+    for _ in range(5):
+        app.map_manager.on_fixed_update(dt)
+        motor.update(dt, (0.0, 0.0))
+        app.physics.step_simulation(dt)
+        app.physics.sync_to_ecs(app.ecs)
+    assert motor.state.is_grounded is True
+
+    # Player walks forward (forward input 1.0, camera yaw 0 -> -Z direction)
+    velocities_z = []
+    for _ in range(25):
+        app.map_manager.on_fixed_update(dt)
+        motor.update(dt, (1.0, 0.0))
+        app.physics.step_simulation(dt)
+        app.physics.sync_to_ecs(app.ecs)
+        velocities_z.append(float(motor.state.velocity[2]))
+
+    # Verify smooth monotonic acceleration with zero sticking / velocity resets to 0.0
+    for i in range(1, len(velocities_z)):
+        # Speed magnitude should never drop to zero while accelerating/walking
+        assert abs(velocities_z[i]) > 0.0
+        # When accelerating toward terminal speed, velocity magnitude should increase monotonically
+        if abs(velocities_z[i - 1]) < 5.8:
+            assert abs(velocities_z[i]) >= abs(velocities_z[i - 1]) - 1e-3
+
+    # Must reach terminal walk speed of 6.0 m/s within float32 tolerance
+    assert abs(velocities_z[-1] - (-6.0)) < 0.01

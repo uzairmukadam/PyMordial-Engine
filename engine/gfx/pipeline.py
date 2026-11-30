@@ -1048,6 +1048,7 @@ class RenderPipeline:
                 "ssrt_gi_aux_texture",
                 "ssrt_gi_support_texture",
                 "ssrt_diffuse_visibility_raw",
+                "ssrt_diffuse_visibility",
             ):
                 resources.pop(key, None)
         elif not plan.needs_gi_bundle:
@@ -1265,6 +1266,11 @@ class RenderPipeline:
         # Shared local-diffuse visibility (Stage 3) for SSRT-AO debug views.
         ssrt_vis_tex = ctx.resources.get("ssrt_diffuse_visibility_raw", self.ssrt_gi_pass.black_fallback)
         ssrt_vis_tex.use(location=22)
+        # SSRT diffuse temporal visibility (stabilized) for the temporal debug view.
+        ssrt_diffuse_vis_tex = ctx.resources.get(
+            "ssrt_diffuse_visibility", self.ssrt_gi_pass.black_fallback
+        )
+        ssrt_diffuse_vis_tex.use(location=26)
         # Stage 8.3: current-frame SSRT-GI sample support (debug view 32).
         ssrt_gi_support_tex = ctx.resources.get("ssrt_gi_support_texture", self.ssrt_gi_pass.black_fallback)
         ssrt_gi_support_tex.use(location=23)

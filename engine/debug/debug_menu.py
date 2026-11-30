@@ -821,6 +821,26 @@ class DebugMenu:
                         et.ssrt_ao_radius = ssrt_rad_val
                         et.mark_custom()
 
+                    # ---- SSRT diffuse temporal stabilization ----
+                    imgui.separator()
+                    imgui.text_disabled("SSRT Diffuse Temporal")
+                    tp_changed, tp_val = imgui.checkbox(
+                        "Stabilize Visibility", et.ssrt_diffuse_temporal_enabled
+                    )
+                    if tp_changed:
+                        et.ssrt_diffuse_temporal_enabled = tp_val
+                        et.mark_custom()
+                        self.toast.show(
+                            f"Diffuse Temporal: {'ON' if tp_val else 'OFF'}", duration=1.5
+                        )
+                    if et.ssrt_diffuse_temporal_enabled:
+                        tp_b_changed, tp_b_val = imgui.slider_float(
+                            "  History Blend", et.ssrt_diffuse_temporal_blend, 0.0, 0.98, "%.2f"
+                        )
+                        if tp_b_changed:
+                            et.ssrt_diffuse_temporal_blend = tp_b_val
+                            et.mark_custom()
+
                     # ---- Stage 12.2: directional SSRT-AO ----
                     imgui.separator()
                     imgui.text_disabled("SSRT Directional AO (Stage 12.2)")

@@ -584,8 +584,8 @@ class TestSSRTAO:
             metallic=0.1,
         )
 
-        assert hasattr(pipeline.ao_pass, "ssrt_prog")
-        assert hasattr(pipeline.ao_pass, "blur_prog")
+        assert hasattr(pipeline.ao_pass, "temporal_prog")
+        assert hasattr(pipeline.ao_pass, "resolve_prog")
 
         for enabled in (False, True):
             pipeline.config.ssrt_ao_enabled = enabled
