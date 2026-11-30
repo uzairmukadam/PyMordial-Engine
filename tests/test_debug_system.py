@@ -1,4 +1,4 @@
-﻿"""Unit tests for the dedicated 3-Tiered Debug System."""
+"""Unit tests for the dedicated 3-Tiered Debug System."""
 
 import time
 
@@ -84,7 +84,7 @@ class TestDebugSystem:
         assert g1 != g0
         assert isinstance(g1, GBufferDebugMode)
         assert GBufferDebugMode.SPOT_LIGHTS == 12
-        assert GBufferDebugMode.RMGI == 13
+        assert GBufferDebugMode.SSRT_GI == 24
 
         # Shadow properties
         assert tweaks.shadow_resolution in (1024, 2048, 4096, 8192)
@@ -320,11 +320,11 @@ class TestDebugSystem:
         tweaks.aa_mode = "SMAA_1X"
         tweaks.tonemap_mode = "AgX"
         tweaks.exposure = 1.65
-        tweaks.rmgi_ray_count = 20
-        tweaks.rmgi_interval_c2 = 72.0
-        tweaks.rmgi_steps_c0 = 11
-        tweaks.rmgi_steps_c1 = 19
-        tweaks.ssr_max_distance = 55.0
+        tweaks.ssrt_gi_ray_count = 20
+        tweaks.ssrt_gi_far_end = 72.0
+        tweaks.ssrt_gi_near_steps = 11
+        tweaks.ssrt_gi_mid_steps = 19
+        tweaks.ssrt_reflections_max_distance = 55.0
         tweaks.sky_mode = "SPACE"
         tweaks.cloud_enabled = False
         tweaks.cloud_coverage = 0.72
@@ -352,11 +352,11 @@ class TestDebugSystem:
         assert pipeline.config.aa_mode == "SMAA_1X"
         assert pipeline.config.tonemap_mode == "AgX"
         assert pipeline.config.exposure == 1.65
-        assert pipeline.config.rmgi_ray_count == 20
-        assert pipeline.config.rmgi_interval_c2 == 72.0
-        assert pipeline.config.rmgi_steps_c0 == 11
-        assert pipeline.config.rmgi_steps_c1 == 19
-        assert pipeline.config.ssr_max_distance == 55.0
+        assert pipeline.config.ssrt_gi_ray_count == 20
+        assert pipeline.config.ssrt_gi_far_end == 72.0
+        assert pipeline.config.ssrt_gi_near_steps == 11
+        assert pipeline.config.ssrt_gi_mid_steps == 19
+        assert pipeline.config.ssrt_reflections_max_distance == 55.0
         assert pipeline.config.fxaa_subpixel == 0.55
         assert pipeline.config.fxaa_edge_threshold == 0.08
         assert pipeline.config.smaa_threshold == 0.06
@@ -384,7 +384,7 @@ class TestDebugSystem:
         tweaks.bloom_intensity = 0.09
         tweaks.aa_mode = "SMAA_2X"
         tweaks.csm_split_lambda = 0.7
-        tweaks.ssr_max_distance = 45.0
+        tweaks.ssrt_reflections_max_distance = 45.0
 
         # Serialize to dict
         data = tweaks.to_dict()
@@ -396,7 +396,7 @@ class TestDebugSystem:
         assert data["aa_mode"] == "SMAA_2X"
         assert not any(key.startswith("water_") for key in data)
         assert data["csm_split_lambda"] == 0.7
-        assert data["ssr_max_distance"] == 45.0
+        assert data["ssrt_reflections_max_distance"] == 45.0
 
         # Persist to file
         cfg_file = tmp_path / "test_graphics.json"
@@ -415,7 +415,7 @@ class TestDebugSystem:
         assert restored.bloom_intensity == 0.09
         assert restored.aa_mode == "SMAA_2X"
         assert restored.csm_split_lambda == 0.7
-        assert restored.ssr_max_distance == 45.0
+        assert restored.ssrt_reflections_max_distance == 45.0
 
     def test_reset_to_defaults_resets_all_tweaks_and_preserves_listeners(self):
         tweaks = EngineTweaks()

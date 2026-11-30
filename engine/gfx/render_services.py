@@ -27,7 +27,6 @@ RESERVED_TEXTURE_UNITS: dict[int, str] = {
     2: "u_GBufferDepth",
     3: "u_ShadowAtlas",
     4: "u_AOTexture",
-    5: "u_SSGITexture",
     6: "u_BRDFLUT",
     7: "u_EnvironmentMap",
     8: "u_SSRTexture",
@@ -35,11 +34,10 @@ RESERVED_TEXTURE_UNITS: dict[int, str] = {
     11: "u_TransmittanceLUT",
     12: "u_SpotShadowAtlas",
     13: "u_IrradianceMap",
-    15: "u_RMGITexture",
 }
 
 # Texture units a render feature may claim.
-FEATURE_TEXTURE_UNITS: tuple[int, ...] = (9, 16, 17, 18, 19, 20, 21, 22, 23)
+FEATURE_TEXTURE_UNITS: tuple[int, ...] = (5, 9, 15, 16, 17, 18, 19, 20, 21, 22, 23)
 
 
 class RenderCapabilityError(Exception):

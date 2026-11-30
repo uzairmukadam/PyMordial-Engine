@@ -319,7 +319,7 @@ class SystemMonitor:
         stats["render_width"] = width
         stats["render_height"] = height
         stats["quality"] = quality.upper()
-        stats["gi_mode"] = str(pipeline.config.gi_mode)
+        stats["gi_mode"] = "SSRT-GI" if bool(getattr(pipeline.config, "ssrt_gi_enabled", False)) else "OFF"
         stats["shadow_resolution"] = pipeline.csm.atlas_size
         stats["shadow_cascades"] = pipeline.csm.cascade_count
 

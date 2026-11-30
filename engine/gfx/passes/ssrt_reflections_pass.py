@@ -1,8 +1,9 @@
-"""Screen-Space Reflections (SSR) Pass for PyMordial Engine.
+"""SSRT-Reflections Pass for PyMordial Engine.
 
 Ray-marches reflected view vectors against the G-Buffer depth buffer in view space
 with sub-texel IGN jitter, adaptive thickness, binary search refinement, and
-roughness-guided edge-preserving bilateral blur.
+roughness-guided edge-preserving bilateral blur. This is the active SSRT
+specular reflection effect (formerly "SSR").
 """
 
 from __future__ import annotations
@@ -17,13 +18,14 @@ from engine.gfx.ssrt_plan import SSRTPlan, SSRTResourceState, resolve_ssrt_plan
 SHADER_DIR = get_shader_dir()
 
 
-class SSRPass(RenderPass):
+class SSRTReflectionsPass(RenderPass):
     """Computes screen-space specular reflections with edge-preserving bilateral blur.
 
     Stage 11: the specular resource bundle (raw/blur targets, their framebuffers
     and the temporal history ping-pong) is demand-driven. It is ``ABSENT`` until
-    SSR is first enabled, ``ACTIVE`` while the active SSRT plan requires specular
-    transport, and ``READY`` (retained, never written) after SSR is disabled.
+    SSRT-Reflections is first enabled, ``ACTIVE`` while the active SSRT plan
+    requires specular transport, and ``READY`` (retained, never written) after
+    reflections are disabled.
     """
 
     def __init__(
@@ -34,7 +36,7 @@ class SSRPass(RenderPass):
         resolution_scale: float = 0.5,
         plan: SSRTPlan | None = None,
     ) -> None:
-        super().__init__(name="SSRPass", enabled=True)
+        super().__init__(name="SSRTReflectionsPass", enabled=True)
         self.ctx = ctx
         # Observable backend state: what was requested vs what actually ran.
         self.requested_backend = "LEGACY"
@@ -54,8 +56,8 @@ class SSRPass(RenderPass):
 
         # Stage 11: demand-driven specular bundle. ``plan=None`` preserves the
         # historical eager allocation for direct construction in tests/tooling.
-        self.raw_ssr_tex = None
-        self.blur_ssr_tex = None
+        self.raw_reflections_tex = None
+        self.blur_reflections_tex = None
         self.hist_a = None
         self.hist_b = None
         self.spec_vis_tex = None
@@ -74,9 +76,9 @@ class SSRPass(RenderPass):
 
         # 2. Compile Shaders
         quad_vert = load_shader("fullscreen_quad.vert")
-        ssr_frag = load_shader("ssr.frag")
-        blur_frag = load_shader("ssr_blur.frag")
-        temporal_frag = load_shader("ssr_temporal.frag")
+        ssr_frag = load_shader("ssrt_reflections.frag")
+        blur_frag = load_shader("ssrt_reflections_blur.frag")
+        temporal_frag = load_shader("ssrt_reflections_temporal.frag")
 
         self.prog = self.ctx.program(vertex_shader=quad_vert, fragment_shader=ssr_frag)
         self.vao = self.ctx.vertex_array(self.prog, [])
@@ -122,9 +124,9 @@ class SSRPass(RenderPass):
         self._u_t_ssr_res = self.temporal_prog.get("u_SSRResolution", None)
 
     @property
-    def ssr_tex(self) -> moderngl.Texture:
-        """Exposes primary SSR texture for backward-compatibility with tests."""
-        return self.raw_ssr_tex
+    def reflections_tex(self) -> moderngl.Texture:
+        """Exposes the primary SSRT-Reflections texture for tests/tooling."""
+        return self.raw_reflections_tex
 
     # ------------------------------------------------------------------
     # Stage 11: demand-driven specular bundle
@@ -140,18 +142,18 @@ class SSRPass(RenderPass):
 
     def _allocate_bundle(self) -> None:
         """Allocates the specular trace/blur/history bundle and clears it."""
-        self.raw_ssr_tex = self.ctx.texture((self.width, self.height), 4, dtype="f2")
-        self.raw_ssr_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
-        self.raw_ssr_tex.repeat_x = False
-        self.raw_ssr_tex.repeat_y = False
+        self.raw_reflections_tex = self.ctx.texture((self.width, self.height), 4, dtype="f2")
+        self.raw_reflections_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+        self.raw_reflections_tex.repeat_x = False
+        self.raw_reflections_tex.repeat_y = False
 
-        self.blur_ssr_tex = self.ctx.texture((self.width, self.height), 4, dtype="f2")
-        self.blur_ssr_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
-        self.blur_ssr_tex.repeat_x = False
-        self.blur_ssr_tex.repeat_y = False
+        self.blur_reflections_tex = self.ctx.texture((self.width, self.height), 4, dtype="f2")
+        self.blur_reflections_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+        self.blur_reflections_tex.repeat_x = False
+        self.blur_reflections_tex.repeat_y = False
 
-        self.raw_fbo = self.ctx.framebuffer(color_attachments=[self.raw_ssr_tex])
-        self.blur_fbo = self.ctx.framebuffer(color_attachments=[self.blur_ssr_tex])
+        self.raw_fbo = self.ctx.framebuffer(color_attachments=[self.raw_reflections_tex])
+        self.blur_fbo = self.ctx.framebuffer(color_attachments=[self.blur_reflections_tex])
 
         # Stage 12.3: specular visibility target (RG16F) and the MRT framebuffer
         # used when specular occlusion is active. Allocated only on demand.
@@ -180,7 +182,7 @@ class SSRPass(RenderPass):
         self._jitter_sequence_length = 16
 
         # Neutral value: zero reflected radiance, zero confidence.
-        for t in (self.raw_ssr_tex, self.blur_ssr_tex, self.hist_a, self.hist_b):
+        for t in (self.raw_reflections_tex, self.blur_reflections_tex, self.hist_a, self.hist_b):
             self._clear_tex(t, 0.0, 0.0, 0.0, 0.0)
 
         self._blur_dir_h = (1.0 / self.width, 0.0)
@@ -189,14 +191,14 @@ class SSRPass(RenderPass):
     def _release_bundle(self) -> None:
         self.raw_fbo.release()
         self.blur_fbo.release()
-        self.raw_ssr_tex.release()
-        self.blur_ssr_tex.release()
+        self.raw_reflections_tex.release()
+        self.blur_reflections_tex.release()
         self.hist_fbo_a.release()
         self.hist_fbo_b.release()
         self.hist_a.release()
         self.hist_b.release()
-        self.raw_ssr_tex = None
-        self.blur_ssr_tex = None
+        self.raw_reflections_tex = None
+        self.blur_reflections_tex = None
         self.hist_a = None
         self.hist_b = None
 
@@ -207,7 +209,7 @@ class SSRPass(RenderPass):
     def _create_spec_vis_target(self) -> None:
         """Allocates the RGBA16F specular visibility target and its MRT framebuffer.
 
-        Channel layout (see ssr.frag): R=visibility, G=distance, B=validity,
+        Channel layout (see ssrt_reflections.frag): R=visibility, G=distance, B=validity,
         A=roughness. A second RGBA16F target holds the spatially filtered
         visibility that the deferred resolve actually consumes, so raw sparse
         per-pixel trace results never multiply directly into the final specular.
@@ -227,7 +229,7 @@ class SSRPass(RenderPass):
         self._clear_tex(self.spec_dir_tex, 0.5, 0.5, 0.0, 0.0)
 
         self.raw_mrt_fbo = self.ctx.framebuffer(
-            color_attachments=[self.raw_ssr_tex, self.spec_vis_tex, self.spec_dir_tex]
+            color_attachments=[self.raw_reflections_tex, self.spec_vis_tex, self.spec_dir_tex]
         )
 
         # Filtered visibility (consumed by the deferred resolve).
@@ -318,27 +320,27 @@ class SSRPass(RenderPass):
             plan = resolve_ssrt_plan(context.config)
         if not plan.needs_specular_bundle:
             self.active_backend = "OFF"
-            context.resources["ssr_texture"] = self.black_fallback
+            context.resources["ssrt_reflections_texture"] = self.black_fallback
             return
 
         if self.resource_state is SSRTResourceState.ABSENT:
             self.active_backend = "OFF"
             self.fallback_reason = "specular bundle unavailable"
-            context.resources["ssr_texture"] = self.black_fallback
+            context.resources["ssrt_reflections_texture"] = self.black_fallback
             return
 
         g_buffer = context.resources.get("g_buffer")
         if g_buffer is None:
             self.active_backend = "OFF"
             self.fallback_reason = "no G-buffer"
-            context.resources["ssr_texture"] = self.black_fallback
+            context.resources["ssrt_reflections_texture"] = self.black_fallback
             return
 
-        # Scene colour source: the composed HDR before SSR (base_hdr), or the
-        # albedo fallback when no resolved frame is available.
+        # Scene colour source: the composed HDR before reflections (base_hdr), or
+        # the albedo fallback when no resolved frame is available.
         scene_tex = context.resources.get("base_hdr", g_buffer.albedo_roughness_texture)
 
-        # 1. Render Raw Ray-marched SSR
+        # 1. Render Raw Ray-marched SSRT-Reflections
         spec_vis_active = (
             plan.needs_specular_visibility
             and self.spec_vis_state is SSRTResourceState.ACTIVE
@@ -363,7 +365,7 @@ class SSRPass(RenderPass):
         self.active_backend = "LEGACY"
         profiler = getattr(context, "profiler", None)
         if profiler is not None:
-            with profiler.region("SSR trace"):
+            with profiler.region("SSRT reflections trace"):
                 self._render_legacy(context, g_buffer, spec_vis_active)
         else:
             self._render_legacy(context, g_buffer, spec_vis_active)
@@ -380,13 +382,13 @@ class SSRPass(RenderPass):
         #   1 = temporal + blur H + blur V
         #   2 = temporal + one bilateral cleanup pass
         #   3 = temporal only
-        temporal_enabled = bool(getattr(context.config, "ssr_temporal_enabled", True))
-        mode = int(getattr(context.config, "ssr_filter_mode", 1)) if temporal_enabled else 0
+        temporal_enabled = bool(getattr(context.config, "ssrt_reflections_temporal_enabled", True))
+        mode = int(getattr(context.config, "ssrt_reflections_filter_mode", 1)) if temporal_enabled else 0
         if mode not in (0, 1, 2, 3):
             mode = 1
 
         # Source texture that the spatial stage (if any) reads from.
-        source_tex = self.raw_ssr_tex
+        source_tex = self.raw_reflections_tex
 
         if mode != 0:
             # Temporal reprojection: raw trace -> history ping-pong.
@@ -403,24 +405,24 @@ class SSRPass(RenderPass):
             if self._u_blur_dir is not None:
                 self._u_blur_dir.value = self._blur_dir_h
             if profiler is not None:
-                with profiler.region("SSR blur H"):
+                with profiler.region("SSRT reflections blur H"):
                     self.blur_vao.render(moderngl.TRIANGLES, vertices=3)
             else:
                 self.blur_vao.render(moderngl.TRIANGLES, vertices=3)
 
             self.raw_fbo.use()
-            self.blur_ssr_tex.use(location=0)
+            self.blur_reflections_tex.use(location=0)
             g_buffer.depth_texture.use(location=1)
             g_buffer.albedo_roughness_texture.use(location=2)
             g_buffer.normal_metallic_texture.use(location=3)
             if self._u_blur_dir is not None:
                 self._u_blur_dir.value = self._blur_dir_v
             if profiler is not None:
-                with profiler.region("SSR blur V"):
+                with profiler.region("SSRT reflections blur V"):
                     self.blur_vao.render(moderngl.TRIANGLES, vertices=3)
             else:
                 self.blur_vao.render(moderngl.TRIANGLES, vertices=3)
-            context.resources["ssr_texture"] = self.raw_ssr_tex
+            context.resources["ssrt_reflections_texture"] = self.raw_reflections_tex
         elif mode == 2:
             # Single bilateral cleanup pass: source -> raw.
             self.raw_fbo.use()
@@ -431,14 +433,14 @@ class SSRPass(RenderPass):
             if self._u_blur_dir is not None:
                 self._u_blur_dir.value = self._blur_dir_h
             if profiler is not None:
-                with profiler.region("SSR spatial cleanup"):
+                with profiler.region("SSRT reflections spatial cleanup"):
                     self.blur_vao.render(moderngl.TRIANGLES, vertices=3)
             else:
                 self.blur_vao.render(moderngl.TRIANGLES, vertices=3)
-            context.resources["ssr_texture"] = self.raw_ssr_tex
+            context.resources["ssrt_reflections_texture"] = self.raw_reflections_tex
         else:
             # mode 0 (spatial only) or mode 3 (temporal only): publish source.
-            context.resources["ssr_texture"] = source_tex
+            context.resources["ssrt_reflections_texture"] = source_tex
 
     def _run_spec_vis_filter(self, g_buffer) -> None:
         """Filters the raw specular visibility into a stable, roughness-aware estimate."""
@@ -464,20 +466,20 @@ class SSRPass(RenderPass):
         self.vis_filter_vao.render(moderngl.TRIANGLES, vertices=3)
 
     def _run_temporal(self, context: RenderGraphContext, g_buffer, profiler) -> None:
-        """Reprojects and accumulates SSR history into the write-history target."""
+        """Reprojects and accumulates SSRT-Reflections history into the write-history target."""
         cfg = context.config
         if self._u_t_hist_valid is not None:
             self._u_t_hist_valid.value = 1 if self._history_valid else 0
         if self._u_t_hist_weight is not None:
-            self._u_t_hist_weight.value = float(getattr(cfg, "ssr_temporal_history_weight", 0.90))
+            self._u_t_hist_weight.value = float(getattr(cfg, "ssrt_reflections_temporal_history_weight", 0.90))
         if self._u_t_hist_weight_rough is not None:
             self._u_t_hist_weight_rough.value = float(
-                getattr(cfg, "ssr_temporal_history_weight_rough", 0.96)
+                getattr(cfg, "ssrt_reflections_temporal_history_weight_rough", 0.96)
             )
         if self._u_t_depth_thresh is not None:
-            self._u_t_depth_thresh.value = float(getattr(cfg, "ssr_temporal_depth_threshold", 0.05))
+            self._u_t_depth_thresh.value = float(getattr(cfg, "ssrt_reflections_temporal_depth_threshold", 0.05))
         if self._u_t_normal_thresh is not None:
-            self._u_t_normal_thresh.value = float(getattr(cfg, "ssr_temporal_normal_threshold", 0.90))
+            self._u_t_normal_thresh.value = float(getattr(cfg, "ssrt_reflections_temporal_normal_threshold", 0.90))
         if self._u_t_ssr_res is not None:
             self._u_t_ssr_res.value = self._target_res_tuple
 
@@ -487,7 +489,7 @@ class SSRPass(RenderPass):
         self.ctx.disable(moderngl.CULL_FACE)
         self.ctx.disable(moderngl.BLEND)
 
-        self.raw_ssr_tex.use(location=0)
+        self.raw_reflections_tex.use(location=0)
         self._read_hist.use(location=1)
         g_buffer.depth_texture.use(location=2)
         g_buffer.normal_metallic_texture.use(location=3)
@@ -496,7 +498,7 @@ class SSRPass(RenderPass):
         g_buffer.albedo_roughness_texture.use(location=6)
 
         if profiler is not None:
-            with profiler.region("SSR temporal"):
+            with profiler.region("SSRT reflections temporal"):
                 self.temporal_vao.render(moderngl.TRIANGLES, vertices=3)
         else:
             self.temporal_vao.render(moderngl.TRIANGLES, vertices=3)
@@ -523,13 +525,13 @@ class SSRPass(RenderPass):
                        spec_vis_active: bool = False) -> None:
         """In-shader linear screen-space march."""
         if self._u_steps is not None:
-            self._u_steps.value = int(getattr(context.config, "ssr_steps", 48))
+            self._u_steps.value = int(getattr(context.config, "ssrt_reflections_steps", 48))
         if self._u_max_dist is not None:
-            self._u_max_dist.value = float(getattr(context.config, "ssr_max_distance", 20.0))
+            self._u_max_dist.value = float(getattr(context.config, "ssrt_reflections_max_distance", 20.0))
         if self._u_thickness is not None:
-            self._u_thickness.value = float(getattr(context.config, "ssr_thickness", 0.12))
+            self._u_thickness.value = float(getattr(context.config, "ssrt_reflections_thickness", 0.12))
         if self._u_max_rough is not None:
-            self._u_max_rough.value = float(getattr(context.config, "ssr_max_roughness", 0.65))
+            self._u_max_rough.value = float(getattr(context.config, "ssrt_reflections_max_roughness", 0.65))
         if self._u_target_res is not None:
             self._u_target_res.value = self._target_res_tuple
         if self._u_spec_vis_requested is not None:
@@ -542,22 +544,22 @@ class SSRPass(RenderPass):
         # explicit and opt-in.
         if self._u_rough_override_enabled is not None:
             self._u_rough_override_enabled.value = (
-                1 if bool(getattr(context.config, "ssr_roughness_override_enabled", False)) else 0
+                1 if bool(getattr(context.config, "ssrt_reflections_roughness_override_enabled", False)) else 0
             )
         if self._u_rough_override is not None:
             self._u_rough_override.value = min(
-                max(float(getattr(context.config, "ssr_roughness_override", 0.0)), 0.0), 1.0
+                max(float(getattr(context.config, "ssrt_reflections_roughness_override", 0.0)), 0.0), 1.0
             )
         if self._u_glossy_lobe is not None:
             self._u_glossy_lobe.value = min(
-                max(float(getattr(context.config, "ssr_glossy_lobe_strength", 1.0)), 0.0), 1.0
+                max(float(getattr(context.config, "ssrt_reflections_glossy_lobe_strength", 1.0)), 0.0), 1.0
             )
         # Time-varying sub-texel jitter only helps when temporal accumulation can
         # average it; otherwise it makes static reflections shimmer. The offset
         # advances through a bounded sequence and then locks, so the history
         # converges instead of drifting forever.
         if self._u_temporal_jitter is not None:
-            temporal_on = bool(getattr(context.config, "ssr_temporal_enabled", True))
+            temporal_on = bool(getattr(context.config, "ssrt_reflections_temporal_enabled", True))
             self._u_temporal_jitter.value = 1 if temporal_on else 0
         if self._u_jitter_frame is not None:
             self._u_jitter_frame.value = int(self._jitter_frame)

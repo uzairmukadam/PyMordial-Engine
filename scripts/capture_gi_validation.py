@@ -1,8 +1,8 @@
 """Controlled screenshot-capture tool for the GI Validation Lab example.
 
 Runs ``examples/08_gi_validation_lab.py`` under a fixed, equalized analytical
-state and captures comparable screenshots for GI Off / SSGI / RMGI / SSRTGI
-(Medium/High/Cinematic), plus GI debug buffers and SSRTGI diagnostics where the
+state and captures comparable screenshots for GI Off / SSRT-GI
+(Medium/High/Cinematic), plus GI debug buffers and SSRT-GI diagnostics where the
 engine exposes them.
 
 This tool does NOT modify any GI implementation, scene geometry, or renderer
@@ -13,7 +13,7 @@ Usage::
 
     python scripts/capture_gi_validation.py --help
     python scripts/capture_gi_validation.py --resolution 640x360 \
-        --cameras reference --methods OFF,SSGI,RMGI,SSRTGI \
+        --cameras reference --methods OFF,SSRTGI \
         --ssrtgi-quality MEDIUM --output build/gi_validation_captures_smoke
     python scripts/capture_gi_validation.py            # full 1920x1080 matrix
 
@@ -55,9 +55,7 @@ CAMERA_KEYS = (
 
 # GI debug view enum values (verified from engine/debug/engine_tweaks.py).
 DEBUG_VIEWS = {
-    "SSGI": 8,       # GBufferDebugMode.SSGI
-    "RMGI": 13,      # GBufferDebugMode.RMGI
-    "SSRTGI": 24,     # GBufferDebugMode.SSRTGI (resolved total)
+            "SSRTGI": 24,     # GBufferDebugMode.SSRT_GI (resolved total)
     "GI_TOTAL": 10,  # GBufferDebugMode.GI_TOTAL (consolidated indirect diffuse)
     "SSRTGI_RAW": 25,        # raw trace radiance (pre-reconstruction)
     "SSRTGI_CONFIDENCE": 26,  # confidence (grayscale)
@@ -109,8 +107,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output", type=Path, default=Path("build/gi_validation_captures"))
     parser.add_argument("--cameras", type=_csv, default=list(CAMERA_KEYS),
                         help="Comma-separated camera keys (reference,rgb,thin,shadow,doorway,range,motion,screen_space).")
-    parser.add_argument("--methods", type=_csv, default=["OFF", "SSGI", "RMGI", "SSRTGI"],
-                        help="Comma-separated GI methods (OFF,SSGI,RMGI,SSRTGI).")
+    parser.add_argument("--methods", type=_csv, default=["OFF", "SSRTGI"],
+                        help="Comma-separated GI methods (OFF,SSRTGI).")
     parser.add_argument("--ssrtgi-quality", type=_csv, default=["MEDIUM", "HIGH", "CINEMATIC"],
                         help="Comma-separated SSRTGI qualities (LOW,MEDIUM,HIGH,ULTRA,CINEMATIC).")
     parser.add_argument("--light-config", default="SUN",
@@ -243,7 +241,7 @@ class CaptureSession:
 
     def _apply_ao(self) -> None:
         cfg = self.app.pipeline.config
-        cfg.ao_mode = "GTAO" if self.args.ao == "ON" else "OFF"
+        cfg.ssrt_ao_enabled = (self.args.ao == "ON")
         self.app.pipeline.apply_config(cfg)
 
     # -- stepping ------------------------------------------------------
@@ -254,7 +252,7 @@ class CaptureSession:
             self._frame += 1
 
     def _invalidate_gi_history(self) -> None:
-        for name in ("ssgi_pass", "rmgi_pass", "ssrtgi_pass"):
+        for name in ("ssrt_gi_pass",):
             gi_pass = getattr(self.app.pipeline, name, None)
             if gi_pass is not None and hasattr(gi_pass, "invalidate_history"):
                 gi_pass.invalidate_history()
@@ -327,27 +325,25 @@ class CaptureSession:
     def live_config(self) -> dict[str, Any]:
         cfg = self.app.pipeline.config
         return {
-            "gi_mode": cfg.gi_mode,
-            "ssgi_intensity": cfg.ssgi_intensity,
-            "rmgi_intensity": cfg.rmgi_intensity,
-            "ssrtgi_intensity": cfg.ssrtgi_intensity,
-            "ssrtgi_resolution_scale": cfg.ssrtgi_resolution_scale,
-            "ssrtgi_ray_count": cfg.ssrtgi_ray_count,
-            "ssrtgi_near_steps": cfg.ssrtgi_near_steps,
-            "ssrtgi_mid_steps": cfg.ssrtgi_mid_steps,
-            "ssrtgi_far_steps": cfg.ssrtgi_far_steps,
-            "ssrtgi_near_refine_steps": cfg.ssrtgi_near_refine_steps,
-            "ssrtgi_mid_rate": cfg.ssrtgi_mid_rate,
-            "ssrtgi_far_rate": cfg.ssrtgi_far_rate,
+            "ssrt_gi_enabled": cfg.ssrt_gi_enabled,
+                                    "ssrt_gi_intensity": cfg.ssrt_gi_intensity,
+            "ssrt_gi_resolution_scale": cfg.ssrt_gi_resolution_scale,
+            "ssrt_gi_ray_count": cfg.ssrt_gi_ray_count,
+            "ssrt_gi_near_steps": cfg.ssrt_gi_near_steps,
+            "ssrt_gi_mid_steps": cfg.ssrt_gi_mid_steps,
+            "ssrt_gi_far_steps": cfg.ssrt_gi_far_steps,
+            "ssrt_gi_near_refine_steps": cfg.ssrt_gi_near_refine_steps,
+            "ssrt_gi_mid_rate": cfg.ssrt_gi_mid_rate,
+            "ssrt_gi_far_rate": cfg.ssrt_gi_far_rate,
             "exposure": cfg.exposure,
             "exposure_compensation": cfg.exposure_compensation,
             "auto_exposure_enabled": cfg.auto_exposure_enabled,
-            "ao_mode": cfg.ao_mode,
+            "ssrt_ao_enabled": cfg.ssrt_ao_enabled,
             "aa_mode": cfg.aa_mode,
             "shadow_filter_mode": cfg.shadow_filter_mode,
             "csm_cascades": cfg.csm_cascades,
             "shadow_resolution": cfg.shadow_resolution,
-            "ssr_enabled": cfg.ssr_enabled,
+            "ssrt_reflections_enabled": cfg.ssrt_reflections_enabled,
             "bloom_enabled": cfg.bloom_enabled,
             "dof_enabled": cfg.dof_enabled,
             "volumetric_fog_enabled": cfg.volumetric_fog_enabled,
@@ -397,7 +393,7 @@ def _method_variants(args) -> list[tuple[str, str | None]]:
         if m == "SSRTGI":
             for q in args.ssrtgi_quality:
                 variants.append(("SSRTGI", q.upper()))
-        elif m in ("OFF", "SSGI", "RMGI"):
+        elif m in ("OFF",):
             variants.append((m, None))
     return variants
 
@@ -430,7 +426,7 @@ def run_static_matrix(session: CaptureSession, args) -> None:
                 session.capture(cam_key, cam_index, method, quality, "OFF",
                                 f"{cdir}/final", f"{cdir.split('/')[-1]}__{ms}__final.png")
 
-            if want_gi and method in ("SSGI", "RMGI", "SSRTGI") and cam_key in gi_buffer_cameras:
+            if want_gi and method in ("SSRTGI",) and cam_key in gi_buffer_cameras:
                 session.set_debug_view(method)
                 session._step(2)
                 session.capture(cam_key, cam_index, method, quality, method,
@@ -545,7 +541,7 @@ def write_summary(session: CaptureSession, args, started: str) -> None:
         "",
         "## Controlled comparison state",
         "- Exposure 1.0, compensation 0.0, auto-exposure OFF",
-        "- GI intensity 1.0 for SSGI / RMGI / SSRTGI",
+        "- GI intensity 1.0 for SSRT-GI",
         f"- AO: {args.ao} | AA: FXAA | Light config: {args.light_config.upper()}",
         f"- Motion: {args.motion_state} | UI overlay: {'included' if args.include_ui else 'excluded'}",
         "",
@@ -585,7 +581,7 @@ def write_contact_sheets(session: CaptureSession, args) -> None:
     sheets_dir.mkdir(parents=True, exist_ok=True)
 
     # Final methods by camera.
-    methods = [("OFF", None), ("SSGI", None), ("RMGI", None),
+    methods = [("OFF", None),
                ("SSRTGI", "MEDIUM"), ("SSRTGI", "HIGH"), ("SSRTGI", "CINEMATIC")]
     rows = []
     for cam_key in args.cameras:

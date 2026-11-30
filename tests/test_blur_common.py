@@ -22,8 +22,7 @@ INCLUDE_REL = "shaders/common/blur.glsl"
 
 CONSUMERS = (
     "bilateral_blur.frag",
-    "ssr_blur.frag",
-    "ssgi_blur.frag",
+    "ssrt_reflections_blur.frag",
 )
 
 REQUIRED_SYMBOLS = (

@@ -19,7 +19,7 @@ layout (binding = 1) uniform sampler2D u_GBufferNormalMetallic;
 layout (binding = 2) uniform sampler2D u_GBufferDepth;
 layout (binding = 3) uniform sampler2D u_SceneColor;
 // Shared SSRT tracer binding contract: the common tracer reads the surface-ID
-// G-buffer for self-hit rejection. SSR keeps its own reflection-specific
+// G-buffer for self-hit rejection. SSRT-Reflections keeps its own reflection-specific
 // rejection policy, so this is bound for contract consistency only.
 layout (binding = 4) uniform sampler2D u_GBufferSurfaceID;
 
@@ -47,8 +47,8 @@ uniform int u_SSR_Steps = 32;
 uniform float u_SSR_MaxDistance = 20.0;
 uniform float u_SSR_Thickness = 0.40;
 uniform float u_SSR_MaxRoughness = 0.65;
-// Resolution of the SSR target itself. Pixel-space ray math must use this rather
-// than the full viewport size, otherwise a downscaled SSR target mis-measures
+// Resolution of the reflection target itself. Pixel-space ray math must use this rather
+// than the full viewport size, otherwise a downscaled reflection target mis-measures
 // ray lengths in pixels.
 uniform vec2 u_TargetResolution = vec2(1.0);
 // Stage 12.3: 1 = also emit short-range specular visibility (specular occlusion).
@@ -128,7 +128,7 @@ void main() {
     // The perturbation is a STABLE per-pixel offset (no time term). A
     // time-varying lobe made static reflections visibly flow like waves, because
     // the direction changed every frame while the scene did not. The existing
-    // roughness-scaled bilateral blur (ssr_blur.frag) provides the spatial
+    // roughness-scaled bilateral blur (ssrt_reflections_blur.frag) provides the spatial
     // spread, so a fixed per-pixel stochastic offset is sufficient and stable.
     if (roughness > 0.02 && u_GlossyLobeStrength > 0.0) {
         float lobe = clamp(roughness * roughness * u_GlossyLobeStrength, 0.0, 1.0);
@@ -179,7 +179,7 @@ void main() {
     int steps = clamp(u_SSR_Steps, 24, 128);
 
     // ---- Shared SSRT trace policy (specular reflections) ----
-    // Preserves the previous SSR traversal exactly:
+    // Preserves the previous reflection traversal exactly:
     //   thickness = clamp(max(base, step_len*0.20) * (1 + ray_depth*0.004), 0.03, 0.35)
     //   six-iteration bounded binary refinement
     //   tangent-plane / convex-surface / surface-orientation self-hit rejection
@@ -203,7 +203,7 @@ void main() {
     traceCfg.nearClipZ            = -0.08;
     traceCfg.selfUVEpsilon        = 0.008;
 
-    // SSR does not use surface-ID self-hit rejection (it relies on the
+    // SSRT-Reflections does not use surface-ID self-hit rejection (it relies on the
     // reflection-specific plane/convex/orientation tests above), so the origin
     // surface ID is passed as 0 to keep the shared policy disabled.
     SSRT_Hit hit = SSRT_TraceLinear(ray_origin, R, v_UV, jitter, 0.0, u_SSR_MaxDistance, steps,
@@ -239,7 +239,7 @@ void main() {
         }
         reflected_color = clamp(reflected_color, vec3(0.0), vec3(40.0));
 
-        // SSR runs before deferred resolve, so approximate direct and ambient hit lighting from material albedo.
+        // SSRT-Reflections runs before deferred resolve, so approximate direct and ambient hit lighting from material albedo.
         vec3 to_sun = normalize(-u_SunDirection_Intensity.xyz);
         float NdotL = max(dot(final_hit_normal, to_sun), 0.0);
         vec3 sun_radiance = u_SunColor_Ambient.rgb * (u_SunDirection_Intensity.w * 0.35);

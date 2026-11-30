@@ -101,21 +101,18 @@ class TestOverlayControls:
         ov = lab.GIValidationOverlay(app._cam, moving_id=1)
         ov.on_attach(app)
         seen = [ov.gi_mode]
-        for _ in range(4):
+        for _ in range(2):
             ov.on_event(app, SimpleNamespace(type=768, key=ord("g")))
             seen.append(ov.gi_mode)
-        assert seen == ["OFF", "SSGI", "RMGI", "SSRTGI", "OFF"]
+        assert seen == ["OFF", "SSRTGI", "OFF"]
 
     def test_equalize_sets_intensity_one(self, lab):
         app = _fake_app(lab)
         ov = lab.GIValidationOverlay(app._cam, moving_id=1)
         ov.on_attach(app)
-        app.pipeline.config.ssrtgi_intensity = 2.5
-        app.pipeline.config.ssgi_intensity = 3.0
+        app.pipeline.config.ssrt_gi_intensity = 2.5
         ov.equalize(app)
-        assert app.pipeline.config.ssrtgi_intensity == 1.0
-        assert app.pipeline.config.ssgi_intensity == 1.0
-        assert app.pipeline.config.rmgi_intensity == 1.0
+        assert app.pipeline.config.ssrt_gi_intensity == 1.0
         assert app.pipeline.config.auto_exposure_enabled is False
 
     def test_ssrtgi_quality_cycle(self, lab):

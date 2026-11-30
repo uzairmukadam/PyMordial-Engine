@@ -1,6 +1,6 @@
 """Current-frame direct radiance pass for PyMordial Engine.
 
-Produces the GI source radiance texture consumed by SSGI (and, later, Radiance
+Produces the GI source radiance texture consumed by SSRT-GI (and, later, Radiance
 Cascades). It exists so screen-space GI never samples a stale or previously
 composited HDR frame.
 
@@ -12,9 +12,9 @@ Texture contract (``direct_radiance_texture``):
         + emissive
     a   = 1.0
 
-Explicitly excluded: indirect diffuse (SSGI/RC/IBL irradiance), all specular
+Explicitly excluded: indirect diffuse (SSRT-GI/RC/IBL irradiance), all specular
 terms (direct specular, SSR, environment specular), and any previous-frame data.
-Because indirect and specular are absent, sampling this texture from SSGI cannot
+Because indirect and specular are absent, sampling this texture from SSRT-GI cannot
 create a recursive feedback loop through the HDR history.
 """
 

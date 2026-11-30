@@ -161,7 +161,6 @@ def main() -> None:
             "shadow_atlas",
             "shadow_mask",
             "ao",
-            "ssgi",
             "gi_total",
         ],
         help="Initial G-Buffer debug inspection view",
@@ -453,10 +452,10 @@ def main() -> None:
         engine_tweaks.shadow_bias = cfg.shadow_bias
         engine_tweaks.shadow_distance = cfg.shadow_distance
         engine_tweaks.csm_cascades = cfg.csm_cascades
-        engine_tweaks.ao_mode = cfg.ao_mode
-        engine_tweaks.gi_mode = cfg.gi_mode
+        engine_tweaks.ssrt_ao_enabled = cfg.ssrt_ao_enabled
+        engine_tweaks.ssrt_gi_enabled = cfg.ssrt_gi_enabled
         engine_tweaks.ibl_enabled = cfg.ibl_enabled
-        engine_tweaks.ssr_enabled = cfg.ssr_enabled
+        engine_tweaks.ssrt_reflections_enabled = cfg.ssrt_reflections_enabled
         engine_tweaks.aa_mode = cfg.aa_mode
         engine_tweaks.taa_enabled = cfg.taa_enabled
         engine_tweaks.point_lights_enabled = cfg.clustered_lights_enabled
@@ -902,19 +901,19 @@ def main() -> None:
         pipeline.config.debug_gbuffer = int(engine_tweaks.gbuffer_debug)
         pipeline.config.exposure = engine_tweaks.exposure
         pipeline.config.sun_intensity = engine_tweaks.sun_lux
-        pipeline.config.ao_mode = engine_tweaks.ao_mode
+        pipeline.config.ssrt_ao_enabled = engine_tweaks.ssrt_ao_enabled
         pipeline.config.ao_intensity = engine_tweaks.ao_intensity
         pipeline.config.ao_radius = engine_tweaks.ao_radius
-        pipeline.config.gi_mode = engine_tweaks.gi_mode
-        pipeline.config.ssgi_steps = engine_tweaks.ssgi_steps
-        pipeline.config.ssgi_rays = engine_tweaks.ssgi_rays
-        pipeline.config.ssgi_thickness = engine_tweaks.ssgi_thickness
-        pipeline.config.ssgi_ray_distance = engine_tweaks.ssgi_ray_distance
-        pipeline.config.ssgi_intensity = engine_tweaks.ssgi_intensity
+        pipeline.config.ssrt_gi_enabled = engine_tweaks.ssrt_gi_enabled
+        pipeline.config.ssrt_gi_steps = engine_tweaks.ssrt_gi_steps
+        pipeline.config.ssrt_gi_rays = engine_tweaks.ssrt_gi_rays
+        pipeline.config.ssrt_gi_thickness = engine_tweaks.ssrt_gi_thickness
+        pipeline.config.ssrt_gi_ray_distance = engine_tweaks.ssrt_gi_ray_distance
+        pipeline.config.ssrt_gi_intensity = engine_tweaks.ssrt_gi_intensity
         pipeline.config.ibl_enabled = engine_tweaks.ibl_enabled
-        pipeline.config.ssr_enabled = engine_tweaks.ssr_enabled
-        pipeline.config.ssr_steps = engine_tweaks.ssr_steps
-        pipeline.config.ssr_thickness = engine_tweaks.ssr_thickness
+        pipeline.config.ssrt_reflections_enabled = engine_tweaks.ssrt_reflections_enabled
+        pipeline.config.ssrt_reflections_steps = engine_tweaks.ssrt_reflections_steps
+        pipeline.config.ssrt_reflections_thickness = engine_tweaks.ssrt_reflections_thickness
         pipeline.config.aa_mode = getattr(engine_tweaks, "aa_mode", "OFF")
         pipeline.config.taa_enabled = False
         pipeline.config.clustered_lights_enabled = engine_tweaks.point_lights_enabled

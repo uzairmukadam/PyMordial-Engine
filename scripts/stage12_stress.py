@@ -31,30 +31,30 @@ def _scene() -> EntityManager:
 
 def _cfg(**kw) -> RenderConfig:
     cfg = RenderConfig()
-    cfg.gi_mode = kw.get("gi", "OFF")
-    cfg.ao_mode = kw.get("ao", "OFF")
-    cfg.ssr_enabled = kw.get("ssr", False)
+    cfg.ssrt_gi_enabled = kw.get("gi", False)
+    cfg.ssrt_ao_enabled = kw.get("ao", False)
+    cfg.ssrt_reflections_enabled = kw.get("reflections", False)
     cfg.ssrt_ao_directional = kw.get("directional", False)
     cfg.ssrt_specular_occlusion = kw.get("spec_occ", False)
     cfg.ssrt_refraction = kw.get("refraction", False)
-    cfg.ssrtgi_ray_count = 4
-    cfg.ssrtgi_denoise_iterations = 2
+    cfg.ssrt_gi_ray_count = 4
+    cfg.ssrt_gi_denoise_iterations = 2
     return cfg
 
 
 # (label, kwargs)
 MATRIX = [
-    ("GI only", dict(gi="SSRTGI")),
-    ("AO only", dict(ao="SSRT")),
-    ("SSR only", dict(ssr=True)),
-    ("GI + directional AO", dict(gi="SSRTGI", ao="SSRT", directional=True)),
-    ("SSR + specular occlusion", dict(ssr=True, spec_occ=True)),
-    ("glossy SSR only", dict(ssr=True)),
-    ("refraction only", dict(refraction=True)),
-    ("GI + AO + SSR", dict(gi="SSRTGI", ao="SSRT", ssr=True)),
-    ("GI + dirAO + glossy SSR", dict(gi="SSRTGI", ao="SSRT", ssr=True, directional=True)),
+    ("SSRT-GI only", dict(gi=True)),
+    ("SSRT-AO only", dict(ao=True)),
+    ("SSRT-Reflections only", dict(reflections=True)),
+    ("SSRT-GI + directional AO", dict(gi=True, ao=True, directional=True)),
+    ("SSRT-Reflections + specular occlusion", dict(reflections=True, spec_occ=True)),
+    ("glossy SSRT-Reflections only", dict(reflections=True)),
+    ("SSRT-Refraction only", dict(refraction=True)),
+    ("SSRT-GI + SSRT-AO + Reflections", dict(gi=True, ao=True, reflections=True)),
+    ("SSRT-GI + dirAO + glossy Reflections", dict(gi=True, ao=True, reflections=True, directional=True)),
     ("full Stage 12", dict(
-        gi="SSRTGI", ao="SSRT", ssr=True, directional=True,
+        gi=True, ao=True, reflections=True, directional=True,
         spec_occ=True, refraction=True,
     )),
 ]
@@ -85,36 +85,36 @@ def main() -> int:
                     ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.016 * (f + 1)
                 )
             plan = pipeline._active_ssrt_plan
-            if not _finite(pipeline.ssrtgi_pass.resolved_tex):
-                failures.append(f"{label}: non-finite GI")
-            if not _finite(pipeline.ssr_pass.raw_ssr_tex):
-                failures.append(f"{label}: non-finite SSR")
+            if not _finite(pipeline.ssrt_gi_pass.resolved_tex):
+                failures.append(f"{label}: non-finite SSRT-GI")
+            if not _finite(pipeline.ssrt_reflections_pass.raw_reflections_tex):
+                failures.append(f"{label}: non-finite SSRT-Reflections")
             if not _finite(pipeline.ssrt_refraction_pass.refraction_tex):
                 failures.append(f"{label}: non-finite refraction")
             print(
                 f"{label:30s} {str(plan.diffuse_active):5s} {str(plan.specular_active):5s} "
                 f"{str(plan.refraction_active):5s} "
-                f"trace={pipeline.ssrtgi_pass.trace_state.value:6s} "
-                f"gi={pipeline.ssrtgi_pass.gi_state.value:6s} "
-                f"dir={pipeline.ssrtgi_pass.direction_state.value:6s} "
-                f"spec={pipeline.ssr_pass.resource_state.value:6s} "
-                f"specvis={pipeline.ssr_pass.spec_vis_state.value:6s} "
+                f"trace={pipeline.ssrt_gi_pass.trace_state.value:6s} "
+                f"gi={pipeline.ssrt_gi_pass.gi_state.value:6s} "
+                f"dir={pipeline.ssrt_gi_pass.direction_state.value:6s} "
+                f"spec={pipeline.ssrt_reflections_pass.resource_state.value:6s} "
+                f"specvis={pipeline.ssrt_reflections_pass.spec_vis_state.value:6s} "
                 f"refr={pipeline.ssrt_refraction_pass.resource_state.value}"
             )
 
         # Repeated toggling across the whole matrix must not churn allocations.
-        full = _cfg(gi="SSRTGI", ao="SSRT", ssr=True, directional=True,
+        full = _cfg(gi=True, ao=True, reflections=True, directional=True,
                     spec_occ=True, refraction=True)
         pipeline.config = full
         pipeline.apply_config(full)
         pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=1.0)
         baseline = {
-            id(pipeline.ssrtgi_pass.raw_radiance_tex),
-            id(pipeline.ssrtgi_pass.resolved_tex),
-            id(pipeline.ssrtgi_pass.history_tex),
-            id(pipeline.ssrtgi_pass.direction_tex),
-            id(pipeline.ssr_pass.raw_ssr_tex),
-            id(pipeline.ssr_pass.spec_vis_tex),
+            id(pipeline.ssrt_gi_pass.raw_radiance_tex),
+            id(pipeline.ssrt_gi_pass.resolved_tex),
+            id(pipeline.ssrt_gi_pass.history_tex),
+            id(pipeline.ssrt_gi_pass.direction_tex),
+            id(pipeline.ssrt_reflections_pass.raw_reflections_tex),
+            id(pipeline.ssrt_reflections_pass.spec_vis_tex),
             id(pipeline.ssrt_refraction_pass.refraction_tex),
         }
         for i in range(48):
@@ -129,12 +129,12 @@ def main() -> int:
         pipeline.apply_config(full)
         pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=2.0)
         after = {
-            id(pipeline.ssrtgi_pass.raw_radiance_tex),
-            id(pipeline.ssrtgi_pass.resolved_tex),
-            id(pipeline.ssrtgi_pass.history_tex),
-            id(pipeline.ssrtgi_pass.direction_tex),
-            id(pipeline.ssr_pass.raw_ssr_tex),
-            id(pipeline.ssr_pass.spec_vis_tex),
+            id(pipeline.ssrt_gi_pass.raw_radiance_tex),
+            id(pipeline.ssrt_gi_pass.resolved_tex),
+            id(pipeline.ssrt_gi_pass.history_tex),
+            id(pipeline.ssrt_gi_pass.direction_tex),
+            id(pipeline.ssrt_reflections_pass.raw_reflections_tex),
+            id(pipeline.ssrt_reflections_pass.spec_vis_tex),
             id(pipeline.ssrt_refraction_pass.refraction_tex),
         }
         if baseline != after:
@@ -144,24 +144,24 @@ def main() -> int:
 
         # Temporal / lone reject / denoiser / ray count / resolution.
         for temporal in (True, False, True):
-            pipeline.config.ssrtgi_temporal_enabled = temporal
+            pipeline.config.ssrt_gi_temporal_enabled = temporal
             pipeline.apply_config(pipeline.config)
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=3.0)
         for lone in (True, False, True):
-            pipeline.config.ssrtgi_lone_reject_enabled = lone
+            pipeline.config.ssrt_gi_lone_reject_enabled = lone
             pipeline.apply_config(pipeline.config)
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=3.5)
         for iters in (0, 2, 4, 5):
-            pipeline.config.ssrtgi_denoise_iterations = iters
+            pipeline.config.ssrt_gi_denoise_iterations = iters
             pipeline.apply_config(pipeline.config)
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=4.0)
         for rays in (1, 2, 4, 8, 16, 32):
-            pipeline.config.ssrtgi_ray_count = rays
+            pipeline.config.ssrt_gi_ray_count = rays
             pipeline.apply_config(pipeline.config)
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=4.5)
         for scale in (0.25, 0.5, 1.0, 0.5):
-            pipeline.config.ssrtgi_resolution_scale = scale
-            pipeline.config.ssr_resolution_scale = scale
+            pipeline.config.ssrt_gi_resolution_scale = scale
+            pipeline.config.ssrt_reflections_resolution_scale = scale
             pipeline.config.ssrt_refraction_resolution_scale = scale
             pipeline.apply_config(pipeline.config)
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=5.0)
@@ -194,17 +194,17 @@ def main() -> int:
         if not pipeline._active_ssrt_plan.is_empty:
             failures.append("all-off plan is not empty")
         for key in (
-            "ssrtgi_texture",
+            "ssrt_gi_texture",
             "ssrt_refraction_texture", "ssrt_diffuse_direction_raw",
             "ssrt_specular_visibility_raw",
         ):
             if key in pipeline._graph_context.resources:
                 failures.append(f"all-off still publishes {key}")
-        # ssr_texture may hold the 1x1 black fallback (legacy publish path); it
-        # must never be a real specular target.
-        ssr_pub = pipeline._graph_context.resources.get("ssr_texture")
-        if ssr_pub is not None and ssr_pub is not pipeline.ssr_pass.black_fallback:
-            failures.append("all-off publishes a real ssr_texture")
+        # ssrt_reflections_texture may hold the 1x1 black fallback (legacy publish
+        # path); it must never be a real specular target.
+        refl_pub = pipeline._graph_context.resources.get("ssrt_reflections_texture")
+        if refl_pub is not None and refl_pub is not pipeline.ssrt_reflections_pass.black_fallback:
+            failures.append("all-off publishes a real ssrt_reflections_texture")
         print("  all-off: no SSRT dispatch, no stale publications")
 
     finally:

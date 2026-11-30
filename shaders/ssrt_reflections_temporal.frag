@@ -1,8 +1,8 @@
 #version 450 core
 // ============================================================================
-//  SSR Temporal Stabilization
+//  SSRT-Reflections Temporal Stabilization
 //
-//  Reprojects the previous frame's accumulated SSR radiance/confidence using the
+//  Reprojects the previous frame's accumulated reflection radiance/confidence using the
 //  G-buffer motion vectors, validates the history against current-frame geometry,
 //  clamps it to the current 3x3 neighbourhood, and blends with a confidence-aware
 //  exponential moving average.

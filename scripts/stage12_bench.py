@@ -33,15 +33,15 @@ def _scene() -> EntityManager:
 
 def _cfg(**kw) -> RenderConfig:
     cfg = RenderConfig()
-    cfg.gi_mode = kw.get("gi", "OFF")
-    cfg.ao_mode = kw.get("ao", "OFF")
-    cfg.ssr_enabled = kw.get("ssr", False)
+    cfg.ssrt_gi_enabled = kw.get("gi", False)
+    cfg.ssrt_ao_enabled = kw.get("ao", False)
+    cfg.ssrt_reflections_enabled = kw.get("reflections", False)
     cfg.ssrt_ao_directional = kw.get("directional", False)
     cfg.ssrt_specular_occlusion = kw.get("spec_occ", False)
     cfg.ssrt_refraction = kw.get("refraction", False)
-    cfg.ssrtgi_ray_count = 4
-    cfg.ssrtgi_denoise_iterations = 2
-    cfg.ssrtgi_resolution_scale = 0.5
+    cfg.ssrt_gi_ray_count = 4
+    cfg.ssrt_gi_denoise_iterations = 2
+    cfg.ssrt_gi_resolution_scale = 0.5
     return cfg
 
 
@@ -67,14 +67,14 @@ def main() -> int:
     # Each row: (label, base kwargs, feature kwargs)
     rows = [
         ("baseline (all off)", dict(), dict()),
-        ("GI only", dict(), dict(gi="SSRTGI")),
-        ("GI + bent direction (dirAO)", dict(gi="SSRTGI"), dict(gi="SSRTGI", ao="SSRT", directional=True)),
-        ("SSR only", dict(), dict(ssr=True)),
-        ("SSR + specular occlusion", dict(ssr=True), dict(ssr=True, spec_occ=True)),
-        ("refraction only", dict(), dict(refraction=True)),
-        ("GI + AO + SSR", dict(), dict(gi="SSRTGI", ao="SSRT", ssr=True)),
+        ("SSRT-GI only", dict(), dict(gi=True)),
+        ("SSRT-GI + bent direction (dirAO)", dict(gi=True), dict(gi=True, ao=True, directional=True)),
+        ("SSRT-Reflections only", dict(), dict(reflections=True)),
+        ("SSRT-Reflections + specular occlusion", dict(reflections=True), dict(reflections=True, spec_occ=True)),
+        ("SSRT-Refraction only", dict(), dict(refraction=True)),
+        ("SSRT-GI + SSRT-AO + Reflections", dict(), dict(gi=True, ao=True, reflections=True)),
         ("full Stage 12", dict(), dict(
-            gi="SSRTGI", ao="SSRT", ssr=True, directional=True,
+            gi=True, ao=True, reflections=True, directional=True,
             spec_occ=True, refraction=True,
         )),
     ]
@@ -96,8 +96,8 @@ def main() -> int:
     # Disable-again check: enabling then disabling must return to baseline.
     print("\nDisable-again verification (feature ON -> OFF):")
     for label, kw in (
-        ("bent direction", dict(gi="SSRTGI", ao="SSRT", directional=True)),
-        ("specular occlusion", dict(ssr=True, spec_occ=True)),
+        ("bent direction", dict(gi=True, ao=True, directional=True)),
+        ("specular occlusion", dict(reflections=True, spec_occ=True)),
         ("refraction", dict(refraction=True)),
     ):
         ctx = RenderContext.create_headless(width=1280, height=720)

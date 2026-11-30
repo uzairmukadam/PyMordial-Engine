@@ -9,7 +9,7 @@ any graphical feature — it only records what the existing renderer does.
 Use it to compare:
 
 - total CPU frame time and total GPU frame time
-- individual GPU pass times (G-buffer, AO, GI, SSR, deferred resolve, …)
+- individual GPU pass times (G-buffer, SSRT-AO, SSRT-GI, SSRT-Reflections, deferred resolve, ?)
 - the cost of enabling/disabling a feature
 - quality presets and backend variants
 - different camera workloads
@@ -20,7 +20,7 @@ Use it to compare:
 python scripts/benchmark_graphics.py --config BASELINE_LOW --view VIEW_TOP
 python scripts/benchmark_graphics.py --config HIGH --view VIEW_CLOSE --frames 240
 python scripts/benchmark_graphics.py --config BASELINE_LOW --view VIEW_TOP \
-    --set gi_mode=RMGI --set ssr_enabled=true --output build/benchmarks/rmgi.json
+    --set ssrt_gi_enabled=true --set ssrt_reflections_enabled=true --output build/benchmarks/ssrt_gi.json
 ```
 
 Run `--help` for all options.
@@ -43,7 +43,7 @@ Run `--help` for all options.
 |---|---|
 | `VIEW_TOP` | Elevated overview of the whole scene |
 | `VIEW_CLOSE` | Close geometry, high screen coverage, contact detail |
-| `VIEW_REFLECTIVE` | Emphasizes reflective surfaces / SSR coverage |
+| `VIEW_REFLECTIVE` | Emphasizes reflective surfaces / SSRT-Reflections coverage |
 | `VIEW_DEPTH` | Long depth range for GI / fog |
 | `VIEW_MOTION` | Deterministic 240-frame orbit for temporal effects |
 
@@ -57,7 +57,7 @@ explicit overrides:
 
 | Config | Base preset | Notes |
 |---|---|---|
-| `BASELINE_LOW` | `low` | GI/SSR/fog/bloom/lens/DOF/motion-blur/tess/SSDM/POM/auto-exposure off |
+| `BASELINE_LOW` | `low` | SSRT-GI/SSRT-Reflections/fog/bloom/lens/DOF/motion-blur/tess/SSDM/POM/auto-exposure off |
 | `LOW` | `low` | Preset as-is |
 | `MEDIUM` | `medium` | Preset as-is |
 | `HIGH` | `high` | Preset as-is |
@@ -93,7 +93,7 @@ reports its fallback in `active_feature_state`.
 
 ## Warmup requirements
 
-Temporal effects (TAA, SSGI/RMGI history, auto-exposure) need several frames to
+Temporal effects (TAA, SSRT-GI history, auto-exposure) need several frames to
 stabilize. The default `--warmup 60` is sufficient for the built-in views; raise
 it if you change temporal settings. Warmup frames are never included in stats.
 
@@ -110,5 +110,5 @@ it if you change temporal settings. Warmup frames are never included in stats.
 ## Why pass timings matter
 
 Total GPU time hides which pass dominates. Per-pass timings let you attribute a
-regression to a specific stage (e.g. `RC total` for RMGI, `SSR`, `AO`) and
+regression to a specific stage (e.g. `SSRT-GI`, `SSRT-Reflections`, `SSRT-AO`) and
 confirm a feature toggle actually changed the work performed.

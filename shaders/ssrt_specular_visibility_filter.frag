@@ -2,7 +2,7 @@
 // ============================================================================
 //  SSRT Specular Visibility Filter (Stage 12.3 repair)
 //
-//  The raw specular visibility produced by ssr.frag is a sparse, per-pixel
+//  The raw specular visibility produced by ssrt_reflections.frag is a sparse, per-pixel
 //  trace result: most pixels are "open" (1.0) and only pixels whose reflection
 //  ray happened to hit nearby geometry within the occlusion range carry a
 //  lower value. Multiplying that raw signal directly into the final specular
@@ -17,7 +17,7 @@
 //    * a roughness-scaled kernel so sharp mirrors keep a tight estimate while
 //      rough surfaces integrate a wider neighbourhood (their lobe is wider).
 //
-//  Input  (RGBA16F, from ssr.frag): R=visibility, G=distance, B=validity, A=roughness
+//  Input  (RGBA16F, from ssrt_reflections.frag): R=visibility, G=distance, B=validity, A=roughness
 //  Output (RGBA16F):                R=filtered visibility, G=distance, B=validity, A=roughness
 // ============================================================================
 

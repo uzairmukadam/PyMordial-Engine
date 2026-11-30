@@ -1,23 +1,23 @@
 #version 450 core
 // ============================================================================
-//  SSR Specular Compose
+//  SSRT-Reflections Specular Compose
 //
 //  Replaces the second full deferred resolve. The base deferred resolve already
-//  produced the complete lit HDR image *without* SSR (direct sun, point/spot
-//  lights, diffuse IBL, indirect diffuse/GI, and environment specular computed
-//  from the pure prefiltered environment). This pass applies ONLY the specular
-//  delta that SSR introduces, so no lighting term is recomputed and environment
-//  specular is never double-counted.
+//  produced the complete lit HDR image *without* SSRT-Reflections (direct sun,
+//  point/spot lights, diffuse IBL, indirect diffuse/GI, and environment specular
+//  computed from the pure prefiltered environment). This pass applies ONLY the
+//  specular delta that SSRT-Reflections introduces, so no lighting term is
+//  recomputed and environment specular is never double-counted.
 //
 //  The delta mirrors the deferred-resolve specular block exactly:
 //
 //      env      = prefiltered environment radiance along R
-//      newEnv   = max(mix(env, ssr_rgb, a), env * (1 - a * 0.70))
+//      newEnv   = max(mix(env, refl_rgb, a), env * (1 - a * 0.70))
 //      delta    = (newEnv - env) * (F_env * brdf.x + brdf.y) * spec_ao * energy_comp
 //      composed = base_hdr + delta
 //
-//  When SSR misses (a == 0) newEnv == env, so delta == 0 and the base HDR
-//  environment reflection is preserved untouched.
+//  When the reflection trace misses (a == 0) newEnv == env, so delta == 0 and
+//  the base HDR environment reflection is preserved untouched.
 // ============================================================================
 
 in vec2 v_UV;
@@ -101,7 +101,7 @@ void main() {
     float max_env_lod = float(max(textureQueryLevels(u_EnvironmentMap) - 1, 0));
     vec3 env_radiance = textureLod(u_EnvironmentMap, env_uv, roughness * max_env_lod).rgb;
 
-    // SSR blend (identical to the deferred resolve).
+    // SSRT-Reflections blend (identical to the deferred resolve).
     vec4 ssr_sample = texture(u_SSRTexture, v_UV);
     if (isnan(ssr_sample.r) || isnan(ssr_sample.g) || isnan(ssr_sample.b) ||
         isinf(ssr_sample.r) || isinf(ssr_sample.g) || isinf(ssr_sample.b) ||

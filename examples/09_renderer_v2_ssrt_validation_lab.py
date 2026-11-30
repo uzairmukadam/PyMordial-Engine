@@ -186,7 +186,7 @@ def build_ao_area(app) -> None:
     """Neutral contact configurations at several gap scales.
 
     Validates: AO over-darkening, contact detection, gap-scale response, and
-    stability of local visibility. Compare AO OFF / SSAO / GTAO here.
+    stability of local visibility. Compare SSRT-AO OFF / ON here.
     """
     cx, cz = 0.0, -16.0
     _box(app, (cx, 0.02, cz), (15.0, 0.04, 15.0), MATERIALS["neutral"])
@@ -464,8 +464,9 @@ class SSRTValidationOverlay(ProjectModule):
             name = CAMERA_PRESETS[self.preset_index][0]
             cfg = app.pipeline.config
             self.status_label.text = (
-                f"Preset: {name} | GI: {cfg.gi_mode} | AO: {cfg.ao_mode} | "
-                f"SSR: {'ON' if cfg.ssr_enabled else 'OFF'}"
+                f"Preset: {name} | GI: {'SSRT-GI' if cfg.ssrt_gi_enabled else 'OFF'} | "
+                f"AO: {'SSRT-AO' if cfg.ssrt_ao_enabled else 'OFF'} | "
+                f"SSRT-Reflections: {'ON' if cfg.ssrt_reflections_enabled else 'OFF'}"
             )
         if self.help_label is not None:
             self.help_label.visible = self.show_help
@@ -492,7 +493,7 @@ class SSRTValidationOverlay(ProjectModule):
         cam.fov = fov
         cam.mark_dirty()
         # Camera cut: drop stale GI temporal history so the new view converges.
-        for pass_name in ("ssgi_pass", "rmgi_pass", "ssrtgi_pass"):
+        for pass_name in ("ssrt_gi_pass",):
             gi_pass = getattr(app.pipeline, pass_name, None)
             if gi_pass is not None and hasattr(gi_pass, "invalidate_history"):
                 gi_pass.invalidate_history()

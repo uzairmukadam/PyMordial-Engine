@@ -30,7 +30,7 @@ class TestCliParsing:
     def test_defaults(self, cap):
         args = cap.build_parser().parse_args([])
         assert args.resolution == (1920, 1080)
-        assert args.methods == ["OFF", "SSGI", "RMGI", "SSRTGI"]
+        assert args.methods == ["OFF", "SSRTGI"]
         assert args.ssrtgi_quality == ["MEDIUM", "HIGH", "CINEMATIC"]
         assert args.ao == "OFF"
         assert args.motion_state == "paused"
@@ -70,7 +70,6 @@ class TestNaming:
 
     def test_method_slug(self, cap):
         assert cap.method_slug("OFF", None) == "off"
-        assert cap.method_slug("SSGI", None) == "ssgi"
         assert cap.method_slug("SSRTGI", "HIGH") == "ssrtgi_high"
 
 
@@ -85,17 +84,15 @@ class TestMethodVariants:
         assert ("SSRTGI", "HIGH") in variants
         assert len(variants) == 3
 
-    def test_legacy_methods_single(self, cap):
-        args = cap.build_parser().parse_args(["--methods", "SSGI,RMGI"])
+    def test_off_method_single(self, cap):
+        args = cap.build_parser().parse_args(["--methods", "OFF"])
         variants = cap._method_variants(args)
-        assert variants == [("SSGI", None), ("RMGI", None)]
+        assert variants == [("OFF", None)]
 
 
 class TestDebugViews:
     def test_debug_view_mapping(self, cap):
         # Verified enum values from engine/debug/engine_tweaks.py.
-        assert cap.DEBUG_VIEWS["SSGI"] == 8
-        assert cap.DEBUG_VIEWS["RMGI"] == 13
         assert cap.DEBUG_VIEWS["SSRTGI"] == 24
         assert cap.DEBUG_VIEWS["GI_TOTAL"] == 10
 

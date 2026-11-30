@@ -15,19 +15,17 @@ layout (binding = 3) uniform sampler2D u_ShadowAtlas;
 layout (binding = 9) uniform sampler2DShadow u_ShadowAtlasCmp;
 
 // Phase 5 Advanced Inputs
-layout (binding = 4) uniform sampler2D u_AOTexture;            // GTAO / SSAO
-layout (binding = 5) uniform sampler2D u_SSGITexture;          // Screen-Space Global Illumination
+layout (binding = 4) uniform sampler2D u_AOTexture;            // SSRT-AO
 layout (binding = 6) uniform sampler2D u_BRDFLUT;              // Split-sum 2D BRDF LUT
 layout (binding = 7) uniform sampler2D u_EnvironmentMap;       // Prefiltered HDR Environment Map
-layout (binding = 8) uniform sampler2D u_SSRTexture;           // Screen-Space Reflections
+layout (binding = 8) uniform sampler2D u_SSRTexture;           // SSRT-Reflections
 layout (binding = 12) uniform sampler2D u_SpotShadowAtlas;     // 2x2 Spot Light Perspective Shadow Depth Atlas
 // Hardware depth-compare view of the spot atlas (see u_ShadowAtlasCmp).
 layout (binding = 16) uniform sampler2DShadow u_SpotShadowAtlasCmp;
 layout (binding = 13) uniform sampler2D u_IrradianceMap;       // Diffuse environment irradiance
-layout (binding = 15) uniform sampler2D u_RMGITexture;           // Ray-Marched Global Illumination (RMGI)
-// Adaptive Multi-Range Global Illumination (SSRTGI). Bound to unit 19.
+// Adaptive Multi-Range Global Illumination (SSRT-GI). Bound to unit 19.
 layout (binding = 19) uniform sampler2D u_SSRTGITexture;
-// SSRTGI diagnostics: raw trace radiance (half-res) and aux (hit dist/range/conf).
+// SSRT-GI diagnostics: raw trace radiance (half-res) and aux (hit dist/range/conf).
 layout (binding = 20) uniform sampler2D u_SSRTGIRawTexture;
 layout (binding = 21) uniform sampler2D u_SSRTGIAuxTexture;
 // Shared local-diffuse visibility (Stage 3), trace-res R16F. Bound to unit 22.
@@ -90,7 +88,7 @@ layout (std430, binding = 3) buffer LightBuffer {
 
 // Configurable quality & feature uniforms
 uniform int u_CascadeCount = 4;  // 1 to 4
-uniform int u_GBufferDebug = 0;  // 0=Off, 1=Albedo, 2=Normals, 3=Material, 4=Depth, 5=ShadowAtlas, 6=ShadowMask, 8=SSGI, 10=IndirectDiffuse, 12=SpotLights, 13=RMGI, 14=CascadeIndex, 15=CascadeCoverage
+uniform int u_GBufferDebug = 0;  // 0=Off, 1=Albedo, 2=Normals, 3=Material, 4=Depth, 5=ShadowAtlas, 6=ShadowMask, 10=IndirectDiffuse, 12=SpotLights, 14=CascadeIndex, 15=CascadeCoverage
 
 // Hard-shadow parametrization
 uniform float u_ShadowBias = 0.0015;   // Base world-space shadow depth bias (meters)
@@ -139,10 +137,10 @@ uniform vec4 u_CascadeAtlasRect[4] = vec4[4](
 
 // Phase 5 Toggles & Settings
 uniform int u_AOEnabled = 1;
-uniform int u_GIEnabled = 4;     // 0=Off/IBL, 1=SSGI, 4=Ray-Marched Global Illumination (RMGI)
+uniform int u_GIEnabled = 1;     // 0=Off/IBL, 1=SSRT-GI
 uniform int u_IBLEnabled = 1;
-uniform int u_SSREnabled = 1;
-// Stage 12.2: directional SSRT AO (0 = scalar AO, 1 = bent-direction ambient).
+uniform int u_SSREnabled = 1;    // SSRT-Reflections contribution
+// Stage 12.2: directional SSRT-AO (0 = scalar AO, 1 = bent-direction ambient).
 uniform int u_SSRTDirectionalAO = 0;
 uniform float u_SSRTDirectionalStrength = 0.5;
 // Stage 12.3: SSRT specular occlusion (0 = off, 1 = suppress by specular visibility).
@@ -316,10 +314,10 @@ void main() {
     float metallic = normal_metal.b;
     float ao = normal_metal.a;
 
-    // Multiply by screen-space GTAO/SSAO if enabled
+    // Multiply by screen-space SSRT-AO if enabled
     if (u_AOEnabled == 1) {
-        float gtao = texture(u_AOTexture, v_UV).r;
-        ao *= gtao;
+        float ssrt_ao = texture(u_AOTexture, v_UV).r;
+        ao *= ssrt_ao;
     }
 
     if (u_GBufferDebug == 1) {
@@ -529,72 +527,43 @@ void main() {
         return;
     }
 
-    // Global Illumination (SSGI vs RMGI)
+    // Global Illumination (SSRT-GI)
     vec3 indirect_diffuse = vec3(0.0);
-    vec4 ssgi_sample = vec4(0.0);
-    vec4 rmgi_sample = vec4(0.0);
     vec4 ssrtgi_sample = vec4(0.0);
 
-    if (u_GIEnabled == 5) {
-        // Adaptive Multi-Range Global Illumination (SSRTGI)
+    if (u_GIEnabled == 1) {
+        // Adaptive Multi-Range Global Illumination (SSRT-GI)
         ssrtgi_sample = texture(u_SSRTGITexture, v_UV);
         if (isnan(ssrtgi_sample.r) || isnan(ssrtgi_sample.g) || isnan(ssrtgi_sample.b) ||
             isinf(ssrtgi_sample.r) || isinf(ssrtgi_sample.g) || isinf(ssrtgi_sample.b)) {
             ssrtgi_sample = vec4(0.0);
         }
-        // SSRTGI raw is a cosine-weighted mean of incoming radiance Li, i.e.
+        // SSRT-GI raw is a cosine-weighted mean of incoming radiance Li, i.e.
         // irradiance/PI. Cosine-weighted sampling already cancels the cos/pdf
         // term, so the receiver's Lambertian response is just albedo (NOT
         // albedo/PI — that would apply 1/PI twice). Convention B: raw stores
         // pre-BRDF incoming radiance; the receiver BRDF is applied here once.
         vec3 ssrtgi_diffuse = clamp(ssrtgi_sample.rgb, vec3(0.0), vec3(30.0)) * albedo * (1.0 - metallic);
         indirect_diffuse += ssrtgi_diffuse;
-    } else if (u_GIEnabled == 4) {
-        // Ray-Marched Global Illumination (RMGI)
-        rmgi_sample = texture(u_RMGITexture, v_UV);
-        if (isnan(rmgi_sample.r) || isnan(rmgi_sample.g) || isnan(rmgi_sample.b) ||
-            isinf(rmgi_sample.r) || isinf(rmgi_sample.g) || isinf(rmgi_sample.b)) {
-            rmgi_sample = vec4(0.0);
-        }
-        // RMGI publishes incident diffuse irradiance, so the
-        // receiver's Lambertian BRDF (albedo / PI) is applied exactly once here.
-        vec3 rmgi_diffuse = clamp(rmgi_sample.rgb, vec3(0.0), vec3(30.0)) * (albedo / PI) * (1.0 - metallic);
-        indirect_diffuse += rmgi_diffuse;
-    } else if (u_GIEnabled == 1 || u_GIEnabled == 2 || u_GIEnabled == 3) {
-        // SSGI (Screen-Space Near-Field Indirect Diffuse Bounce & Contact Color Bleed)
-        ssgi_sample = texture(u_SSGITexture, v_UV);
-        if (isnan(ssgi_sample.r) || isnan(ssgi_sample.g) || isnan(ssgi_sample.b) ||
-            isinf(ssgi_sample.r) || isinf(ssgi_sample.g) || isinf(ssgi_sample.b) ||
-            isnan(ssgi_sample.a) || isinf(ssgi_sample.a)) {
-            ssgi_sample = vec4(0.0);
-        }
-        vec3 ssgi_diffuse = clamp(ssgi_sample.rgb, vec3(0.0), vec3(30.0)) * albedo * (1.0 - metallic);
-        indirect_diffuse += ssgi_diffuse;
     }
 
-    if (u_GBufferDebug == 8) {
-        out_HDRColor = vec4(ssgi_sample.rgb, 1.0);
-        return;
-    } else if (u_GBufferDebug == 10) {
+    if (u_GBufferDebug == 10) {
         out_HDRColor = vec4(indirect_diffuse, 1.0);
-        return;
-    } else if (u_GBufferDebug == 13) {
-        out_HDRColor = vec4(rmgi_sample.rgb, 1.0);
         return;
     } else if (u_GBufferDebug == 24) {
         out_HDRColor = vec4(ssrtgi_sample.rgb, 1.0);
         return;
     } else if (u_GBufferDebug == 25) {
-        // SSRTGI raw trace radiance (before temporal/spatial reconstruction).
+        // SSRT-GI raw trace radiance (before temporal/spatial reconstruction).
         out_HDRColor = vec4(texture(u_SSRTGIRawTexture, v_UV).rgb, 1.0);
         return;
     } else if (u_GBufferDebug == 26) {
-        // SSRTGI confidence (grayscale).
+        // SSRT-GI confidence (grayscale).
         float c = texture(u_SSRTGIRawTexture, v_UV).a;
         out_HDRColor = vec4(vec3(c), 1.0);
         return;
     } else if (u_GBufferDebug == 27) {
-        // SSRTGI hit range: black=miss, red=near, green=mid, blue=far.
+        // SSRT-GI hit range: black=miss, red=near, green=mid, blue=far.
         float rc = texture(u_SSRTGIAuxTexture, v_UV).g;
         vec3 col = vec3(0.0);
         if (rc > 0.5 && rc < 1.5) col = vec3(1.0, 0.0, 0.0);
@@ -603,12 +572,12 @@ void main() {
         out_HDRColor = vec4(col, 1.0);
         return;
     } else if (u_GBufferDebug == 28) {
-        // SSRTGI hit distance (normalized by 40 m).
+        // SSRT-GI hit distance (normalized by 40 m).
         float d = texture(u_SSRTGIAuxTexture, v_UV).r;
         out_HDRColor = vec4(vec3(clamp(d / 40.0, 0.0, 1.0)), 1.0);
         return;
     } else if (u_GBufferDebug == 29) {
-        // SSRTGI validity: green=valid hit, blue=miss, red=background.
+        // SSRT-GI validity: green=valid hit, blue=miss, red=background.
         float rc = texture(u_SSRTGIAuxTexture, v_UV).g;
         float c = texture(u_SSRTGIRawTexture, v_UV).a;
         vec3 col = vec3(0.0);
@@ -755,7 +724,7 @@ void main() {
     // actually open. AO remains an occlusion signal; this only reorients the
     // existing environment integration point.
     //
-    // Bent-direction data layout (ssrtgi_trace.comp, RGBA16F, trace-res):
+    // Bent-direction data layout (ssrt_diffuse_trace.comp, RGBA16F, trace-res):
     //   RG = octahedral-encoded VIEW-space bent direction
     //   B  = direction support/confidence in [0,1] (0 = fallback to normal)
     //   A  = 1.0 validity marker

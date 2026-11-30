@@ -27,7 +27,7 @@ class BenchmarkOverlay(ProjectModule):
         self._fps_max = 0.0
         self._sample_count = 0
         self._display_elapsed = 0.0
-        self._gpu_mode = "SSGI"
+        self._gpu_mode = "SSRT-GI"
 
     def on_attach(self, app) -> None:
         app.input_manager.bind_action(
@@ -44,17 +44,17 @@ class BenchmarkOverlay(ProjectModule):
         self.fps_label = panel.add_child(
             UILabel("FPS: waiting for samples", x=18.0, y=52.0, w=474.0, h=26.0, font_size=16)
         )
-        self.mode_label = panel.add_child(UILabel("GI: SSGI | SSR: ON", x=18.0, y=86.0, w=474.0, h=26.0, font_size=15))
+        self.mode_label = panel.add_child(UILabel("GI: SSRT-GI | Reflections: ON", x=18.0, y=86.0, w=474.0, h=26.0, font_size=15))
         app.ui.set_screen(screen)
 
     def on_update(self, app, dt: float) -> None:
         if app.input_manager.is_action_pressed("benchmark_next_gi"):
-            modes = ("OFF", "SSGI", "RMGI")
+            modes = ("OFF", "SSRT-GI")
             self._gpu_mode = modes[(modes.index(self._gpu_mode) + 1) % len(modes)]
-            app.pipeline.config.gi_mode = self._gpu_mode
+            app.pipeline.config.ssrt_gi_enabled = self._gpu_mode != "OFF"
             app.pipeline.apply_config(app.pipeline.config)
         if app.input_manager.is_action_pressed("benchmark_toggle_ssr"):
-            app.pipeline.config.ssr_enabled = not app.pipeline.config.ssr_enabled
+            app.pipeline.config.ssrt_reflections_enabled = not app.pipeline.config.ssrt_reflections_enabled
             app.pipeline.apply_config(app.pipeline.config)
 
         if dt > 1e-6:
@@ -75,33 +75,33 @@ class BenchmarkOverlay(ProjectModule):
             )
         if self.mode_label is not None:
             self.mode_label.text = (
-                f"GI: {self._gpu_mode} [1-3 / RB] | SSR: {'ON' if app.pipeline.config.ssr_enabled else 'OFF'} [4 / Y] "
+                f"GI: {self._gpu_mode} [1-2 / RB] | Reflections: {'ON' if app.pipeline.config.ssrt_reflections_enabled else 'OFF'} [4 / Y] "
                 f"| Entities: {self.entity_count} | Frames: {app.engine_loop.total_frames}"
             )
 
     def on_event(self, app, event: pygame.event.Event) -> bool:
         if event.type != pygame.KEYDOWN:
             return False
-        if event.key in (pygame.K_1, pygame.K_2, pygame.K_3):
-            modes = {pygame.K_1: "OFF", pygame.K_2: "SSGI", pygame.K_3: "RMGI"}
+        if event.key in (pygame.K_1, pygame.K_2):
+            modes = {pygame.K_1: "OFF", pygame.K_2: "SSRT-GI"}
             self._gpu_mode = modes[event.key]
             config = app.pipeline.config
-            config.gi_mode = self._gpu_mode
+            config.ssrt_gi_enabled = self._gpu_mode != "OFF"
             app.pipeline.apply_config(config)
             return True
         if event.key == pygame.K_4:
             config = app.pipeline.config
-            config.ssr_enabled = not config.ssr_enabled
+            config.ssrt_reflections_enabled = not config.ssrt_reflections_enabled
             app.pipeline.apply_config(config)
             return True
         return False
 
 
 def build_scene(app, entity_count: int) -> None:
-    app.pipeline.config.gi_mode = "SSGI"
-    app.pipeline.config.ao_mode = "GTAO"
-    app.pipeline.config.ssr_enabled = True
-    app.pipeline.config.ssr_resolution_scale = 1.0
+    app.pipeline.config.ssrt_gi_enabled = True
+    app.pipeline.config.ssrt_ao_enabled = True
+    app.pipeline.config.ssrt_reflections_enabled = True
+    app.pipeline.config.ssrt_reflections_resolution_scale = 1.0
     app.pipeline.config.volumetric_fog_enabled = False
     app.pipeline.apply_config(app.pipeline.config)
 

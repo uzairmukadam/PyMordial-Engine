@@ -51,7 +51,6 @@ from engine.debug import (  # noqa: E402
     SystemMonitor,
 )
 from engine.gfx import (  # noqa: E402
-    GIMode,
     GraphicsQuality,
     LoadingScreen,
     RenderContext,
@@ -312,21 +311,21 @@ def main() -> None:
         "--gbuffer-debug",
         type=int,
         default=0,
-        help="G-Buffer / Shadow / GI debug mode (0=Off, 1=Albedo, 2=Normals, 3=Material, 4=Depth, 5=Atlas, 6=ShadowMask, 7=AO, 8=SSGI, 10=GI_Total, 12=SpotLights, 13=RMGI)",
+        help="G-Buffer / Shadow / GI debug mode (0=Off, 1=Albedo, 2=Normals, 3=Material, 4=Depth, 5=Atlas, 6=ShadowMask, 7=AO, 10=GI_Total, 12=SpotLights, 24=SSRT_GI)",
     )
     parser.add_argument(
         "--ao-mode",
         type=str,
         default="",
-        choices=["", "off", "ssao", "gtao"],
-        help="AO mode override (off, ssao, gtao)",
+        choices=["", "off", "ssrt"],
+        help="AO mode override (off, ssrt)",
     )
     parser.add_argument(
         "--gi-mode",
         type=str,
         default="",
-        choices=["", "off", "ibl", "ssgi", "RMGI"],
-        help="GI mode override (off, ibl, ssgi, RMGI)",
+        choices=["", "off", "ibl", "ssrt"],
+        help="GI mode override (off, ibl, ssrt)",
     )
     parser.add_argument(
         "--aa-mode",
@@ -340,7 +339,7 @@ def main() -> None:
         dest="all_effects",
         action="store_true",
         default=True,
-        help="Enable secondary graphics effects (GTAO, SSGI, SSR, IBL, TAA, point lights). Default is True.",
+        help="Enable secondary graphics effects (SSRT-AO, SSRT-GI, SSRT-Reflections, IBL, TAA, point lights). Default is True.",
     )
     parser.add_argument(
         "--no-all-effects",
@@ -440,17 +439,17 @@ def main() -> None:
     # Default to False (disabled) unless explicitly requested via --show-physics-colliders
     engine_tweaks.show_physics_colliders = args.show_physics_colliders
     if not args.all_effects:
-        engine_tweaks.ao_mode = "OFF"
-        engine_tweaks.gi_mode = GIMode.OFF
+        engine_tweaks.ssrt_ao_enabled = False
+        engine_tweaks.ssrt_gi_enabled = False
         engine_tweaks.ibl_enabled = False
-        engine_tweaks.ssr_enabled = False
+        engine_tweaks.ssrt_reflections_enabled = False
         engine_tweaks.aa_mode = "OFF"
         engine_tweaks.taa_enabled = False
         engine_tweaks.point_lights_enabled = False
     if args.ao_mode:
-        engine_tweaks.ao_mode = args.ao_mode.upper()
+        engine_tweaks.ssrt_ao_enabled = args.ao_mode.upper() == "SSRT"
     if args.gi_mode:
-        engine_tweaks.gi_mode = args.gi_mode.upper()
+        engine_tweaks.ssrt_gi_enabled = args.gi_mode.upper() == "SSRT"
     if args.aa_mode:
         engine_tweaks.aa_mode = args.aa_mode.upper()
         engine_tweaks.taa_enabled = args.aa_mode.upper() == "TAA"
@@ -491,10 +490,10 @@ def main() -> None:
         engine_tweaks.shadow_bias = cfg.shadow_bias
         engine_tweaks.shadow_distance = cfg.shadow_distance
         engine_tweaks.csm_cascades = cfg.csm_cascades
-        engine_tweaks.ao_mode = cfg.ao_mode
-        engine_tweaks.gi_mode = cfg.gi_mode
+        engine_tweaks.ssrt_ao_enabled = cfg.ssrt_ao_enabled
+        engine_tweaks.ssrt_gi_enabled = cfg.ssrt_gi_enabled
         engine_tweaks.ibl_enabled = cfg.ibl_enabled
-        engine_tweaks.ssr_enabled = cfg.ssr_enabled
+        engine_tweaks.ssrt_reflections_enabled = cfg.ssrt_reflections_enabled
         engine_tweaks.aa_mode = cfg.aa_mode
         engine_tweaks.taa_enabled = cfg.taa_enabled
         engine_tweaks.point_lights_enabled = cfg.clustered_lights_enabled
@@ -1593,19 +1592,19 @@ def main() -> None:
         pipeline.config.debug_gbuffer = int(engine_tweaks.gbuffer_debug)
         pipeline.config.exposure = engine_tweaks.exposure
         pipeline.config.sun_intensity = engine_tweaks.sun_lux
-        pipeline.config.ao_mode = engine_tweaks.ao_mode
+        pipeline.config.ssrt_ao_enabled = engine_tweaks.ssrt_ao_enabled
         pipeline.config.ao_intensity = engine_tweaks.ao_intensity
         pipeline.config.ao_radius = engine_tweaks.ao_radius
-        pipeline.config.gi_mode = engine_tweaks.gi_mode
-        pipeline.config.ssgi_steps = engine_tweaks.ssgi_steps
-        pipeline.config.ssgi_rays = engine_tweaks.ssgi_rays
-        pipeline.config.ssgi_thickness = engine_tweaks.ssgi_thickness
-        pipeline.config.ssgi_ray_distance = engine_tweaks.ssgi_ray_distance
-        pipeline.config.ssgi_intensity = engine_tweaks.ssgi_intensity
+        pipeline.config.ssrt_gi_enabled = engine_tweaks.ssrt_gi_enabled
+        pipeline.config.ssrt_gi_steps = engine_tweaks.ssrt_gi_steps
+        pipeline.config.ssrt_gi_rays = engine_tweaks.ssrt_gi_rays
+        pipeline.config.ssrt_gi_thickness = engine_tweaks.ssrt_gi_thickness
+        pipeline.config.ssrt_gi_ray_distance = engine_tweaks.ssrt_gi_ray_distance
+        pipeline.config.ssrt_gi_intensity = engine_tweaks.ssrt_gi_intensity
         pipeline.config.ibl_enabled = engine_tweaks.ibl_enabled
-        pipeline.config.ssr_enabled = engine_tweaks.ssr_enabled
-        pipeline.config.ssr_steps = engine_tweaks.ssr_steps
-        pipeline.config.ssr_thickness = engine_tweaks.ssr_thickness
+        pipeline.config.ssrt_reflections_enabled = engine_tweaks.ssrt_reflections_enabled
+        pipeline.config.ssrt_reflections_steps = engine_tweaks.ssrt_reflections_steps
+        pipeline.config.ssrt_reflections_thickness = engine_tweaks.ssrt_reflections_thickness
         pipeline.config.aa_mode = getattr(engine_tweaks, "aa_mode", "OFF")
         pipeline.config.taa_enabled = False
         pipeline.config.clustered_lights_enabled = engine_tweaks.point_lights_enabled
@@ -1857,11 +1856,11 @@ def main() -> None:
         print(
             f" Shadows:             Hard ({engine_tweaks.shadow_resolution}x{engine_tweaks.shadow_resolution}) | Cascades: {engine_tweaks.csm_cascades} | Ends: {[round(d) for d in engine_tweaks.csm_cascade_distances]}"
         )
-        print(f" Ambient Occlusion:   {engine_tweaks.ao_mode}")
-        print(f" Global Illumination: {engine_tweaks.gi_mode}")
+        print(f" Ambient Occlusion:   {'SSRT-AO' if engine_tweaks.ssrt_ao_enabled else 'OFF'}")
+        print(f" Global Illumination: {'SSRT-GI' if engine_tweaks.ssrt_gi_enabled else 'OFF'}")
         print(f" Anti-Aliasing:       {engine_tweaks.aa_mode}")
         print(
-            f" SSR / IBL:           SSR={'ON' if engine_tweaks.ssr_enabled else 'OFF'} | IBL={'ON' if engine_tweaks.ibl_enabled else 'OFF'}"
+            f" SSRT-Reflections/IBL: Reflections={'ON' if engine_tweaks.ssrt_reflections_enabled else 'OFF'} | IBL={'ON' if engine_tweaks.ibl_enabled else 'OFF'}"
         )
         print(
             f" Clustered Lights:    8 Dynamic Orbiting Lanterns ({'ON' if engine_tweaks.point_lights_enabled else 'OFF'})"

@@ -12,7 +12,7 @@ Usage::
     python scripts/benchmark_graphics.py --config BASELINE_LOW --view VIEW_TOP
     python scripts/benchmark_graphics.py --config HIGH --view VIEW_CLOSE --frames 240
     python scripts/benchmark_graphics.py --config BASELINE_LOW --view VIEW_TOP \
-        --set gi_mode=OFF --set ssr_enabled=false --output results/top.json
+        --set ssrt_gi_enabled=false --set ssrt_reflections_enabled=false --output results/top.json
 
 See ``docs/guides/BENCHMARKING.md`` for the full reference.
 """
@@ -68,8 +68,8 @@ CONFIG_PRESETS: dict[str, dict[str, Any]] = {
     "BASELINE_LOW": {
         "base": "low",
         "overrides": {
-            "gi_mode": "OFF",
-            "ssr_enabled": False,
+            "ssrt_gi_enabled": False,
+            "ssrt_reflections_enabled": False,
             "volumetric_fog_enabled": False,
             "bloom_enabled": False,
             "lens_flare_enabled": False,

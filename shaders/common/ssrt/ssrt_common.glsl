@@ -3,7 +3,7 @@
 //
 //  Generic, effect-agnostic helpers shared by every screen-space ray tracer
 //  (GI, reflections, AO, refraction). These were extracted
-//  verbatim from the SSRTGI trace shader so the current behaviour is preserved
+//  verbatim from the SSRT-GI trace shader so the current behaviour is preserved
 //  exactly; they contain no GI-specific logic.
 //
 //  Effect-specific ray generation (e.g. cosine hemisphere sampling for diffuse

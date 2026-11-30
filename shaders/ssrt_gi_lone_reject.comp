@@ -1,6 +1,6 @@
 #version 430 core
 // ============================================================================
-//  SSRTGI — Lone-Sample Rejection (Stage 10, corrected)
+//  SSRT-GI — Lone-Sample Rejection (Stage 10, corrected)
 //
 //  Runs at FULL resolution on the reconstructed GI, BEFORE the spatial
 //  denoiser. It DELETES isolated SSRT samples that have no supporting SSRT
@@ -9,7 +9,7 @@
 //  SSRT SAMPLE VALIDITY
 //  --------------------
 //  The authoritative validity signal is the trace-resolution support texture
-//  (`u_SupportTexture`, R16F) written by ssrtgi_trace.comp as
+//  (`u_SupportTexture`, R16F) written by ssrt_diffuse_trace.comp as
 //  `hits / rayCount`. A pixel is a real SSRT sample only when support > 0.
 //  Geometry alone is NOT evidence: on a flat wall every neighbour shares
 //  depth/normal/surface ID while only some of them actually contain a ray hit.

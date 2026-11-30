@@ -34,9 +34,9 @@ from engine.gfx.ssrt_plan import (
 
 def _cfg(**kw) -> RenderConfig:
     cfg = RenderConfig()
-    cfg.gi_mode = kw.get("gi", "OFF")
-    cfg.ao_mode = kw.get("ao", "OFF")
-    cfg.ssr_enabled = kw.get("ssr", False)
+    cfg.ssrt_gi_enabled = (kw.get("gi", "OFF") == "SSRT-GI")
+    cfg.ssrt_ao_enabled = (kw.get("ao", "OFF") == "SSRT-AO")
+    cfg.ssrt_reflections_enabled = kw.get("ssr", False)
     cfg.ssrt_specular_occlusion = kw.get("spec_occ", False)
     cfg.ssrt_refraction = kw.get("refraction", False)
     cfg.ssrt_ao_directional = kw.get("directional", False)
@@ -50,23 +50,23 @@ def _cfg(**kw) -> RenderConfig:
 
 class TestBentDirectionPlan:
     def test_directional_ao_is_independent_consumer(self):
-        plan = resolve_ssrt_plan(_cfg(ao="GTAO", directional=True))
+        plan = resolve_ssrt_plan(_cfg(ao="OFF", directional=True))
         assert CONSUMER_DIRECTIONAL_AO in plan.consumers
         assert plan.has(SSRTCapability.DIFFUSE_TRACE)
         assert plan.has(SSRTCapability.DIFFUSE_DIRECTION)
         assert plan.needs_direction
 
     def test_directional_ao_does_not_request_radiance(self):
-        plan = resolve_ssrt_plan(_cfg(ao="GTAO", directional=True))
+        plan = resolve_ssrt_plan(_cfg(ao="OFF", directional=True))
         assert not plan.has(SSRTCapability.DIFFUSE_RADIANCE)
 
     def test_direction_off_requests_nothing(self):
-        plan = resolve_ssrt_plan(_cfg(ao="GTAO", directional=False))
+        plan = resolve_ssrt_plan(_cfg(ao="OFF", directional=False))
         assert not plan.needs_direction
         assert plan.is_empty
 
     def test_direction_implies_single_trace(self):
-        plan = resolve_ssrt_plan(_cfg(ao="SSRT", directional=True))
+        plan = resolve_ssrt_plan(_cfg(ao="SSRT-AO", directional=True))
         # Direction reuses the shared trace; it never adds a second one.
         assert plan.has(SSRTCapability.DIFFUSE_TRACE)
         assert plan.has(SSRTCapability.DIFFUSE_DIRECTION)
@@ -74,20 +74,20 @@ class TestBentDirectionPlan:
     def test_direction_requests_trace_capability(self):
         # The pipeline gates the shared trace on DIFFUSE_TRACE, so a
         # direction-only plan must carry it or the trace never runs.
-        plan = resolve_ssrt_plan(_cfg(ao="GTAO", directional=True))
+        plan = resolve_ssrt_plan(_cfg(ao="OFF", directional=True))
         assert plan.has(SSRTCapability.DIFFUSE_TRACE)
 
 
 class TestBentDirectionEncoding:
     def test_direction_texture_is_octahedral_rgba(self):
-        src = load_shader("ssrtgi_trace.comp")
+        src = load_shader("ssrt_diffuse_trace.comp")
         # RG = octahedral view-space direction, B = support, A = 1.
         assert "OctahedralEncode" in src
 
     def test_direction_raises_ray_count(self):
         """A directional statistic needs more than one ray to be meaningful."""
         src = inspect.getsource(
-            __import__("engine.gfx.passes.ssrtgi_pass", fromlist=["SSRTGIPass"])
+            __import__("engine.gfx.passes.ssrt_gi_pass", fromlist=["SSRTGIPass"])
         )
         assert "if direction_requested:" in src
         assert "ray_count = max(ray_count, 8)" in src
@@ -115,13 +115,13 @@ class TestBentDirectionEncoding:
 
 class TestSpecularVisibilityChannels:
     def test_producer_writes_rgba(self):
-        src = load_shader("ssr.frag")
+        src = load_shader("ssrt_reflections.frag")
         assert "layout (location = 1) out vec4 out_SpecularVisibility;" in src
         # R=visibility, G=distance, B=validity, A=roughness.
         assert "out_SpecularVisibility = vec4(1.0, 0.0, 0.0, 0.0);" in src
 
     def test_miss_is_open_not_occluded(self):
-        src = load_shader("ssr.frag")
+        src = load_shader("ssrt_reflections.frag")
         # A miss must default to fully open (1.0) with zero validity, so it can
         # never darken the frame.
         assert "out_SpecularVisibility = vec4(1.0, 0.0, 0.0, 0.0);" in src
@@ -163,10 +163,10 @@ class TestSpecularVisibilityLifecycle:
         pipeline = RenderPipeline(render_ctx, config=_cfg(ssr=True, spec_occ=True))
         try:
             pipeline.apply_config(pipeline.config)
-            assert pipeline.ssr_pass.spec_vis_state is SSRTResourceState.ACTIVE
-            assert pipeline.ssr_pass.spec_vis_filtered_tex is not None
-            assert pipeline.ssr_pass.spec_vis_filtered_tex.components == 4
-            assert pipeline.ssr_pass.spec_dir_tex is not None
+            assert pipeline.ssrt_reflections_pass.spec_vis_state is SSRTResourceState.ACTIVE
+            assert pipeline.ssrt_reflections_pass.spec_vis_filtered_tex is not None
+            assert pipeline.ssrt_reflections_pass.spec_vis_filtered_tex.components == 4
+            assert pipeline.ssrt_reflections_pass.spec_dir_tex is not None
         finally:
             pipeline.destroy()
 
@@ -182,7 +182,7 @@ class TestSpecularVisibilityLifecycle:
                 pipeline.render_frame(
                     ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.016 * (i + 1)
                 )
-            tex = pipeline.ssr_pass.spec_vis_filtered_tex
+            tex = pipeline.ssrt_reflections_pass.spec_vis_filtered_tex
             arr = np.frombuffer(tex.read(), dtype=np.float16).reshape(
                 tex.size[1], tex.size[0], tex.components
             ).astype(np.float32)
@@ -319,9 +319,9 @@ class TestDebugViews:
             "SSRT_SPECULAR_VALIDITY": 39,
             "SSRT_SPECULAR_DISTANCE": 40,
             "SSRT_SPECULAR_OCCLUSION_FACTOR": 41,
-            "TRANSMISSION_MASK": 42,
-            "TRANSMISSION_NORMAL": 43,
-            "TRANSMISSION_DEPTH": 44,
+            "SSRT_TRANSMISSION_MASK": 42,
+            "SSRT_TRANSMISSION_NORMAL": 43,
+            "SSRT_TRANSMISSION_DEPTH": 44,
             "SSRT_REFRACTION_VALIDITY": 45,
             "SSRT_REFRACTION_RADIANCE": 46,
             "SSRT_REFRACTION_OFFSET": 47,
@@ -341,7 +341,7 @@ class TestDebugViews:
         # The traces must run before the debug resolve so the view samples fresh
         # data, and the real scene must be resolved with the debug view disabled.
         assert "self.config.debug_gbuffer = 0" in block
-        assert block.index("ssr_pass.execute") < block.index(
+        assert block.index("ssrt_reflections_pass.execute") < block.index(
             "Deferred resolve (debug)"
         )
 

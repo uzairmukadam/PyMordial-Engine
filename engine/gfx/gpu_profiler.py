@@ -6,8 +6,8 @@ reports the elapsed GPU time in milliseconds.
 Why timestamps instead of ``GL_TIME_ELAPSED``: elapsed-time queries cannot be
 nested or overlapped (only one may be active at a time), while timestamp
 counters are independent query objects that simply record a point in the GPU
-command stream. That lets a coarse region such as ``SSGI`` contain finer
-regions such as ``SSGI trace`` without any special casing.
+command stream. That lets a coarse region such as ``SSRT-GI`` contain finer
+regions such as ``SSRT diffuse trace`` without any special casing.
 
 Results are harvested from a small ring of query frames: a query is never read
 in the frame that created it, so the CPU never blocks on the GPU and no
@@ -19,7 +19,7 @@ Usage::
     profiler.begin_frame()
 
     with profiler.region("SSR"):
-        ssr_pass.execute(ctx)
+        ssrt_reflections_pass.execute(ctx)
 
     profiler.begin("AO")
     ao_pass.execute(ctx)

@@ -1,6 +1,6 @@
 #version 430 core
 // ============================================================================
-//  SSRTGI — Production Spatial Denoiser (Stage 9)
+//  SSRT-GI — Production Spatial Denoiser (Stage 9)
 //
 //  Weighted + Geometry-Guided 3x3 filter. This is the productionised winner of
 //  the Stage 8.2 experiment: the experimental NONE/SIMPLE neighbor modes and

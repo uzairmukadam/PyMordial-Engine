@@ -441,8 +441,9 @@ class SSRTFeatureLabOverlay(ProjectModule):
             name = CAMERA_PRESETS[self.preset_index][0]
             cfg = app.pipeline.config
             self.status_label.text = (
-                f"Preset: {name} | GI: {cfg.gi_mode} | AO: {cfg.ao_mode} | "
-                f"SSR: {'ON' if cfg.ssr_enabled else 'OFF'} | "
+                f"Preset: {name} | GI: {'SSRT-GI' if cfg.ssrt_gi_enabled else 'OFF'} | "
+                f"AO: {'SSRT-AO' if cfg.ssrt_ao_enabled else 'OFF'} | "
+                f"SSRT-Reflections: {'ON' if cfg.ssrt_reflections_enabled else 'OFF'} | "
                 f"SpecOcc: {'ON' if getattr(cfg, 'ssrt_specular_occlusion', False) else 'OFF'} | "
                 f"Refr: {'ON' if getattr(cfg, 'ssrt_refraction', False) else 'OFF'}"
             )
@@ -470,8 +471,8 @@ class SSRTFeatureLabOverlay(ProjectModule):
         cam.target[:] = target
         cam.fov = fov
         cam.mark_dirty()
-        # Camera cut: drop stale GI/SSR temporal history so the new view converges.
-        for pass_name in ("ssgi_pass", "rmgi_pass", "ssrtgi_pass", "ssr_pass"):
+        # Camera cut: drop stale SSRT temporal history so the new view converges.
+        for pass_name in ("ssrt_gi_pass", "ssrt_ao_pass", "ssrt_reflections_pass"):
             gi_pass = getattr(app.pipeline, pass_name, None)
             if gi_pass is not None and hasattr(gi_pass, "invalidate_history"):
                 gi_pass.invalidate_history()

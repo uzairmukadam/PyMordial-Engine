@@ -65,8 +65,8 @@ class TestSectionLayout:
             ("csm_cascades", "shadows"),
             ("pcf_samples", "shadows"),
             ("pcss_light_size", "shadows"),
-            ("ao_mode", "lighting"),
-            ("ssgi_temporal_blend", "lighting"),
+            ("ao_intensity", "lighting"),
+            ("ssrt_gi_intensity", "lighting"),
             ("aa_mode", "antialiasing"),
             ("taa_feedback", "antialiasing"),
             ("dof_enabled", "optics"),
@@ -140,10 +140,10 @@ class TestFileRoundTrip:
     def test_sections_are_ignored_on_read(self, tmp_path: Path) -> None:
         """The returned dictionary is flat, matching from_dict's expectation."""
         target = tmp_path / "settings.ini"
-        target.write_text("[a]\nshadow_bias = 0.001\n[b]\nao_mode = GTAO\n", encoding="utf-8")
+        target.write_text("[a]\nshadow_bias = 0.001\n[b]\nao_intensity = 1.2\n", encoding="utf-8")
         data = read_ini(target)
         assert data["shadow_bias"] == pytest.approx(0.001)
-        assert data["ao_mode"] == "GTAO"
+        assert data["ao_intensity"] == pytest.approx(1.2)
 
 
 class TestProjectOptIn:

@@ -21,9 +21,9 @@ from engine.gfx.ssrt_plan import (
 
 def _cfg(gi="OFF", ao="OFF", ssr=False, spec_occ=False) -> RenderConfig:
     cfg = RenderConfig()
-    cfg.gi_mode = gi
-    cfg.ao_mode = ao
-    cfg.ssr_enabled = ssr
+    cfg.ssrt_gi_enabled = (gi == "SSRT-GI")
+    cfg.ssrt_ao_enabled = (ao == "SSRT-AO")
+    cfg.ssrt_reflections_enabled = ssr
     cfg.ssrt_specular_occlusion = spec_occ
     return cfg
 
@@ -71,8 +71,8 @@ class TestSpecularOcclusionLifecycle:
         pipeline = _pipeline(render_ctx, ssr=True)
         try:
             pipeline.apply_config(pipeline.config)
-            assert pipeline.ssr_pass.spec_vis_state is SSRTResourceState.ABSENT
-            assert pipeline.ssr_pass.spec_vis_tex is None
+            assert pipeline.ssrt_reflections_pass.spec_vis_state is SSRTResourceState.ABSENT
+            assert pipeline.ssrt_reflections_pass.spec_vis_tex is None
             assert "ssrt_specular_visibility_raw" not in pipeline._graph_context.resources
         finally:
             pipeline.destroy()
@@ -81,13 +81,13 @@ class TestSpecularOcclusionLifecycle:
         pipeline = _pipeline(render_ctx, ssr=True, spec_occ=True)
         try:
             pipeline.apply_config(pipeline.config)
-            assert pipeline.ssr_pass.spec_vis_state is SSRTResourceState.ACTIVE
-            assert pipeline.ssr_pass.spec_vis_tex is not None
+            assert pipeline.ssrt_reflections_pass.spec_vis_state is SSRTResourceState.ACTIVE
+            assert pipeline.ssrt_reflections_pass.spec_vis_tex is not None
             # Stage 12 repair: RGBA16F carries R=visibility, G=distance,
             # B=validity, A=roughness.
-            assert pipeline.ssr_pass.spec_vis_tex.components == 4
-            assert pipeline.ssr_pass.spec_vis_filtered_tex is not None
-            assert pipeline.ssr_pass.spec_vis_filtered_tex.components == 4
+            assert pipeline.ssrt_reflections_pass.spec_vis_tex.components == 4
+            assert pipeline.ssrt_reflections_pass.spec_vis_filtered_tex is not None
+            assert pipeline.ssrt_reflections_pass.spec_vis_filtered_tex.components == 4
         finally:
             pipeline.destroy()
 
@@ -95,17 +95,17 @@ class TestSpecularOcclusionLifecycle:
         pipeline = _pipeline(render_ctx, ssr=True, spec_occ=True)
         try:
             pipeline.apply_config(pipeline.config)
-            first = pipeline.ssr_pass.spec_vis_tex
+            first = pipeline.ssrt_reflections_pass.spec_vis_tex
 
             pipeline.config.ssrt_specular_occlusion = False
             pipeline.apply_config(pipeline.config)
-            assert pipeline.ssr_pass.spec_vis_state is SSRTResourceState.READY
-            assert pipeline.ssr_pass.spec_vis_tex is first
+            assert pipeline.ssrt_reflections_pass.spec_vis_state is SSRTResourceState.READY
+            assert pipeline.ssrt_reflections_pass.spec_vis_tex is first
 
             pipeline.config.ssrt_specular_occlusion = True
             pipeline.apply_config(pipeline.config)
-            assert pipeline.ssr_pass.spec_vis_state is SSRTResourceState.ACTIVE
-            assert pipeline.ssr_pass.spec_vis_tex is first
+            assert pipeline.ssrt_reflections_pass.spec_vis_state is SSRTResourceState.ACTIVE
+            assert pipeline.ssrt_reflections_pass.spec_vis_tex is first
         finally:
             pipeline.destroy()
 
@@ -114,7 +114,7 @@ class TestSpecularOcclusionLifecycle:
         try:
             pipeline.apply_config(pipeline.config)
             pipeline.resize(640, 480)
-            assert pipeline.ssr_pass.spec_vis_tex is None
+            assert pipeline.ssrt_reflections_pass.spec_vis_tex is None
         finally:
             pipeline.destroy()
 
@@ -123,8 +123,8 @@ class TestSpecularOcclusionLifecycle:
         try:
             pipeline.apply_config(pipeline.config)
             pipeline.resize(640, 480)
-            assert pipeline.ssr_pass.spec_vis_tex.size == (
-                pipeline.ssr_pass.width, pipeline.ssr_pass.height
+            assert pipeline.ssrt_reflections_pass.spec_vis_tex.size == (
+                pipeline.ssrt_reflections_pass.width, pipeline.ssrt_reflections_pass.height
             )
         finally:
             pipeline.destroy()
@@ -165,7 +165,7 @@ class TestSpecularOcclusionExecution:
         try:
             pipeline.apply_config(pipeline.config)
             self._render(pipeline)
-            assert pipeline.ssr_pass.active_backend == "LEGACY"
+            assert pipeline.ssrt_reflections_pass.active_backend == "LEGACY"
             assert "ssrt_specular_visibility_raw" in pipeline._graph_context.resources
         finally:
             pipeline.destroy()
@@ -174,7 +174,7 @@ class TestSpecularOcclusionExecution:
         pipeline = _pipeline(render_ctx, ssr=True, spec_occ=True)
         try:
             pipeline.apply_config(pipeline.config)
-            first = pipeline.ssr_pass.spec_vis_tex
+            first = pipeline.ssrt_reflections_pass.spec_vis_tex
             for enabled in (False, True, False, True):
                 pipeline.config.ssrt_specular_occlusion = enabled
                 pipeline.apply_config(pipeline.config)
@@ -182,8 +182,8 @@ class TestSpecularOcclusionExecution:
                 expected = (
                     SSRTResourceState.ACTIVE if enabled else SSRTResourceState.READY
                 )
-                assert pipeline.ssr_pass.spec_vis_state is expected
-            assert pipeline.ssr_pass.spec_vis_tex is first
+                assert pipeline.ssrt_reflections_pass.spec_vis_state is expected
+            assert pipeline.ssrt_reflections_pass.spec_vis_tex is first
         finally:
             pipeline.destroy()
 
@@ -191,7 +191,7 @@ class TestSpecularOcclusionExecution:
 class TestSpecularOcclusionFallback:
     def test_shader_defaults_to_open(self):
         from engine.gfx.shader_utils import load_shader
-        src = load_shader("ssr.frag")
+        src = load_shader("ssrt_reflections.frag")
         # Stage 12 repair: RGBA16F default is fully open with zero validity, so
         # a miss or early-out can never darken the frame.
         assert "out_SpecularVisibility = vec4(1.0, 0.0, 0.0, 0.0);" in src

@@ -26,7 +26,7 @@ from typing import Any
 # specific prefixes must come before broader ones.
 SECTION_PREFIXES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("shadows", ("shadow_", "csm_", "pcf_", "pcss_")),
-    ("lighting", ("ao_", "gi_", "ssgi_", "rmgi_", "ssr_", "ibl_", "spot_", "point_")),
+    ("lighting", ("ao_", "ssrt_", "ibl_", "spot_", "point_")),
     ("antialiasing", ("aa_", "taa_", "fxaa_", "smaa_")),
     ("optics", ("dof_", "motion_blur_", "lens_flare_", "solar_flare_", "chromatic_", "vignette_", "film_grain_")),
     ("postprocess", ("bloom_", "tonemap_", "exposure")),

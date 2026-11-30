@@ -32,8 +32,8 @@ class TestConfigModel:
     def test_baseline_low_disables_optional_effects(self, bench):
         cfg = bench.build_config("BASELINE_LOW")
         assert isinstance(cfg, RenderConfig)
-        assert cfg.gi_mode == "OFF"
-        assert cfg.ssr_enabled is False
+        assert cfg.ssrt_gi_enabled is False
+        assert cfg.ssrt_reflections_enabled is False
         assert cfg.volumetric_fog_enabled is False
         assert cfg.bloom_enabled is False
         assert cfg.tess_enabled is False
@@ -41,17 +41,17 @@ class TestConfigModel:
     def test_configs_are_independent_copies(self, bench):
         a = bench.build_config("HIGH")
         b = bench.build_config("HIGH")
-        a.gi_mode = "OFF"
-        assert b.gi_mode != "OFF"
+        a.ssrt_gi_enabled = False
+        assert b.ssrt_gi_enabled is True
 
     def test_unknown_config_raises(self, bench):
         with pytest.raises(ValueError):
             bench.build_config("NOPE")
 
     def test_overrides_applied(self, bench):
-        cfg = bench.build_config("BASELINE_LOW", {"gi_mode": "SSGI", "ssr_enabled": True})
-        assert cfg.gi_mode == "SSGI"
-        assert cfg.ssr_enabled is True
+        cfg = bench.build_config("BASELINE_LOW", {"ssrt_gi_enabled": True, "ssrt_reflections_enabled": True})
+        assert cfg.ssrt_gi_enabled is True
+        assert cfg.ssrt_reflections_enabled is True
 
     def test_unknown_override_field_raises(self, bench):
         with pytest.raises(ValueError):
@@ -60,7 +60,7 @@ class TestConfigModel:
     def test_config_to_dict_is_json_safe(self, bench):
         d = bench.config_to_dict(bench.build_config("HIGH"))
         json.dumps(d)  # must not raise
-        assert "gi_mode" in d
+        assert "ssrt_gi_enabled" in d
 
 
 class TestCameraWorkloads:
@@ -92,8 +92,8 @@ class TestStatistics:
 
 class TestCliParsing:
     def test_parse_overrides(self, bench):
-        out = bench.parse_overrides(["gi_mode=SSGI", "ssr_enabled=true", "ssr_steps=32"])
-        assert out == {"gi_mode": "SSGI", "ssr_enabled": True, "ssr_steps": 32}
+        out = bench.parse_overrides(["ssrt_gi_enabled=true", "ssrt_reflections_enabled=true", "ssrt_reflections_steps=32"])
+        assert out == {"ssrt_gi_enabled": True, "ssrt_reflections_enabled": True, "ssrt_reflections_steps": 32}
 
     def test_parse_overrides_invalid(self, bench):
         with pytest.raises(ValueError):

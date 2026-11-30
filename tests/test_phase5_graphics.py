@@ -1,7 +1,7 @@
 ﻿"""Comprehensive Unit and Integration Tests for Phase 5 High-End Graphics.
 
-Covers RenderGraph architecture, IBL split-sum BRDF LUT, GTAO, SSGI,
-Clustered local lights (SSBO 3), SSR, and TAA subpixel jittering.
+Covers RenderGraph architecture, IBL split-sum BRDF LUT, SSRT-AO, SSRT-GI,
+Clustered local lights (SSBO 3), SSRT-Reflections, and TAA subpixel jittering.
 """
 
 import numpy as np
@@ -15,7 +15,6 @@ from engine.gfx.passes.ibl import IBLPass
 from engine.gfx.passes.taa_pass import _halton
 from engine.gfx.pipeline import RenderPipeline
 from engine.gfx.quality_presets import (
-    GIMode,
     GraphicsQuality,
     RenderConfig,
     get_quality_preset,
@@ -103,8 +102,8 @@ class TestIBLAndSplitSumBRDF:
         ibl.destroy()
 
 
-class TestGTAOAndBilateralBlur:
-    def test_gtao_and_blur_textures(self, render_ctx: RenderContext):
+class TestSSRTAOAndBilateralBlur:
+    def test_ssrt_ao_and_blur_textures(self, render_ctx: RenderContext):
         pipeline = RenderPipeline(render_ctx)
 
         # AO defaults to full resolution so its screen-space radius matches the
@@ -146,9 +145,7 @@ class TestGTAOAndBilateralBlur:
         pipeline = RenderPipeline(render_ctx)
         try:
             assert pipeline.ao_pass.raw_ao_tex.size == (320, 240)
-            assert pipeline.ssgi_pass.raw_ssgi_tex.size == (320, 240)
-            assert pipeline.rmgi_pass.raw_rmgi_tex.size == (320, 240)
-            assert pipeline.ssr_pass.raw_ssr_tex.size == (320, 240)
+            assert pipeline.ssrt_reflections_pass.raw_reflections_tex.size == (320, 240)
             assert pipeline.camera_optics_pass.flare_texture.size == (320, 240)
             assert pipeline.solar_flare_pass.flare_texture.size == (320, 240)
             assert pipeline.bloom_pass.downsample_textures[0].size == (320, 240)
@@ -159,27 +156,19 @@ class TestGTAOAndBilateralBlur:
         """Each effect honours its own resolution scale through apply_config."""
         pipeline = RenderPipeline(render_ctx)
         try:
-            pipeline.config.ssgi_resolution_scale = 0.5
-            pipeline.config.rmgi_resolution_scale = 0.5
-            pipeline.config.ssr_resolution_scale = 0.5
+            pipeline.config.ssrt_reflections_resolution_scale = 0.5
             pipeline.config.lens_flare_resolution_scale = 0.5
             pipeline.apply_config(pipeline.config)
 
-            assert pipeline.ssgi_pass.raw_ssgi_tex.size == (160, 120)
-            assert pipeline.rmgi_pass.raw_rmgi_tex.size == (160, 120)
-            assert pipeline.ssr_pass.raw_ssr_tex.size == (160, 120)
+            assert pipeline.ssrt_reflections_pass.raw_reflections_tex.size == (160, 120)
             assert pipeline.camera_optics_pass.flare_texture.size == (160, 120)
             assert pipeline.solar_flare_pass.flare_texture.size == (160, 120)
 
-            pipeline.config.ssgi_resolution_scale = 1.0
-            pipeline.config.rmgi_resolution_scale = 1.0
-            pipeline.config.ssr_resolution_scale = 1.0
+            pipeline.config.ssrt_reflections_resolution_scale = 1.0
             pipeline.config.lens_flare_resolution_scale = 1.0
             pipeline.apply_config(pipeline.config)
 
-            assert pipeline.ssgi_pass.raw_ssgi_tex.size == (320, 240)
-            assert pipeline.rmgi_pass.raw_rmgi_tex.size == (320, 240)
-            assert pipeline.ssr_pass.raw_ssr_tex.size == (320, 240)
+            assert pipeline.ssrt_reflections_pass.raw_reflections_tex.size == (320, 240)
             assert pipeline.camera_optics_pass.flare_texture.size == (320, 240)
             assert pipeline.solar_flare_pass.flare_texture.size == (320, 240)
         finally:
@@ -190,23 +179,17 @@ class TestGTAOAndBilateralBlur:
         pipeline = RenderPipeline(render_ctx)
         cfg = pipeline.config
         saved = (
-            cfg.ssgi_resolution_scale,
-            cfg.rmgi_resolution_scale,
-            cfg.ssr_resolution_scale,
+            cfg.ssrt_reflections_resolution_scale,
             cfg.lens_flare_resolution_scale,
         )
         try:
-            cfg.ssgi_resolution_scale = 0.5
-            cfg.rmgi_resolution_scale = 0.5
-            cfg.ssr_resolution_scale = 0.5
+            cfg.ssrt_reflections_resolution_scale = 0.5
             cfg.lens_flare_resolution_scale = 0.5
             pipeline.apply_config(cfg)
 
             pipeline.resize(640, 480)
 
-            assert pipeline.ssgi_pass.raw_ssgi_tex.size == (320, 240)
-            assert pipeline.rmgi_pass.raw_rmgi_tex.size == (320, 240)
-            assert pipeline.ssr_pass.raw_ssr_tex.size == (320, 240)
+            assert pipeline.ssrt_reflections_pass.raw_reflections_tex.size == (320, 240)
             assert pipeline.camera_optics_pass.flare_texture.size == (320, 240)
             assert pipeline.solar_flare_pass.flare_texture.size == (320, 240)
             assert pipeline.bloom_pass.downsample_textures[0].size == (640, 480)
@@ -215,40 +198,38 @@ class TestGTAOAndBilateralBlur:
             # The context and its RenderConfig are module-scoped; restore both so
             # later tests see the defaults they assert on.
             (
-                cfg.ssgi_resolution_scale,
-                cfg.rmgi_resolution_scale,
-                cfg.ssr_resolution_scale,
+                cfg.ssrt_reflections_resolution_scale,
                 cfg.lens_flare_resolution_scale,
             ) = saved
             render_ctx.resize(320, 240)
 
 
-class TestSSGIGlobalIllumination:
-    def test_ssgi_has_a_temporal_history_target(self, render_ctx: RenderContext):
-        """A single-frame SSGI estimate is noisy; history is what converges it."""
+class TestSSRTGlobalIllumination:
+    def test_ssrt_gi_has_a_temporal_history_target(self, render_ctx: RenderContext):
+        """A single-frame SSRT-GI estimate is noisy; history is what converges it."""
         pipeline = RenderPipeline(render_ctx)
         try:
-            assert pipeline.ssgi_pass.history_ssgi_tex.size == (320, 240)
-            assert pipeline.ssgi_pass.history_ssgi_tex.dtype == "f2"
+            assert pipeline.ssrt_gi_pass.history_tex.size == (320, 240)
+            assert pipeline.ssrt_gi_pass.history_tex.dtype == "f2"
         finally:
             pipeline.destroy()
 
-    def test_ssgi_temporal_config_defaults(self) -> None:
+    def test_ssrt_gi_temporal_config_defaults(self) -> None:
         cfg = RenderConfig()
-        assert cfg.ssgi_temporal_enabled is True
-        assert 0.0 < cfg.ssgi_temporal_blend <= 0.95
+        assert cfg.ssrt_gi_temporal_enabled is True
+        assert 0.0 < cfg.ssrt_gi_temporal_blend <= 0.95
 
-    def test_ssgi_history_invalidated_on_resize(self, render_ctx: RenderContext):
+    def test_ssrt_gi_history_invalidated_on_resize(self, render_ctx: RenderContext):
         pipeline = RenderPipeline(render_ctx)
         try:
             ecs = EntityManager(max_entities=10)
             ecs.create_entity(position=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0))
-            pipeline.config.gi_mode = GIMode.SSGI.value
+            pipeline.config.ssrt_gi_enabled = True
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 2.0, 5.0), camera_target=(0.0, 0.0, 0.0))
-            assert pipeline.ssgi_pass._first_frame is False
+            assert pipeline.ssrt_gi_pass._first_frame is False
 
             pipeline.resize(400, 300)
-            assert pipeline.ssgi_pass._first_frame is True, (
+            assert pipeline.ssrt_gi_pass._first_frame is True, (
                 "A resize must invalidate the history: old samples no longer "
                 "correspond to the same pixels."
             )
@@ -257,48 +238,13 @@ class TestSSGIGlobalIllumination:
             # The context is module-scoped; restore the size other tests expect.
             render_ctx.resize(320, 240)
 
-    def test_ssgi_temporal_reduces_flicker(self, render_ctx: RenderContext):
-        """Temporal accumulation must make the SSGI signal more stable."""
-        import numpy as np
-
-        def sample(temporal: bool) -> float:
-            pipeline = RenderPipeline(render_ctx)
-            try:
-                pipeline.config.gi_mode = GIMode.SSGI.value
-                pipeline.config.ssgi_temporal_enabled = temporal
-                ecs = EntityManager(max_entities=10)
-                ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.7, 0.7, 0.7))
-                ecs.create_entity(position=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0), color=(0.9, 0.2, 0.2))
-                frames = []
-                for i in range(10):
-                    pipeline.render_frame(
-                        ecs=ecs,
-                        camera_pos=(0.0, 2.0, 5.0),
-                        camera_target=(0.0, 0.0, 0.0),
-                        time_elapsed=0.1 + i / 60.0,
-                        sun_dir=(0.5, -0.7, 0.4),
-                    )
-                    raw = pipeline.ssgi_pass.resolved_ssgi_tex.read()
-                    frames.append(
-                        np.frombuffer(raw, dtype=np.float16).reshape(240, 320, 4)[..., :3].astype(np.float32)
-                    )
-                deltas = [float(np.abs(frames[i + 1] - frames[i]).mean()) for i in range(len(frames) - 1)]
-                return float(np.mean(deltas[4:]))
-            finally:
-                pipeline.destroy()
-
-        off = sample(False)
-        on = sample(True)
-        assert on < off, (
-            f"Temporal accumulation did not reduce SSGI flicker (off={off:.5f}, on={on:.5f})."
-        )
-
-    def test_ssgi_pass_execution(self, render_ctx: RenderContext):
+    def test_ssrt_gi_pass_execution(self, render_ctx: RenderContext):
         pipeline = RenderPipeline(render_ctx)
+        pipeline.config.ssrt_gi_resolution_scale = 0.5
+        pipeline.apply_config(pipeline.config)
 
-        # SSGI defaults to full resolution so its screen-space ray math matches
-        # the viewport (a half-res target silently shrank the effect).
-        assert pipeline.ssgi_pass.raw_ssgi_tex.size == (320, 240)
+        # SSRT-GI defaults to half resolution for the shared diffuse trace.
+        assert pipeline.ssrt_gi_pass.raw_radiance_tex.size == (160, 120)
 
         ecs = EntityManager(max_entities=10)
         ecs.create_entity(
@@ -309,7 +255,7 @@ class TestSSGIGlobalIllumination:
             metallic=0.1,
         )
 
-        pipeline.config.gi_mode = GIMode.SSGI.value
+        pipeline.config.ssrt_gi_enabled = True
         pipeline.render_frame(
             ecs=ecs,
             camera_pos=(0.0, 2.0, 5.0),
@@ -317,13 +263,15 @@ class TestSSGIGlobalIllumination:
             time_elapsed=0.1,
         )
 
-        data = pipeline.ssgi_pass.raw_ssgi_tex.read()
-        assert len(data) == 320 * 240 * 4 * 2  # RGBA16F
+        data = pipeline.ssrt_gi_pass.raw_radiance_tex.read()
+        assert len(data) == 160 * 120 * 4 * 2  # RGBA16F
 
         pipeline.destroy()
 
-    def test_ssgi_with_dynamic_lights(self, render_ctx: RenderContext):
+    def test_ssrt_gi_with_dynamic_lights(self, render_ctx: RenderContext):
         pipeline = RenderPipeline(render_ctx)
+        pipeline.config.ssrt_gi_resolution_scale = 0.5
+        pipeline.apply_config(pipeline.config)
         ecs = EntityManager(max_entities=10)
         ecs.create_entity(
             position=(0.0, 1.0, 0.0),
@@ -336,7 +284,7 @@ class TestSSGIGlobalIllumination:
         pipeline.clear_point_lights()
         pipeline.add_point_light((0.5, 1.0, 1.0), radius=5.0, color=(0.2, 0.6, 1.0), intensity=4.0)
 
-        pipeline.config.gi_mode = GIMode.SSGI.value
+        pipeline.config.ssrt_gi_enabled = True
         pipeline.render_frame(
             ecs=ecs,
             camera_pos=(0.0, 2.0, 5.0),
@@ -344,12 +292,12 @@ class TestSSGIGlobalIllumination:
             time_elapsed=0.1,
         )
 
-        # Verify SSGI texture has data
-        ssgi_data = pipeline.ssgi_pass.raw_ssgi_tex.read()
-        assert len(ssgi_data) == 320 * 240 * 4 * 2
+        # Verify SSRT-GI texture has data
+        gi_data = pipeline.ssrt_gi_pass.raw_radiance_tex.read()
+        assert len(gi_data) == 160 * 120 * 4 * 2
 
-        # Verify debug buffer modes 8, 10 render without error
-        for debug_mode in (8, 10):
+        # Verify debug buffer modes 10 and 24 render without error
+        for debug_mode in (10, 24):
             pipeline.config.debug_gbuffer = debug_mode
             pipeline.render_frame(
                 ecs=ecs,
@@ -361,7 +309,7 @@ class TestSSGIGlobalIllumination:
         pipeline.destroy()
 
 
-class TestClusteredLightingAndSSR:
+class TestClusteredLightingAndSSRTReflections:
     def test_clustered_local_lights_ssbo(self, render_ctx: RenderContext):
         ctx = render_ctx.ctx
         lights = ClusteredLightingPass(ctx, max_lights=64)
@@ -389,7 +337,7 @@ class TestClusteredLightingAndSSR:
         lights.destroy()
         fc.destroy()
 
-    def test_ssr_pass_execution(self, render_ctx: RenderContext):
+    def test_ssrt_reflections_pass_execution(self, render_ctx: RenderContext):
         pipeline = RenderPipeline(render_ctx)
 
         ecs = EntityManager(max_entities=10)
@@ -401,21 +349,21 @@ class TestClusteredLightingAndSSR:
             metallic=0.8,
         )
 
-        pipeline.config.ssr_enabled = True
+        pipeline.config.ssrt_reflections_enabled = True
         pipeline.render_frame(
             ecs=ecs,
             camera_pos=(0.0, 3.0, 6.0),
             camera_target=(0.0, 0.0, 0.0),
         )
 
-        assert pipeline.ssr_pass.raw_ssr_tex.size == (320, 240)
-        ssr_data = pipeline.ssr_pass.ssr_tex.read()
-        assert len(ssr_data) == pipeline.ssr_pass.width * pipeline.ssr_pass.height * 4 * 2
+        assert pipeline.ssrt_reflections_pass.raw_reflections_tex.size == (320, 240)
+        refl_data = pipeline.ssrt_reflections_pass.reflections_tex.read()
+        assert len(refl_data) == pipeline.ssrt_reflections_pass.width * pipeline.ssrt_reflections_pass.height * 4 * 2
 
-        pipeline.ssr_pass.resize(640, 480, 1.0)
-        assert pipeline.ssr_pass.raw_ssr_tex.size == (640, 480)
-        pipeline.ssr_pass.resize(640, 480, 0.5)
-        assert pipeline.ssr_pass.raw_ssr_tex.size == (320, 240)
+        pipeline.ssrt_reflections_pass.resize(640, 480, 1.0)
+        assert pipeline.ssrt_reflections_pass.raw_reflections_tex.size == (640, 480)
+        pipeline.ssrt_reflections_pass.resize(640, 480, 0.5)
+        assert pipeline.ssrt_reflections_pass.raw_reflections_tex.size == (320, 240)
 
         pipeline.destroy()
 
@@ -468,41 +416,41 @@ class TestTemporalAntiAliasing:
         pipeline.destroy()
 
 
-class TestQualityPresetsAndGIMode:
-    def test_quality_presets_gi_and_ao_modes(self):
+class TestQualityPresetsAndSSRTFeatures:
+    def test_quality_presets_ssrt_features(self):
         low = get_quality_preset(GraphicsQuality.LOW)
-        assert low.gi_mode == "OFF"
-        assert low.ao_mode == "SSAO"
-        assert low.ssr_enabled is False
+        assert low.ssrt_gi_enabled is False
+        assert low.ssrt_ao_enabled is True
+        assert low.ssrt_reflections_enabled is False
         assert low.aa_mode == "FXAA"
 
         med = get_quality_preset(GraphicsQuality.MEDIUM)
-        assert med.gi_mode == "SSGI"
-        assert med.ao_mode == "GTAO"
+        assert med.ssrt_gi_enabled is True
+        assert med.ssrt_ao_enabled is True
         assert med.taa_enabled is True
         assert med.aa_mode == "TAA"
 
         high = get_quality_preset(GraphicsQuality.HIGH)
-        assert high.gi_mode == "RMGI"
-        assert high.ao_mode == "GTAO"
-        assert high.ssr_enabled is True
-        assert high.ssr_resolution_scale == 1.0
-        assert high.ssr_steps == 64
+        assert high.ssrt_gi_enabled is True
+        assert high.ssrt_ao_enabled is True
+        assert high.ssrt_reflections_enabled is True
+        assert high.ssrt_reflections_resolution_scale == 1.0
+        assert high.ssrt_reflections_steps == 64
         assert high.taa_enabled is True
         assert high.aa_mode == "TAA"
 
         ultra = get_quality_preset(GraphicsQuality.ULTRA)
-        assert ultra.gi_mode == "RMGI"
-        assert ultra.ao_mode == "GTAO"
-        assert ultra.ssr_enabled is True
+        assert ultra.ssrt_gi_enabled is True
+        assert ultra.ssrt_ao_enabled is True
+        assert ultra.ssrt_reflections_enabled is True
         assert ultra.taa_enabled is True
         assert ultra.aa_mode == "TAA"
 
         cinematic = get_quality_preset(GraphicsQuality.CINEMATIC)
-        assert cinematic.gi_mode == "RMGI"
-        assert cinematic.ssgi_steps > ultra.ssgi_steps
-        assert cinematic.ssr_steps > ultra.ssr_steps
-        assert cinematic.ssr_resolution_scale == 1.0
+        assert cinematic.ssrt_gi_enabled is True
+        assert cinematic.ssrt_gi_ray_count > ultra.ssrt_gi_ray_count
+        assert cinematic.ssrt_reflections_steps > ultra.ssrt_reflections_steps
+        assert cinematic.ssrt_reflections_resolution_scale == 1.0
         assert cinematic.taa_enabled is True
         assert cinematic.aa_mode == "TAA"
 
@@ -624,8 +572,8 @@ class TestShadows:
         pipeline.destroy()
 
 
-class TestAmbientOcclusionModes:
-    def test_ambient_occlusion_modes_render_execution(self, render_ctx: RenderContext):
+class TestSSRTAO:
+    def test_ssrt_ao_render_execution(self, render_ctx: RenderContext):
         pipeline = RenderPipeline(render_ctx)
         ecs = EntityManager(max_entities=10)
         ecs.create_entity(
@@ -636,12 +584,11 @@ class TestAmbientOcclusionModes:
             metallic=0.1,
         )
 
-        assert hasattr(pipeline.ao_pass, "ssao_prog")
-        assert hasattr(pipeline.ao_pass, "gtao_prog")
+        assert hasattr(pipeline.ao_pass, "ssrt_prog")
         assert hasattr(pipeline.ao_pass, "blur_prog")
 
-        for mode in ("OFF", "SSAO", "GTAO"):
-            pipeline.config.ao_mode = mode
+        for enabled in (False, True):
+            pipeline.config.ssrt_ao_enabled = enabled
             pipeline.config.ao_intensity = 1.2
             pipeline.config.ao_radius = 0.75
             pipeline.render_frame(

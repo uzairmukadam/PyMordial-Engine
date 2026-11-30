@@ -1,4 +1,4 @@
-﻿"""Tier 2 Debug Subsystem: Engine Graphics, G-Buffer & Pipeline Tweaks.
+"""Tier 2 Debug Subsystem: Engine Graphics, G-Buffer & Pipeline Tweaks.
 
 Provides standardized controls for runtime quality presets, tonemapping operators,
 G-Buffer inspection modes, visual 3D wireframes, and shadow parameters.
@@ -11,7 +11,7 @@ from enum import IntEnum
 from pathlib import Path
 from typing import Any, Callable
 
-from engine.gfx.quality_presets import GIMode, GraphicsQuality
+from engine.gfx.quality_presets import GraphicsQuality, migrate_legacy_gi_ao_config
 from engine.logging import log_error
 
 
@@ -25,24 +25,22 @@ class GBufferDebugMode(IntEnum):
     DEPTH = 4  # RT3: Reversed-Z depth
     SHADOW_ATLAS = 5  # Cascaded Shadow Maps depth atlas
     SHADOW_MASK = 6  # Direct Cascaded Shadow Map occlusion mask
-    AO = 7  # Ambient Occlusion (SSAO / GTAO) mask
-    SSGI = 8  # Screen-Space Global Illumination indirect diffuse
+    AO = 7  # SSRT-AO mask
     GI_TOTAL = 10  # Consolidated Total Indirect Diffuse
     SPOT_LIGHTS = 12  # Accumulated dynamic spot-light contribution
-    RMGI = 13  # Ray-Marched Global Illumination indirect diffuse
     CASCADE_INDEX = 14  # Selected CSM cascade index (false colour)
     CASCADE_COVERAGE = 15  # Per-cascade coverage / border fade
     CASCADE_BOUNDS = 16  # Cascade start/end bands with split-distance overlay
     DIRECT_RADIANCE = 23  # Current-frame direct diffuse + emissive (GI source)
-    SSRTGI = 24  # Adaptive Multi-Range Global Illumination indirect diffuse
-    SSRTGI_RAW = 25  # SSRTGI raw trace radiance (pre-reconstruction)
-    SSRTGI_CONFIDENCE = 26  # SSRTGI confidence (grayscale)
-    SSRTGI_HIT_RANGE = 27  # SSRTGI hit range class (R=near, G=mid, B=far)
-    SSRTGI_HIT_DISTANCE = 28  # SSRTGI normalized hit distance
-    SSRTGI_VALIDITY = 29  # SSRTGI validity (G=hit, B=miss, R=background)
+    SSRT_GI = 24  # SSRT-GI indirect diffuse (reconstructed/final)
+    SSRT_GI_RAW = 25  # SSRT-GI raw trace radiance (pre-reconstruction)
+    SSRT_GI_CONFIDENCE = 26  # SSRT-GI confidence (grayscale)
+    SSRT_GI_HIT_RANGE = 27  # SSRT-GI hit range class (R=near, G=mid, B=far)
+    SSRT_GI_HIT_DISTANCE = 28  # SSRT-GI normalized hit distance
+    SSRT_GI_VALIDITY = 29  # SSRT-GI validity (G=hit, B=miss, R=background)
     SSRT_VISIBILITY_RAW = 30  # Shared local-diffuse visibility (raw, trace-res)
     SSRT_AO = 31  # Final SSRT ambient occlusion (ao_texture)
-    SSRTGI_SUPPORT = 32  # SSRT-GI sample support heatmap (Stage 8.3)
+    SSRT_GI_SUPPORT = 32  # SSRT-GI sample support heatmap (Stage 8.3)
     SSRT_DIRECTION = 33  # Bent/open diffuse direction (Stage 12.1)
     SSRT_SPECULAR_VISIBILITY = 34  # Short-range specular visibility (Stage 12.3)
     SSRT_REFRACTION = 36  # Screen-space refraction transport (Stage 12.6)
@@ -52,9 +50,9 @@ class GBufferDebugMode(IntEnum):
     SSRT_SPECULAR_VALIDITY = 39  # Specular trace validity (grayscale)
     SSRT_SPECULAR_DISTANCE = 40  # Specular hit distance (grayscale)
     SSRT_SPECULAR_OCCLUSION_FACTOR = 41  # Final specular-occlusion multiplier
-    TRANSMISSION_MASK = 42  # Transmissive coverage (white = transmissive)
-    TRANSMISSION_NORMAL = 43  # Transmissive surface normal (RGB)
-    TRANSMISSION_DEPTH = 44  # Transmissive front depth (grayscale)
+    SSRT_TRANSMISSION_MASK = 42  # SSRT-Transmission coverage (white = transmissive)
+    SSRT_TRANSMISSION_NORMAL = 43  # SSRT-Transmission surface normal (RGB)
+    SSRT_TRANSMISSION_DEPTH = 44  # SSRT-Transmission front depth (grayscale)
     SSRT_REFRACTION_VALIDITY = 45  # Refraction validity (green/red/yellow)
     SSRT_REFRACTION_RADIANCE = 46  # Sampled opaque-scene radiance through glass
     SSRT_REFRACTION_OFFSET = 47  # Signed screen-space refraction UV offset
@@ -103,73 +101,55 @@ class EngineTweaks:
         "pcss_falloff",
         "pcss_max_radius",
         "pcss_closest_blocker_weight",
-        "ao_mode",
         "ao_intensity",
         "ao_radius",
         "ao_resolution_scale",
+        "ssrt_ao_enabled",
         "ssrt_ao_radius",
-        "gi_mode",
-        "ssgi_steps",
-        "ssgi_rays",
-        "ssgi_thickness",
-        "ssgi_ray_distance",
-        "ssgi_intensity",
-        "ssgi_resolution_scale",
-        "ssgi_temporal_enabled",
-        "ssgi_temporal_blend",
-        "rmgi_ray_count",
-        "rmgi_intensity",
-        "rmgi_interval_c0",
-        "rmgi_interval_c1",
-        "rmgi_interval_c2",
-        "rmgi_steps_c0",
-        "rmgi_steps_c1",
-        "rmgi_thickness",
-        "rmgi_temporal_blend",
-        "rmgi_resolution_scale",
-        "ssrtgi_resolution_scale",
-        "ssrtgi_ray_count",
-        "ssrtgi_near_end",
-        "ssrtgi_mid_end",
-        "ssrtgi_far_end",
-        "ssrtgi_near_steps",
-        "ssrtgi_mid_steps",
-        "ssrtgi_far_steps",
-        "ssrtgi_near_refine_steps",
-        "ssrtgi_mid_rate",
-        "ssrtgi_far_rate",
-        "ssrtgi_temporal_blend",
-        "ssrtgi_max_history",
-        "ssrtgi_miss_decay",
-        "ssrtgi_spatial_strength",
-        "ssrtgi_depth_edge",
-        "ssrtgi_normal_edge",
-        "ssrtgi_intensity",
-        "ssrtgi_radiance_clamp",
-        "ssrtgi_temporal_enabled",
-        "ssrtgi_denoise_iterations",
-        "ssrtgi_denoise_strength",
-        "ssrtgi_denoise_depth_strength",
-        "ssrtgi_denoise_normal_strength",
-        "ssrtgi_lone_reject_enabled",
-        "ssrtgi_lone_reject_min_support",
-        "ssrtgi_lone_reject_debug",
+        "ssrt_gi_enabled",
+        "ssrt_gi_resolution_scale",
+        "ssrt_gi_ray_count",
+        "ssrt_gi_near_end",
+        "ssrt_gi_mid_end",
+        "ssrt_gi_far_end",
+        "ssrt_gi_near_steps",
+        "ssrt_gi_mid_steps",
+        "ssrt_gi_far_steps",
+        "ssrt_gi_near_refine_steps",
+        "ssrt_gi_mid_rate",
+        "ssrt_gi_far_rate",
+        "ssrt_gi_temporal_blend",
+        "ssrt_gi_max_history",
+        "ssrt_gi_miss_decay",
+        "ssrt_gi_spatial_strength",
+        "ssrt_gi_depth_edge",
+        "ssrt_gi_normal_edge",
+        "ssrt_gi_intensity",
+        "ssrt_gi_radiance_clamp",
+        "ssrt_gi_temporal_enabled",
+        "ssrt_gi_denoise_iterations",
+        "ssrt_gi_denoise_strength",
+        "ssrt_gi_denoise_depth_strength",
+        "ssrt_gi_denoise_normal_strength",
+        "ssrt_gi_lone_reject_enabled",
+        "ssrt_gi_lone_reject_min_support",
+        "ssrt_gi_lone_reject_debug",
         "ibl_enabled",
-        "ssr_enabled",
-        "ssr_steps",
-        "ssr_thickness",
-        "ssr_max_roughness",
-        "ssr_max_distance",
-        "ssr_resolution_scale",
+        "ssrt_reflections_enabled",
+        "ssrt_reflections_steps",
+        "ssrt_reflections_thickness",
+        "ssrt_reflections_max_roughness",
+        "ssrt_reflections_max_distance",
+        "ssrt_reflections_resolution_scale",
         # Stage 12: demand-driven SSRT feature controls.
         "ssrt_ao_directional",
         "ssrt_ao_directional_strength",
         "ssrt_specular_occlusion",
         "ssrt_specular_occlusion_range",
         "ssrt_specular_occlusion_strength",
-        "ssr_roughness_override_enabled",
-        "ssr_roughness_override",
-        "ssr_glossy_lobe_strength",
+        "ssrt_reflections_roughness_override_enabled",
+        "ssrt_reflections_roughness_override",
+        "ssrt_reflections_glossy_lobe_strength",
         "ssrt_refraction",
         "ssrt_refraction_ior",
         "ssrt_refraction_max_distance",
@@ -389,78 +369,60 @@ class EngineTweaks:
         self.pcss_closest_blocker_weight = 1.0
 
         # Phase 5 High-End Graphics Settings (Individually customizable)
-        self.ao_mode = "GTAO"
+        self.ssrt_ao_enabled = True
         self.ao_intensity = 1.2
         self.ao_radius = 0.35
         self.ao_resolution_scale = 1.0
         self.ssrt_ao_radius = 0.5
-        self.gi_mode = GIMode.SSGI.value
-        self.ssgi_steps = 16
-        self.ssgi_rays = 8
-        self.ssgi_thickness = 0.35
-        self.ssgi_ray_distance = 3.0
-        self.ssgi_intensity = 1.5
-        self.ssgi_resolution_scale = 1.0
-        self.ssgi_temporal_enabled = True
-        self.ssgi_temporal_blend = 0.90
-        self.rmgi_ray_count = 16
-        self.rmgi_intensity = 1.0
-        self.rmgi_interval_c0 = 0.40
-        self.rmgi_interval_c1 = 2.50
-        self.rmgi_interval_c2 = 40.0
-        self.rmgi_steps_c0 = 8
-        self.rmgi_steps_c1 = 12
-        self.rmgi_thickness = 0.15
-        self.rmgi_temporal_blend = 0.96
-        self.rmgi_resolution_scale = 1.0
-        self.ssrtgi_resolution_scale = 0.5
-        self.ssrtgi_ray_count = 1
-        self.ssrtgi_near_end = 3.0
-        self.ssrtgi_mid_end = 12.0
-        self.ssrtgi_far_end = 40.0
-        self.ssrtgi_near_steps = 7
-        self.ssrtgi_mid_steps = 5
-        self.ssrtgi_far_steps = 4
-        self.ssrtgi_near_refine_steps = 3
-        self.ssrtgi_mid_rate = 2
-        self.ssrtgi_far_rate = 4
-        self.ssrtgi_temporal_blend = 0.90
-        self.ssrtgi_max_history = 32.0
-        self.ssrtgi_miss_decay = 0.90
-        self.ssrtgi_spatial_strength = 1.0
-        self.ssrtgi_depth_edge = 1.0
-        self.ssrtgi_normal_edge = 16.0
-        self.ssrtgi_intensity = 1.0
-        self.ssrtgi_radiance_clamp = 4.0
-        self.ssrtgi_temporal_enabled = True
-        self.ssrtgi_denoise_iterations = 2
-        self.ssrtgi_denoise_strength = 1.0
-        self.ssrtgi_denoise_depth_strength = 1.0
-        self.ssrtgi_denoise_normal_strength = 16.0
-        self.ssrtgi_lone_reject_enabled = True
-        self.ssrtgi_lone_reject_min_support = 2
-        self.ssrtgi_lone_reject_debug = 0
+        self.ssrt_gi_enabled = True
+        self.ssrt_gi_resolution_scale = 0.5
+        self.ssrt_gi_ray_count = 1
+        self.ssrt_gi_near_end = 3.0
+        self.ssrt_gi_mid_end = 12.0
+        self.ssrt_gi_far_end = 40.0
+        self.ssrt_gi_near_steps = 7
+        self.ssrt_gi_mid_steps = 5
+        self.ssrt_gi_far_steps = 4
+        self.ssrt_gi_near_refine_steps = 3
+        self.ssrt_gi_mid_rate = 2
+        self.ssrt_gi_far_rate = 4
+        self.ssrt_gi_temporal_blend = 0.90
+        self.ssrt_gi_max_history = 32.0
+        self.ssrt_gi_miss_decay = 0.90
+        self.ssrt_gi_spatial_strength = 1.0
+        self.ssrt_gi_depth_edge = 1.0
+        self.ssrt_gi_normal_edge = 16.0
+        self.ssrt_gi_intensity = 1.0
+        self.ssrt_gi_radiance_clamp = 4.0
+        self.ssrt_gi_temporal_enabled = True
+        self.ssrt_gi_denoise_iterations = 2
+        self.ssrt_gi_denoise_strength = 1.0
+        self.ssrt_gi_denoise_depth_strength = 1.0
+        self.ssrt_gi_denoise_normal_strength = 16.0
+        self.ssrt_gi_lone_reject_enabled = True
+        self.ssrt_gi_lone_reject_min_support = 2
+        self.ssrt_gi_lone_reject_debug = 0
         self.energy_compensation_enabled = True
         self.specular_aa_enabled = True
         self.object_motion_vectors_enabled = True
         self.white_balance_enabled = False
         self.white_balance_k = 6500.0
         self.ibl_enabled = True
-        self.ssr_enabled = True
-        self.ssr_steps = 64
-        self.ssr_thickness = 0.10
-        self.ssr_max_roughness = 0.65
-        self.ssr_max_distance = 30.0
-        self.ssr_resolution_scale = 1.0
+        self.ssrt_reflections_enabled = True
+        self.ssrt_reflections_steps = 64
+        self.ssrt_reflections_thickness = 0.10
+        self.ssrt_reflections_max_roughness = 0.65
+        self.ssrt_reflections_max_distance = 30.0
+        self.ssrt_reflections_resolution_scale = 1.0
         # Stage 12: demand-driven SSRT features (all off by default).
         self.ssrt_ao_directional = False
         self.ssrt_ao_directional_strength = 0.5
         self.ssrt_specular_occlusion = False
         self.ssrt_specular_occlusion_range = 1.0
         self.ssrt_specular_occlusion_strength = 1.0
-        self.ssr_roughness_override_enabled = False
-        self.ssr_roughness_override = 0.0
-        self.ssr_glossy_lobe_strength = 1.0
+        self.ssrt_reflections_roughness_override_enabled = False
+        self.ssrt_reflections_roughness_override = 0.0
+        self.ssrt_reflections_glossy_lobe_strength = 1.0
         self.ssrt_refraction = False
         self.ssrt_refraction_ior = 1.5
         self.ssrt_refraction_max_distance = 8.0
@@ -824,54 +786,36 @@ class EngineTweaks:
             p_cfg.solar_flare_starburst_intensity = float(self.solar_flare_starburst_intensity)
             p_cfg.solar_flare_occlusion_fade = float(self.solar_flare_occlusion_fade)
 
-            # 3. Global Illumination & Ambient Occlusion
-            p_cfg.gi_mode = self.gi_mode
-            p_cfg.ssgi_steps = int(self.ssgi_steps)
-            p_cfg.ssgi_rays = int(self.ssgi_rays)
-            p_cfg.ssgi_thickness = float(self.ssgi_thickness)
-            p_cfg.ssgi_ray_distance = float(self.ssgi_ray_distance)
-            p_cfg.ssgi_intensity = float(self.ssgi_intensity)
-            p_cfg.ssgi_resolution_scale = float(self.ssgi_resolution_scale)
-            p_cfg.ssgi_temporal_enabled = bool(self.ssgi_temporal_enabled)
-            p_cfg.ssgi_temporal_blend = float(self.ssgi_temporal_blend)
-            p_cfg.rmgi_ray_count = int(self.rmgi_ray_count)
-            p_cfg.rmgi_intensity = float(self.rmgi_intensity)
-            p_cfg.rmgi_interval_c0 = float(self.rmgi_interval_c0)
-            p_cfg.rmgi_interval_c1 = float(self.rmgi_interval_c1)
-            p_cfg.rmgi_interval_c2 = float(self.rmgi_interval_c2)
-            p_cfg.rmgi_steps_c0 = int(self.rmgi_steps_c0)
-            p_cfg.rmgi_steps_c1 = int(self.rmgi_steps_c1)
-            p_cfg.rmgi_thickness = float(self.rmgi_thickness)
-            p_cfg.rmgi_temporal_blend = float(self.rmgi_temporal_blend)
-            p_cfg.rmgi_resolution_scale = float(self.rmgi_resolution_scale)
-            p_cfg.ssrtgi_resolution_scale = float(self.ssrtgi_resolution_scale)
-            p_cfg.ssrtgi_ray_count = int(self.ssrtgi_ray_count)
-            p_cfg.ssrtgi_near_end = float(self.ssrtgi_near_end)
-            p_cfg.ssrtgi_mid_end = float(self.ssrtgi_mid_end)
-            p_cfg.ssrtgi_far_end = float(self.ssrtgi_far_end)
-            p_cfg.ssrtgi_near_steps = int(self.ssrtgi_near_steps)
-            p_cfg.ssrtgi_mid_steps = int(self.ssrtgi_mid_steps)
-            p_cfg.ssrtgi_far_steps = int(self.ssrtgi_far_steps)
-            p_cfg.ssrtgi_near_refine_steps = int(self.ssrtgi_near_refine_steps)
-            p_cfg.ssrtgi_mid_rate = int(self.ssrtgi_mid_rate)
-            p_cfg.ssrtgi_far_rate = int(self.ssrtgi_far_rate)
-            p_cfg.ssrtgi_temporal_blend = float(self.ssrtgi_temporal_blend)
-            p_cfg.ssrtgi_max_history = float(self.ssrtgi_max_history)
-            p_cfg.ssrtgi_miss_decay = float(self.ssrtgi_miss_decay)
-            p_cfg.ssrtgi_spatial_strength = float(self.ssrtgi_spatial_strength)
-            p_cfg.ssrtgi_depth_edge = float(self.ssrtgi_depth_edge)
-            p_cfg.ssrtgi_normal_edge = float(self.ssrtgi_normal_edge)
-            p_cfg.ssrtgi_intensity = float(self.ssrtgi_intensity)
-            p_cfg.ssrtgi_radiance_clamp = float(self.ssrtgi_radiance_clamp)
-            p_cfg.ssrtgi_temporal_enabled = bool(self.ssrtgi_temporal_enabled)
-            p_cfg.ssrtgi_denoise_iterations = int(self.ssrtgi_denoise_iterations)
-            p_cfg.ssrtgi_denoise_strength = float(self.ssrtgi_denoise_strength)
-            p_cfg.ssrtgi_denoise_depth_strength = float(self.ssrtgi_denoise_depth_strength)
-            p_cfg.ssrtgi_denoise_normal_strength = float(self.ssrtgi_denoise_normal_strength)
-            p_cfg.ssrtgi_lone_reject_enabled = bool(self.ssrtgi_lone_reject_enabled)
-            p_cfg.ssrtgi_lone_reject_min_support = int(self.ssrtgi_lone_reject_min_support)
-            p_cfg.ssrtgi_lone_reject_debug = int(self.ssrtgi_lone_reject_debug)
-            p_cfg.ao_mode = self.ao_mode
+            # 3. SSRT Global Illumination & Ambient Occlusion
+            p_cfg.ssrt_gi_enabled = bool(self.ssrt_gi_enabled)
+            p_cfg.ssrt_gi_resolution_scale = float(self.ssrt_gi_resolution_scale)
+            p_cfg.ssrt_gi_ray_count = int(self.ssrt_gi_ray_count)
+            p_cfg.ssrt_gi_near_end = float(self.ssrt_gi_near_end)
+            p_cfg.ssrt_gi_mid_end = float(self.ssrt_gi_mid_end)
+            p_cfg.ssrt_gi_far_end = float(self.ssrt_gi_far_end)
+            p_cfg.ssrt_gi_near_steps = int(self.ssrt_gi_near_steps)
+            p_cfg.ssrt_gi_mid_steps = int(self.ssrt_gi_mid_steps)
+            p_cfg.ssrt_gi_far_steps = int(self.ssrt_gi_far_steps)
+            p_cfg.ssrt_gi_near_refine_steps = int(self.ssrt_gi_near_refine_steps)
+            p_cfg.ssrt_gi_mid_rate = int(self.ssrt_gi_mid_rate)
+            p_cfg.ssrt_gi_far_rate = int(self.ssrt_gi_far_rate)
+            p_cfg.ssrt_gi_temporal_blend = float(self.ssrt_gi_temporal_blend)
+            p_cfg.ssrt_gi_max_history = float(self.ssrt_gi_max_history)
+            p_cfg.ssrt_gi_miss_decay = float(self.ssrt_gi_miss_decay)
+            p_cfg.ssrt_gi_spatial_strength = float(self.ssrt_gi_spatial_strength)
+            p_cfg.ssrt_gi_depth_edge = float(self.ssrt_gi_depth_edge)
+            p_cfg.ssrt_gi_normal_edge = float(self.ssrt_gi_normal_edge)
+            p_cfg.ssrt_gi_intensity = float(self.ssrt_gi_intensity)
+            p_cfg.ssrt_gi_radiance_clamp = float(self.ssrt_gi_radiance_clamp)
+            p_cfg.ssrt_gi_temporal_enabled = bool(self.ssrt_gi_temporal_enabled)
+            p_cfg.ssrt_gi_denoise_iterations = int(self.ssrt_gi_denoise_iterations)
+            p_cfg.ssrt_gi_denoise_strength = float(self.ssrt_gi_denoise_strength)
+            p_cfg.ssrt_gi_denoise_depth_strength = float(self.ssrt_gi_denoise_depth_strength)
+            p_cfg.ssrt_gi_denoise_normal_strength = float(self.ssrt_gi_denoise_normal_strength)
+            p_cfg.ssrt_gi_lone_reject_enabled = bool(self.ssrt_gi_lone_reject_enabled)
+            p_cfg.ssrt_gi_lone_reject_min_support = int(self.ssrt_gi_lone_reject_min_support)
+            p_cfg.ssrt_gi_lone_reject_debug = int(self.ssrt_gi_lone_reject_debug)
+            p_cfg.ssrt_ao_enabled = bool(self.ssrt_ao_enabled)
             p_cfg.ao_intensity = float(self.ao_intensity)
             p_cfg.ao_radius = float(self.ao_radius)
             p_cfg.ssrt_ao_radius = float(self.ssrt_ao_radius)
@@ -883,21 +827,21 @@ class EngineTweaks:
 
             # 4. Reflections & Anti-Aliasing
             p_cfg.ibl_enabled = bool(self.ibl_enabled)
-            p_cfg.ssr_enabled = bool(self.ssr_enabled)
-            p_cfg.ssr_steps = int(self.ssr_steps)
-            p_cfg.ssr_thickness = float(self.ssr_thickness)
-            p_cfg.ssr_max_roughness = float(self.ssr_max_roughness)
-            p_cfg.ssr_max_distance = float(self.ssr_max_distance)
-            p_cfg.ssr_resolution_scale = float(self.ssr_resolution_scale)
+            p_cfg.ssrt_reflections_enabled = bool(self.ssrt_reflections_enabled)
+            p_cfg.ssrt_reflections_steps = int(self.ssrt_reflections_steps)
+            p_cfg.ssrt_reflections_thickness = float(self.ssrt_reflections_thickness)
+            p_cfg.ssrt_reflections_max_roughness = float(self.ssrt_reflections_max_roughness)
+            p_cfg.ssrt_reflections_max_distance = float(self.ssrt_reflections_max_distance)
+            p_cfg.ssrt_reflections_resolution_scale = float(self.ssrt_reflections_resolution_scale)
             # Stage 12: demand-driven SSRT features.
             p_cfg.ssrt_ao_directional = bool(self.ssrt_ao_directional)
             p_cfg.ssrt_ao_directional_strength = float(self.ssrt_ao_directional_strength)
             p_cfg.ssrt_specular_occlusion = bool(self.ssrt_specular_occlusion)
             p_cfg.ssrt_specular_occlusion_range = float(self.ssrt_specular_occlusion_range)
             p_cfg.ssrt_specular_occlusion_strength = float(self.ssrt_specular_occlusion_strength)
-            p_cfg.ssr_roughness_override_enabled = bool(self.ssr_roughness_override_enabled)
-            p_cfg.ssr_roughness_override = float(self.ssr_roughness_override)
-            p_cfg.ssr_glossy_lobe_strength = float(self.ssr_glossy_lobe_strength)
+            p_cfg.ssrt_reflections_roughness_override_enabled = bool(self.ssrt_reflections_roughness_override_enabled)
+            p_cfg.ssrt_reflections_roughness_override = float(self.ssrt_reflections_roughness_override)
+            p_cfg.ssrt_reflections_glossy_lobe_strength = float(self.ssrt_reflections_glossy_lobe_strength)
             p_cfg.ssrt_refraction = bool(self.ssrt_refraction)
             p_cfg.ssrt_refraction_ior = float(self.ssrt_refraction_ior)
             p_cfg.ssrt_refraction_max_distance = float(self.ssrt_refraction_max_distance)
@@ -1142,72 +1086,52 @@ class EngineTweaks:
             "solar_flare_bloom_intensity",
             "solar_flare_starburst_intensity",
             "solar_flare_occlusion_fade",
-            "gi_mode",
-            "ssgi_steps",
-            "ssgi_rays",
-            "ssgi_thickness",
-            "ssgi_ray_distance",
-            "ssgi_intensity",
-            "ssgi_resolution_scale",
-            "ssgi_temporal_enabled",
-            "ssgi_temporal_blend",
-            "rmgi_ray_count",
-            "rmgi_intensity",
-            "rmgi_interval_c0",
-            "rmgi_interval_c1",
-            "rmgi_interval_c2",
-            "rmgi_steps_c0",
-            "rmgi_steps_c1",
-            "rmgi_thickness",
-            "rmgi_temporal_blend",
-            "rmgi_resolution_scale",
-            "ssrtgi_resolution_scale",
-            "ssrtgi_ray_count",
-            "ssrtgi_near_end",
-            "ssrtgi_mid_end",
-            "ssrtgi_far_end",
-            "ssrtgi_near_steps",
-            "ssrtgi_mid_steps",
-            "ssrtgi_far_steps",
-            "ssrtgi_near_refine_steps",
-            "ssrtgi_mid_rate",
-            "ssrtgi_far_rate",
-            "ssrtgi_temporal_blend",
-            "ssrtgi_max_history",
-            "ssrtgi_miss_decay",
-            "ssrtgi_spatial_strength",
-            "ssrtgi_depth_edge",
-            "ssrtgi_normal_edge",
-            "ssrtgi_intensity",
-            "ssrtgi_radiance_clamp",
-            "ssrtgi_temporal_enabled",
-            "ssrtgi_denoise_iterations",
-            "ssrtgi_denoise_strength",
-            "ssrtgi_denoise_depth_strength",
-            "ssrtgi_denoise_normal_strength",
-            "ssrtgi_lone_reject_enabled",
-            "ssrtgi_lone_reject_min_support",
-            "ssrtgi_lone_reject_debug",
-            "ao_mode",
+            "ssrt_gi_resolution_scale",
+            "ssrt_gi_ray_count",
+            "ssrt_gi_near_end",
+            "ssrt_gi_mid_end",
+            "ssrt_gi_far_end",
+            "ssrt_gi_near_steps",
+            "ssrt_gi_mid_steps",
+            "ssrt_gi_far_steps",
+            "ssrt_gi_near_refine_steps",
+            "ssrt_gi_mid_rate",
+            "ssrt_gi_far_rate",
+            "ssrt_gi_temporal_blend",
+            "ssrt_gi_max_history",
+            "ssrt_gi_miss_decay",
+            "ssrt_gi_spatial_strength",
+            "ssrt_gi_depth_edge",
+            "ssrt_gi_normal_edge",
+            "ssrt_gi_intensity",
+            "ssrt_gi_radiance_clamp",
+            "ssrt_gi_temporal_enabled",
+            "ssrt_gi_denoise_iterations",
+            "ssrt_gi_denoise_strength",
+            "ssrt_gi_denoise_depth_strength",
+            "ssrt_gi_denoise_normal_strength",
+            "ssrt_gi_lone_reject_enabled",
+            "ssrt_gi_lone_reject_min_support",
+            "ssrt_gi_lone_reject_debug",
             "ao_intensity",
             "ao_radius",
             "ao_resolution_scale",
             "ssrt_ao_radius",
             "ibl_enabled",
-            "ssr_enabled",
-            "ssr_steps",
-            "ssr_thickness",
-            "ssr_max_roughness",
-            "ssr_max_distance",
-            "ssr_resolution_scale",
+            "ssrt_reflections_enabled",
+            "ssrt_reflections_steps",
+            "ssrt_reflections_thickness",
+            "ssrt_reflections_max_roughness",
+            "ssrt_reflections_max_distance",
+            "ssrt_reflections_resolution_scale",
             "ssrt_ao_directional",
             "ssrt_ao_directional_strength",
             "ssrt_specular_occlusion",
             "ssrt_specular_occlusion_range",
             "ssrt_specular_occlusion_strength",
-            "ssr_roughness_override_enabled",
-            "ssr_roughness_override",
-            "ssr_glossy_lobe_strength",
+            "ssrt_reflections_roughness_override_enabled",
+            "ssrt_reflections_roughness_override",
+            "ssrt_reflections_glossy_lobe_strength",
             "ssrt_refraction",
             "ssrt_refraction_ior",
             "ssrt_refraction_max_distance",
@@ -1279,9 +1203,6 @@ class EngineTweaks:
                 continue
             if hasattr(cfg, prop):
                 setattr(self, prop, getattr(cfg, prop))
-        # Stage 14 compatibility: normalize a legacy "AMRGI" GI mode to "SSRTGI".
-        if isinstance(getattr(self, "gi_mode", None), str) and self.gi_mode.upper() == "AMRGI":
-            self.gi_mode = GIMode.SSRTGI.value
         if hasattr(cfg, "clustered_lights_enabled"):
             self.point_lights_enabled = bool(cfg.clustered_lights_enabled)
         if hasattr(cfg, "spot_lights_enabled"):
@@ -1410,53 +1331,35 @@ class EngineTweaks:
             "solar_flare_bloom_intensity": float(self.solar_flare_bloom_intensity),
             "solar_flare_starburst_intensity": float(self.solar_flare_starburst_intensity),
             "solar_flare_occlusion_fade": float(self.solar_flare_occlusion_fade),
-            "gi_mode": str(self.gi_mode),
-            "ssgi_steps": int(self.ssgi_steps),
-            "ssgi_rays": int(self.ssgi_rays),
-            "ssgi_thickness": float(self.ssgi_thickness),
-            "ssgi_ray_distance": float(self.ssgi_ray_distance),
-            "ssgi_intensity": float(self.ssgi_intensity),
-            "ssgi_resolution_scale": float(self.ssgi_resolution_scale),
-            "ssgi_temporal_enabled": bool(self.ssgi_temporal_enabled),
-            "ssgi_temporal_blend": float(self.ssgi_temporal_blend),
-            "rmgi_ray_count": int(self.rmgi_ray_count),
-            "rmgi_intensity": float(self.rmgi_intensity),
-            "rmgi_interval_c0": float(self.rmgi_interval_c0),
-            "rmgi_interval_c1": float(self.rmgi_interval_c1),
-            "rmgi_interval_c2": float(self.rmgi_interval_c2),
-            "rmgi_steps_c0": int(self.rmgi_steps_c0),
-            "rmgi_steps_c1": int(self.rmgi_steps_c1),
-            "rmgi_thickness": float(self.rmgi_thickness),
-            "rmgi_temporal_blend": float(self.rmgi_temporal_blend),
-            "rmgi_resolution_scale": float(self.rmgi_resolution_scale),
-            "ssrtgi_resolution_scale": float(self.ssrtgi_resolution_scale),
-            "ssrtgi_ray_count": int(self.ssrtgi_ray_count),
-            "ssrtgi_near_end": float(self.ssrtgi_near_end),
-            "ssrtgi_mid_end": float(self.ssrtgi_mid_end),
-            "ssrtgi_far_end": float(self.ssrtgi_far_end),
-            "ssrtgi_near_steps": int(self.ssrtgi_near_steps),
-            "ssrtgi_mid_steps": int(self.ssrtgi_mid_steps),
-            "ssrtgi_far_steps": int(self.ssrtgi_far_steps),
-            "ssrtgi_near_refine_steps": int(self.ssrtgi_near_refine_steps),
-            "ssrtgi_mid_rate": int(self.ssrtgi_mid_rate),
-            "ssrtgi_far_rate": int(self.ssrtgi_far_rate),
-            "ssrtgi_temporal_blend": float(self.ssrtgi_temporal_blend),
-            "ssrtgi_max_history": float(self.ssrtgi_max_history),
-            "ssrtgi_miss_decay": float(self.ssrtgi_miss_decay),
-            "ssrtgi_spatial_strength": float(self.ssrtgi_spatial_strength),
-            "ssrtgi_depth_edge": float(self.ssrtgi_depth_edge),
-            "ssrtgi_normal_edge": float(self.ssrtgi_normal_edge),
-            "ssrtgi_intensity": float(self.ssrtgi_intensity),
-            "ssrtgi_radiance_clamp": float(self.ssrtgi_radiance_clamp),
-            "ssrtgi_temporal_enabled": bool(self.ssrtgi_temporal_enabled),
-            "ssrtgi_denoise_iterations": int(self.ssrtgi_denoise_iterations),
-            "ssrtgi_denoise_strength": float(self.ssrtgi_denoise_strength),
-            "ssrtgi_denoise_depth_strength": float(self.ssrtgi_denoise_depth_strength),
-            "ssrtgi_denoise_normal_strength": float(self.ssrtgi_denoise_normal_strength),
-            "ssrtgi_lone_reject_enabled": bool(self.ssrtgi_lone_reject_enabled),
-            "ssrtgi_lone_reject_min_support": int(self.ssrtgi_lone_reject_min_support),
-            "ssrtgi_lone_reject_debug": int(self.ssrtgi_lone_reject_debug),
-            "ao_mode": str(self.ao_mode),
+            "ssrt_gi_enabled": bool(self.ssrt_gi_enabled),
+            "ssrt_gi_resolution_scale": float(self.ssrt_gi_resolution_scale),
+            "ssrt_gi_ray_count": int(self.ssrt_gi_ray_count),
+            "ssrt_gi_near_end": float(self.ssrt_gi_near_end),
+            "ssrt_gi_mid_end": float(self.ssrt_gi_mid_end),
+            "ssrt_gi_far_end": float(self.ssrt_gi_far_end),
+            "ssrt_gi_near_steps": int(self.ssrt_gi_near_steps),
+            "ssrt_gi_mid_steps": int(self.ssrt_gi_mid_steps),
+            "ssrt_gi_far_steps": int(self.ssrt_gi_far_steps),
+            "ssrt_gi_near_refine_steps": int(self.ssrt_gi_near_refine_steps),
+            "ssrt_gi_mid_rate": int(self.ssrt_gi_mid_rate),
+            "ssrt_gi_far_rate": int(self.ssrt_gi_far_rate),
+            "ssrt_gi_temporal_blend": float(self.ssrt_gi_temporal_blend),
+            "ssrt_gi_max_history": float(self.ssrt_gi_max_history),
+            "ssrt_gi_miss_decay": float(self.ssrt_gi_miss_decay),
+            "ssrt_gi_spatial_strength": float(self.ssrt_gi_spatial_strength),
+            "ssrt_gi_depth_edge": float(self.ssrt_gi_depth_edge),
+            "ssrt_gi_normal_edge": float(self.ssrt_gi_normal_edge),
+            "ssrt_gi_intensity": float(self.ssrt_gi_intensity),
+            "ssrt_gi_radiance_clamp": float(self.ssrt_gi_radiance_clamp),
+            "ssrt_gi_temporal_enabled": bool(self.ssrt_gi_temporal_enabled),
+            "ssrt_gi_denoise_iterations": int(self.ssrt_gi_denoise_iterations),
+            "ssrt_gi_denoise_strength": float(self.ssrt_gi_denoise_strength),
+            "ssrt_gi_denoise_depth_strength": float(self.ssrt_gi_denoise_depth_strength),
+            "ssrt_gi_denoise_normal_strength": float(self.ssrt_gi_denoise_normal_strength),
+            "ssrt_gi_lone_reject_enabled": bool(self.ssrt_gi_lone_reject_enabled),
+            "ssrt_gi_lone_reject_min_support": int(self.ssrt_gi_lone_reject_min_support),
+            "ssrt_gi_lone_reject_debug": int(self.ssrt_gi_lone_reject_debug),
+            "ssrt_ao_enabled": bool(self.ssrt_ao_enabled),
             "ao_intensity": float(self.ao_intensity),
             "ao_radius": float(self.ao_radius),
             "ao_resolution_scale": float(self.ao_resolution_scale),
@@ -1467,20 +1370,20 @@ class EngineTweaks:
             "white_balance_enabled": bool(self.white_balance_enabled),
             "white_balance_k": float(self.white_balance_k),
             "ibl_enabled": bool(self.ibl_enabled),
-            "ssr_enabled": bool(self.ssr_enabled),
-            "ssr_steps": int(self.ssr_steps),
-            "ssr_thickness": float(self.ssr_thickness),
-            "ssr_max_roughness": float(self.ssr_max_roughness),
-            "ssr_max_distance": float(self.ssr_max_distance),
-            "ssr_resolution_scale": float(self.ssr_resolution_scale),
+            "ssrt_reflections_enabled": bool(self.ssrt_reflections_enabled),
+            "ssrt_reflections_steps": int(self.ssrt_reflections_steps),
+            "ssrt_reflections_thickness": float(self.ssrt_reflections_thickness),
+            "ssrt_reflections_max_roughness": float(self.ssrt_reflections_max_roughness),
+            "ssrt_reflections_max_distance": float(self.ssrt_reflections_max_distance),
+            "ssrt_reflections_resolution_scale": float(self.ssrt_reflections_resolution_scale),
             "ssrt_ao_directional": bool(self.ssrt_ao_directional),
             "ssrt_ao_directional_strength": float(self.ssrt_ao_directional_strength),
             "ssrt_specular_occlusion": bool(self.ssrt_specular_occlusion),
             "ssrt_specular_occlusion_range": float(self.ssrt_specular_occlusion_range),
             "ssrt_specular_occlusion_strength": float(self.ssrt_specular_occlusion_strength),
-            "ssr_roughness_override_enabled": bool(self.ssr_roughness_override_enabled),
-            "ssr_roughness_override": float(self.ssr_roughness_override),
-            "ssr_glossy_lobe_strength": float(self.ssr_glossy_lobe_strength),
+            "ssrt_reflections_roughness_override_enabled": bool(self.ssrt_reflections_roughness_override_enabled),
+            "ssrt_reflections_roughness_override": float(self.ssrt_reflections_roughness_override),
+            "ssrt_reflections_glossy_lobe_strength": float(self.ssrt_reflections_glossy_lobe_strength),
             "ssrt_refraction": bool(self.ssrt_refraction),
             "ssrt_refraction_ior": float(self.ssrt_refraction_ior),
             "ssrt_refraction_max_distance": float(self.ssrt_refraction_max_distance),
@@ -1605,12 +1508,10 @@ class EngineTweaks:
         if not isinstance(data, dict):
             return
 
-        # Stage 14 compatibility: the GI backend formerly named "AMRGI" is now
-        # "SSRTGI". Persisted settings (INI/JSON) may still carry the old value,
-        # so normalize it on load. This is the only retained AMRGI alias.
-        if isinstance(data.get("gi_mode"), str) and data["gi_mode"].upper() == "AMRGI":
-            data = dict(data)
-            data["gi_mode"] = GIMode.SSRTGI.value
+        # SSRT-first migration: persisted settings (INI/JSON) written before the
+        # cleanup may still carry legacy ``gi_mode`` / ``ao_mode`` backend
+        # selectors. Map them onto the current SSRT feature toggles once, here.
+        data = migrate_legacy_gi_ao_config(data)
 
         if "quality_preset" in data:
             try:

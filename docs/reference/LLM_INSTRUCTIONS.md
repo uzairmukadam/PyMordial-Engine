@@ -112,8 +112,8 @@ Python's garbage collector pauses cause severe frame drops and stutter. Adhere s
 
 Avoid common hallucinated imports:
 - **Application & Host**: `from engine.app.project_app import ProjectApp` and `from engine.app.config import ProjectConfig`.
-- **Quality Presets & GI Modes**: `from engine.gfx.quality_presets import GraphicsQuality, RenderConfig, GIMode, get_quality_preset` (NOT `engine.config`). `GIMode` enum values: `OFF`, `IBL`, `SSGI`, `RMGI`.
-- **Ray-Marched Global Illumination Pass**: `from engine.gfx.passes.rmgi_pass import RMGIPass`.
+- **Quality Presets & SSRT Features**: `from engine.gfx.quality_presets import GraphicsQuality, RenderConfig, get_quality_preset` (NOT `engine.config`). SSRT features are toggles: `ssrt_gi_enabled`, `ssrt_ao_enabled`, `ssrt_reflections_enabled`. `GIMode` still exists but only for persisted-config migration.
+- **SSRT Passes**: `from engine.gfx.passes.ssrt_gi_pass import SSRTGIPass`, `from engine.gfx.passes.ssrt_ao_pass import SSRTAOPass`, `from engine.gfx.passes.ssrt_reflections_pass import SSRTReflectionsPass`.
 - **Render Context & Window**: `from engine.gfx.context import RenderContext` and `from engine.window.window import WindowMode, VSyncMode`.
 - **Material Flags & Displacement**: `from engine.gfx.texture_atlas import DisplacementMode, encode_mat_flags, decode_material_folder`.
 - **Cameras**: `from engine.camera.follow_camera import FollowCamera, FollowCameraConfig` and `from engine.camera.free_camera import FreeFlyCamera`.
@@ -150,7 +150,7 @@ Avoid common hallucinated imports:
 2. **Never Override Engine Debug Hotkeys**:
    - Game modules must **NEVER** capture, intercept, or return `consumed = True` on reserved engine hotkeys:
      * **`F1`**: System Performance Monitor with frame-time percentiles and hitches, CPU stage timing, asynchronous GPU render timing, scene/draw statistics, and partial GPU resource estimates.
-     * **`F2`**: Live graphics controls for GI/RC, shadows, water entity rendering, atmosphere, post-processing, and debug visualizers.
+     * **`F2`**: Live graphics controls for SSRT-GI/SSRT-AO/SSRT-Reflections, shadows, water entity rendering, atmosphere, post-processing, and debug visualizers.
      * **`F3`**: Game Tweaks Developer Inspector.
    - Gameplay camera toggles, abilities, or menus must strictly use standard gameplay keys (`V`, `C`, `Tab`, `F10`) and never capture `F1`-`F3`.
 3. **Decoupled Debug Stripping**:
@@ -158,12 +158,16 @@ Avoid common hallucinated imports:
 
 ---
 
-## Rule 10: Global Illumination Pipeline Architecture
+## Rule 10: SSRT-First Rendering Architecture
 
-1. **GI Modes are Mutually Exclusive**:
-   - The engine supports four GI modes via `RenderConfig.gi_mode` (string values from `GIMode` enum): `OFF`, `IBL`, `SSGI`, and `RMGI` (SSRC + FFPC).
-   - `RMGI` and the classic `SSGI` path are **mutually exclusive** in the render pipeline (Pass 5). Only one GI path executes per frame.
-2. **Ray-Marched Global Illumination Texture Binding**:
-   - `RMGIPass` outputs to `u_RMGITexture` bound at texture location **15** in `deferred_resolve.frag`. Do not reassign this binding slot.
-3. **EngineTweaks RC Parameters**:
-   - Ray-Marched Global Illumination tuning parameters (`rc_cascade_count`, `rc_rays_per_probe`, `rc_interval_length`, `rmgi_intensity`, `rmgi_temporal_blend`) are registered in `EngineTweaks.__slots__` and serialized. Any new RC parameters must follow this pattern.
+1. **SSRT Features are Toggles, Not Backends**:
+   - The engine is SSRT-first. There is exactly one GI implementation (SSRT-GI) and one AO implementation (SSRT-AO). They are enabled with `RenderConfig.ssrt_gi_enabled` / `RenderConfig.ssrt_ao_enabled`; there is no `gi_mode` / `ao_mode` backend selector.
+   - SSRT-Reflections is enabled with `RenderConfig.ssrt_reflections_enabled`.
+   - Legacy `gi_mode` / `ao_mode` values are mapped onto these toggles by `migrate_legacy_gi_ao_config()` at the persisted-config boundary only.
+2. **Shared SSRT Diffuse Transport**:
+   - `ssrt_diffuse_trace.comp` is owned by the SSRT diffuse transport, not by SSRT-GI. It publishes `ssrt_diffuse_radiance`, `ssrt_diffuse_visibility`, `ssrt_diffuse_support` and `ssrt_diffuse_direction`, and both SSRT-GI and SSRT-AO consume it. Never rename a shared resource to `ssrt_gi_*` merely because SSRT-GI is one consumer.
+   - SSRT-AO must work with SSRT-GI disabled; it must never require SSRT-GI reconstruction.
+3. **SSRT-GI Texture Binding**:
+   - The SSRT-GI radiance texture is bound at texture location **15** in `deferred_resolve.frag`. Do not reassign this binding slot.
+4. **EngineTweaks SSRT Parameters**:
+   - SSRT tuning parameters (`ssrt_gi_*`, `ssrt_reflections_*`, `ssrt_ao_enabled`, `ssrt_gi_enabled`) are registered in `EngineTweaks.__slots__` and serialized. Any new SSRT parameter must follow this pattern.

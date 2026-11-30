@@ -1,7 +1,7 @@
 """GI Validation Lab — deterministic scene for comparing GI implementations.
 
 A compact, reproducible laboratory for manually and programmatically comparing
-GI Off / SSGI / RMGI / SSRTGI (Low..Cinematic). It exercises neutral diffuse
+GI Off / SSRT-GI (Low..Cinematic). It exercises neutral diffuse
 bounce, RGB color bleeding, local-light bounce, shadow-aware bounce, emissive
 bounce, near/mid/far coverage, mixed interior/exterior, thin-geometry leakage,
 temporal accumulation, moving-object disocclusion, moving-light response, and
@@ -19,8 +19,8 @@ Run::
 Controls (see on-screen help):
     1-8   camera presets (Reference, RGB, Thin, Shadow/Emissive, Doorway,
           Range, Motion, Screen-Space)
-    G     cycle GI mode (OFF -> SSGI -> RMGI -> SSRTGI)
-    [ / ] cycle SSRTGI quality (Low/Medium/High/Ultra/Cinematic)
+    G     cycle GI mode (OFF -> SSRT-GI)
+    [ / ] cycle SSRT-GI quality (Low/Medium/High/Ultra/Cinematic)
     E     equalized comparison state (GI intensity 1.0, fixed exposure)
     L     cycle light configuration (Sun only / +Point / +Spot / +Emissive / All)
     M     toggle moving object
@@ -294,7 +294,7 @@ class GIValidationOverlay(ProjectModule):
         cfg.auto_exposure_enabled = False
         cfg.exposure = 1.0
         cfg.exposure_compensation = 0.0
-        cfg.ssr_enabled = False
+        cfg.ssrt_reflections_enabled = False
         cfg.bloom_enabled = False
         cfg.dof_enabled = False
         cfg.motion_blur_enabled = False
@@ -303,7 +303,7 @@ class GIValidationOverlay(ProjectModule):
         cfg.chromatic_aberration_enabled = False
         cfg.vignette_enabled = False
         cfg.film_grain_enabled = False
-        cfg.ao_mode = "OFF"
+        cfg.ssrt_ao_enabled = False
         cfg.aa_mode = "FXAA"
         cfg.taa_enabled = False
         cfg.sun_intensity = 3.0
@@ -312,19 +312,19 @@ class GIValidationOverlay(ProjectModule):
 
     def _apply_gi_mode(self, app) -> None:
         cfg = app.pipeline.config
-        cfg.gi_mode = self.gi_mode
+        cfg.ssrt_gi_enabled = (self.gi_mode == "SSRTGI")
         if self.gi_mode == "SSRTGI":
             preset = get_quality_preset(SSRTGI_QUALITIES[self.ssrtgi_quality_idx])
             for field in (
-                "ssrtgi_resolution_scale", "ssrtgi_ray_count", "ssrtgi_near_steps",
-                "ssrtgi_mid_steps", "ssrtgi_far_steps", "ssrtgi_near_refine_steps",
-                "ssrtgi_mid_rate", "ssrtgi_far_rate",
+                "ssrt_gi_resolution_scale", "ssrt_gi_ray_count", "ssrt_gi_near_steps",
+                "ssrt_gi_mid_steps", "ssrt_gi_far_steps", "ssrt_gi_near_refine_steps",
+                "ssrt_gi_mid_rate", "ssrt_gi_far_rate",
             ):
                 setattr(cfg, field, getattr(preset, field))
         # Equalized comparison: GI intensity is always 1.0 for every mode.
-        cfg.ssrtgi_intensity = 1.0
-        cfg.ssgi_intensity = 1.0
-        cfg.rmgi_intensity = 1.0
+        cfg.ssrt_gi_intensity = 1.0
+        
+        
         app.pipeline.apply_config(cfg)
 
     def _apply_lights(self, app) -> None:
@@ -405,7 +405,7 @@ class GIValidationOverlay(ProjectModule):
             self._set_camera_preset(app, key - pygame.K_1)
             return True
         if key == pygame.K_g:
-            modes = ("OFF", "SSGI", "RMGI", "SSRTGI")
+            modes = ("OFF", "SSRTGI")
             self.gi_mode = modes[(modes.index(self.gi_mode) + 1) % len(modes)]
             self._apply_gi_mode(app)
             return True
@@ -438,7 +438,7 @@ class GIValidationOverlay(ProjectModule):
             return True
         if key == pygame.K_o:
             self.ao_enabled = not self.ao_enabled
-            app.pipeline.config.ao_mode = "GTAO" if self.ao_enabled else "OFF"
+            app.pipeline.config.ssrt_ao_enabled = self.ao_enabled
             app.pipeline.apply_config(app.pipeline.config)
             return True
         if key == pygame.K_h:
@@ -454,9 +454,9 @@ class GIValidationOverlay(ProjectModule):
         cfg.exposure = 1.0
         cfg.exposure_compensation = 0.0
         cfg.auto_exposure_enabled = False
-        cfg.ssrtgi_intensity = 1.0
-        cfg.ssgi_intensity = 1.0
-        cfg.rmgi_intensity = 1.0
+        cfg.ssrt_gi_intensity = 1.0
+        
+        
         app.pipeline.apply_config(cfg)
 
     def reset_motion(self, app) -> None:
@@ -478,7 +478,7 @@ class GIValidationOverlay(ProjectModule):
         cam.fov = fov
         cam.mark_dirty()
         # Camera cut: invalidate GI temporal history so stale samples are dropped.
-        for pass_name in ("ssgi_pass", "rmgi_pass", "ssrtgi_pass"):
+        for pass_name in ("ssrt_gi_pass",):
             gi_pass = getattr(app.pipeline, pass_name, None)
             if gi_pass is not None and hasattr(gi_pass, "invalidate_history"):
                 gi_pass.invalidate_history()

@@ -30,9 +30,9 @@ STAGE12_FIELDS = (
     "ssrt_specular_occlusion",
     "ssrt_specular_occlusion_range",
     "ssrt_specular_occlusion_strength",
-    "ssr_roughness_override_enabled",
-    "ssr_roughness_override",
-    "ssr_glossy_lobe_strength",
+    "ssrt_reflections_roughness_override_enabled",
+    "ssrt_reflections_roughness_override",
+    "ssrt_reflections_glossy_lobe_strength",
     "ssrt_refraction",
     "ssrt_refraction_ior",
     "ssrt_refraction_max_distance",
@@ -78,9 +78,9 @@ class TestF2ExposesStage12Controls:
         )
         for header in (
             "SSRT Directional AO (Stage 12.2)",
-            "SSRT Specular Occlusion (Stage 12.3)",
-            "SSRT Reflections (Stage 12.4)",
-            "SSRT Refraction (Stage 12.6)",
+            "SSRT-Specular Occlusion (Stage 12.3)",
+            "SSRT-Reflections (Stage 12.4)",
+            "SSRT-Refraction (Stage 12.6)",
         ):
             assert header in src, f"missing group header: {header}"
 
@@ -97,9 +97,9 @@ class TestF2RoutesThroughRuntimeConfig:
         et.ssrt_specular_occlusion = True
         et.ssrt_specular_occlusion_range = 2.0
         et.ssrt_specular_occlusion_strength = 0.6
-        et.ssr_roughness_override_enabled = True
-        et.ssr_roughness_override = 0.3
-        et.ssr_glossy_lobe_strength = 0.8
+        et.ssrt_reflections_roughness_override_enabled = True
+        et.ssrt_reflections_roughness_override = 0.3
+        et.ssrt_reflections_glossy_lobe_strength = 0.8
         et.ssrt_refraction = True
         et.ssrt_refraction_ior = 1.6
         et.ssrt_refraction_transmission = 0.9
@@ -125,9 +125,9 @@ class TestF2RoutesThroughRuntimeConfig:
         assert c.ssrt_specular_occlusion is True
         assert abs(c.ssrt_specular_occlusion_range - 2.0) < 1e-6
         assert abs(c.ssrt_specular_occlusion_strength - 0.6) < 1e-6
-        assert c.ssr_roughness_override_enabled is True
-        assert abs(c.ssr_roughness_override - 0.3) < 1e-6
-        assert abs(c.ssr_glossy_lobe_strength - 0.8) < 1e-6
+        assert c.ssrt_reflections_roughness_override_enabled is True
+        assert abs(c.ssrt_reflections_roughness_override - 0.3) < 1e-6
+        assert abs(c.ssrt_reflections_glossy_lobe_strength - 0.8) < 1e-6
         assert c.ssrt_refraction is True
         assert abs(c.ssrt_refraction_ior - 1.6) < 1e-6
         assert abs(c.ssrt_refraction_transmission - 0.9) < 1e-6
@@ -154,9 +154,9 @@ class TestF2RoutesThroughRuntimeConfig:
     def test_f2_toggles_activate_all_families(self):
         """End-to-end: F2 tweaks -> pipeline -> active SSRT plan."""
         cfg = RenderConfig()
-        cfg.gi_mode = "OFF"
-        cfg.ao_mode = "SSRT"
-        cfg.ssr_enabled = True
+        cfg.ssrt_gi_enabled = False
+        cfg.ssrt_ao_enabled = True
+        cfg.ssrt_reflections_enabled = True
         ctx = RenderContext.create_headless(width=320, height=240)
         pipeline = RenderPipeline(ctx, config=cfg)
         et = EngineTweaks()
@@ -182,8 +182,8 @@ class TestF2RoutesThroughRuntimeConfig:
             assert families["diffuse"] is True
             assert families["specular"] is True
             assert families["refraction"] is True
-            assert pipeline.ssrtgi_pass.direction_state.value == "ACTIVE"
-            assert pipeline.ssr_pass.spec_vis_state.value == "ACTIVE"
+            assert pipeline.ssrt_gi_pass.direction_state.value == "ACTIVE"
+            assert pipeline.ssrt_reflections_pass.spec_vis_state.value == "ACTIVE"
             assert pipeline.ssrt_refraction_pass.resource_state.value == "ACTIVE"
         finally:
             pipeline.destroy()
@@ -208,12 +208,12 @@ def _static_scene(ecs: EntityManager) -> None:
 
 def _ssr_frame_delta(temporal: bool, filter_mode: int, glossy: float) -> float:
     cfg = RenderConfig()
-    cfg.gi_mode = "OFF"
-    cfg.ao_mode = "OFF"
-    cfg.ssr_enabled = True
-    cfg.ssr_temporal_enabled = temporal
-    cfg.ssr_filter_mode = filter_mode
-    cfg.ssr_glossy_lobe_strength = glossy
+    cfg.ssrt_gi_enabled = False
+    cfg.ssrt_ao_enabled = False
+    cfg.ssrt_reflections_enabled = True
+    cfg.ssrt_reflections_temporal_enabled = temporal
+    cfg.ssrt_reflections_filter_mode = filter_mode
+    cfg.ssrt_reflections_glossy_lobe_strength = glossy
     ctx = RenderContext.create_headless(width=320, height=240)
     pipeline = RenderPipeline(ctx, config=cfg)
     ecs = EntityManager(max_entities=8)
@@ -232,7 +232,7 @@ def _ssr_frame_delta(temporal: bool, filter_mode: int, glossy: float) -> float:
             )
             frames.append(
                 np.frombuffer(
-                    pipeline.ssr_pass.raw_ssr_tex.read(), dtype=np.float16
+                    pipeline.ssrt_reflections_pass.raw_reflections_tex.read(), dtype=np.float16
                 ).reshape(240, 320, 4).astype(np.float32)
             )
         deltas = [np.abs(frames[i + 1] - frames[i]).mean() for i in range(len(frames) - 1)]
@@ -244,7 +244,7 @@ def _ssr_frame_delta(temporal: bool, filter_mode: int, glossy: float) -> float:
 class TestSSRIsTemporallyStable:
     def test_glossy_lobe_has_no_time_term(self):
         from engine.gfx.shader_utils import load_shader
-        src = load_shader("ssr.frag")
+        src = load_shader("ssrt_reflections.frag")
         # The glossy lobe block must not reference the frame time.
         start = src.index("if (roughness > 0.02 && u_GlossyLobeStrength > 0.0)")
         end = src.index("// If reflection ray points towards the surface", start)
@@ -253,7 +253,7 @@ class TestSSRIsTemporallyStable:
 
     def test_jitter_is_gated_by_temporal(self):
         from engine.gfx.shader_utils import load_shader
-        src = load_shader("ssr.frag")
+        src = load_shader("ssrt_reflections.frag")
         assert "u_TemporalJitterEnabled" in src
         # The jitter offset is inside the temporal-enabled branch only.
         idx_gate = src.index("if (u_TemporalJitterEnabled != 0)")
@@ -268,7 +268,7 @@ class TestSSRIsTemporallyStable:
         counter that saturates, never by the wall clock.
         """
         from engine.gfx.shader_utils import load_shader
-        src = load_shader("ssr.frag")
+        src = load_shader("ssrt_reflections.frag")
         start = src.index("if (u_TemporalJitterEnabled != 0)")
         end = src.index("}", src.index("jitter = fract", start))
         block = src[start:end]
@@ -289,12 +289,12 @@ class TestSSRIsTemporallyStable:
     def test_temporal_mode_converges_not_oscillates(self):
         """With temporal on, the final frame must be stable (converged)."""
         cfg = RenderConfig()
-        cfg.gi_mode = "OFF"
-        cfg.ao_mode = "OFF"
-        cfg.ssr_enabled = True
-        cfg.ssr_temporal_enabled = True
-        cfg.ssr_filter_mode = 1
-        cfg.ssr_glossy_lobe_strength = 1.0
+        cfg.ssrt_gi_enabled = False
+        cfg.ssrt_ao_enabled = False
+        cfg.ssrt_reflections_enabled = True
+        cfg.ssrt_reflections_temporal_enabled = True
+        cfg.ssrt_reflections_filter_mode = 1
+        cfg.ssrt_reflections_glossy_lobe_strength = 1.0
         ctx = RenderContext.create_headless(width=320, height=240)
         pipeline = RenderPipeline(ctx, config=cfg)
         ecs = EntityManager(max_entities=8)
@@ -324,7 +324,7 @@ class TestSSRIsTemporallyStable:
     def test_mirror_surface_unaffected_by_lobe(self):
         """A mirror (roughness < 0.02) must skip the lobe entirely."""
         from engine.gfx.shader_utils import load_shader
-        src = load_shader("ssr.frag")
+        src = load_shader("ssrt_reflections.frag")
         assert "if (roughness > 0.02 && u_GlossyLobeStrength > 0.0)" in src
 
 
@@ -336,9 +336,9 @@ class TestSSRIsTemporallyStable:
 def _render_debug_view(debug_id: int, *, ssr: bool, spec_occ: bool,
                        frames: int = 8) -> np.ndarray:
     cfg = RenderConfig()
-    cfg.gi_mode = "OFF"
-    cfg.ao_mode = "OFF"
-    cfg.ssr_enabled = ssr
+    cfg.ssrt_gi_enabled = False
+    cfg.ssrt_ao_enabled = False
+    cfg.ssrt_reflections_enabled = ssr
     cfg.ssrt_specular_occlusion = spec_occ
     cfg.aa_mode = "OFF"
     cfg.bloom_enabled = False
@@ -373,9 +373,9 @@ class TestDebugViewSemantics:
 
     def test_visibility_views_bind_distinct_texture_objects(self):
         cfg = RenderConfig()
-        cfg.gi_mode = "OFF"
-        cfg.ao_mode = "OFF"
-        cfg.ssr_enabled = True
+        cfg.ssrt_gi_enabled = False
+        cfg.ssrt_ao_enabled = False
+        cfg.ssrt_reflections_enabled = True
         cfg.ssrt_specular_occlusion = True
         cfg.aa_mode = "OFF"
         cfg.bloom_enabled = False
@@ -421,9 +421,9 @@ class TestDebugViewSemantics:
 class TestEffectIntegration:
     def _render_lit(self, *, spec_occ: bool) -> np.ndarray:
         cfg = RenderConfig()
-        cfg.gi_mode = "OFF"
-        cfg.ao_mode = "OFF"
-        cfg.ssr_enabled = True
+        cfg.ssrt_gi_enabled = False
+        cfg.ssrt_ao_enabled = False
+        cfg.ssrt_reflections_enabled = True
         cfg.ssrt_specular_occlusion = spec_occ
         cfg.ssrt_specular_occlusion_range = 2.0
         cfg.aa_mode = "OFF"
@@ -464,11 +464,11 @@ class TestSSRTemporalConvergence:
     def test_temporal_converges_to_stable_frames(self):
         """With temporal on, a static scene must converge, not oscillate."""
         cfg = RenderConfig()
-        cfg.gi_mode = "OFF"
-        cfg.ao_mode = "OFF"
-        cfg.ssr_enabled = True
-        cfg.ssr_temporal_enabled = True
-        cfg.ssr_filter_mode = 1
+        cfg.ssrt_gi_enabled = False
+        cfg.ssrt_ao_enabled = False
+        cfg.ssrt_reflections_enabled = True
+        cfg.ssrt_reflections_temporal_enabled = True
+        cfg.ssrt_reflections_filter_mode = 1
         cfg.aa_mode = "OFF"
         cfg.bloom_enabled = False
         cfg.particles_enabled = False
@@ -490,7 +490,7 @@ class TestSSRTemporalConvergence:
                 )
                 frames.append(
                     np.frombuffer(
-                        pipeline.ssr_pass.raw_ssr_tex.read(), dtype=np.float16
+                        pipeline.ssrt_reflections_pass.raw_reflections_tex.read(), dtype=np.float16
                     ).reshape(240, 320, 4).astype(np.float32)
                 )
             deltas = [np.abs(frames[i + 1] - frames[i]).mean() for i in range(len(frames) - 1)]
@@ -500,10 +500,10 @@ class TestSSRTemporalConvergence:
 
     def test_jitter_sequence_resets_on_history_invalidation(self):
         cfg = RenderConfig()
-        cfg.gi_mode = "OFF"
-        cfg.ao_mode = "OFF"
-        cfg.ssr_enabled = True
-        cfg.ssr_temporal_enabled = True
+        cfg.ssrt_gi_enabled = False
+        cfg.ssrt_ao_enabled = False
+        cfg.ssrt_reflections_enabled = True
+        cfg.ssrt_reflections_temporal_enabled = True
         ctx = RenderContext.create_headless(width=320, height=240)
         pipeline = RenderPipeline(ctx, config=cfg)
         ecs = EntityManager(max_entities=8)
@@ -514,18 +514,18 @@ class TestSSRTemporalConvergence:
                     ecs=ecs, camera_pos=(0.0, 2.0, 5.0),
                     camera_target=(0.0, 0.0, 0.0), time_elapsed=0.016 * (i + 1),
                 )
-            assert pipeline.ssr_pass._jitter_frame > 0
-            pipeline.ssr_pass.invalidate_history()
-            assert pipeline.ssr_pass._jitter_frame == 0
+            assert pipeline.ssrt_reflections_pass._jitter_frame > 0
+            pipeline.ssrt_reflections_pass.invalidate_history()
+            assert pipeline.ssrt_reflections_pass._jitter_frame == 0
         finally:
             pipeline.destroy()
 
     def test_jitter_sequence_saturates(self):
         cfg = RenderConfig()
-        cfg.gi_mode = "OFF"
-        cfg.ao_mode = "OFF"
-        cfg.ssr_enabled = True
-        cfg.ssr_temporal_enabled = True
+        cfg.ssrt_gi_enabled = False
+        cfg.ssrt_ao_enabled = False
+        cfg.ssrt_reflections_enabled = True
+        cfg.ssrt_reflections_temporal_enabled = True
         ctx = RenderContext.create_headless(width=320, height=240)
         pipeline = RenderPipeline(ctx, config=cfg)
         ecs = EntityManager(max_entities=8)
@@ -536,6 +536,6 @@ class TestSSRTemporalConvergence:
                     ecs=ecs, camera_pos=(0.0, 2.0, 5.0),
                     camera_target=(0.0, 0.0, 0.0), time_elapsed=0.016 * (i + 1),
                 )
-            assert pipeline.ssr_pass._jitter_frame == pipeline.ssr_pass._jitter_sequence_length
+            assert pipeline.ssrt_reflections_pass._jitter_frame == pipeline.ssrt_reflections_pass._jitter_sequence_length
         finally:
             pipeline.destroy()

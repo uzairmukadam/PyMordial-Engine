@@ -18,12 +18,12 @@ WARMUP = 60
 MEASURED = 120
 
 MODES = [
-    ("all off", "OFF", "OFF", False),
-    ("GI only", "SSRTGI", "OFF", False),
-    ("AO only", "OFF", "SSRT", False),
-    ("SSR only", "OFF", "OFF", True),
-    ("GI + AO", "SSRTGI", "SSRT", False),
-    ("GI + AO + SSR", "SSRTGI", "SSRT", True),
+    ("all off", False, False, False),
+    ("SSRT-GI only", True, False, False),
+    ("SSRT-AO only", False, True, False),
+    ("SSRT-Reflections only", False, False, True),
+    ("SSRT-GI + SSRT-AO", True, True, False),
+    ("SSRT-GI + SSRT-AO + Reflections", True, True, True),
 ]
 
 
@@ -35,24 +35,24 @@ def _scene() -> EntityManager:
     return ecs
 
 
-def _cfg(gi: str, ao: str, ssr: bool) -> RenderConfig:
+def _cfg(gi: bool, ao: bool, reflections: bool) -> RenderConfig:
     cfg = RenderConfig()
-    cfg.gi_mode = gi
-    cfg.ao_mode = ao
-    cfg.ssr_enabled = ssr
-    cfg.ssrtgi_ray_count = 4
-    cfg.ssrtgi_denoise_iterations = 2
-    cfg.ssrtgi_resolution_scale = 0.5
-    cfg.ssr_resolution_scale = 1.0
+    cfg.ssrt_gi_enabled = gi
+    cfg.ssrt_ao_enabled = ao
+    cfg.ssrt_reflections_enabled = reflections
+    cfg.ssrt_gi_ray_count = 4
+    cfg.ssrt_gi_denoise_iterations = 2
+    cfg.ssrt_gi_resolution_scale = 0.5
+    cfg.ssrt_reflections_resolution_scale = 1.0
     return cfg
 
 
 def main() -> int:
     print(f"{'mode':16s} {'median ms':>10s} {'p95 ms':>8s}  plan")
     print("-" * 78)
-    for label, gi, ao, ssr in MODES:
+    for label, gi, ao, reflections in MODES:
         ctx = RenderContext.create_headless(width=1280, height=720)
-        pipeline = RenderPipeline(ctx, config=_cfg(gi, ao, ssr))
+        pipeline = RenderPipeline(ctx, config=_cfg(gi, ao, reflections))
         ecs = _scene()
         try:
             for i in range(WARMUP):
@@ -77,9 +77,9 @@ def main() -> int:
                 f"{label:16s} {median:10.3f} {p95:8.3f}  "
                 f"diffuse={plan.diffuse_active!s:5s} specular={plan.specular_active!s:5s} "
                 f"shared={plan.shares_diffuse!s:5s} "
-                f"trace={pipeline.ssrtgi_pass.trace_state.value:6s} "
-                f"gi={pipeline.ssrtgi_pass.gi_state.value:6s} "
-                f"spec={pipeline.ssr_pass.resource_state.value}"
+                f"trace={pipeline.ssrt_gi_pass.trace_state.value:6s} "
+                f"gi={pipeline.ssrt_gi_pass.gi_state.value:6s} "
+                f"spec={pipeline.ssrt_reflections_pass.resource_state.value}"
             )
         finally:
             pipeline.destroy()

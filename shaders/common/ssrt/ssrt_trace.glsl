@@ -4,7 +4,7 @@
 //  The generic view-space linear ray march shared by every screen-space ray
 //  tracer (diffuse GI, reflections, AO, refraction).
 //  The traversal mathematics, sign conventions and early-exit behaviour are the
-//  same as the original SSRTGI ``MarchRange``; effect-specific policies (thickness
+//  same as the original SSRT-GI ``MarchRange``; effect-specific policies (thickness
 //  constants, self-hit / backface / orientation rejection, refinement bounds)
 //  are selected through an explicit ``SSRT_TraceConfig`` so each caller can
 //  reproduce its own behaviour exactly.

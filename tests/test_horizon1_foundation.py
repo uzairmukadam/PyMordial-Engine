@@ -197,7 +197,9 @@ class TestRenderConfigShape:
         second = get_quality_preset(GraphicsQuality.HIGH)
         assert second.max_entities != 123
 
-    def test_gi_mode_has_no_removed_modes(self):
+    def test_gi_mode_retains_legacy_values_for_migration(self):
+        # GIMode survives only so persisted configs can be migrated onto the
+        # SSRT-GI toggle; it is not a runtime backend selector.
         assert {m.value for m in GIMode} == {"OFF", "IBL", "SSGI", "RMGI", "SSRTGI"}
 
     def test_gbuffer_debug_has_no_lpv_slot(self):

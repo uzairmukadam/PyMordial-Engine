@@ -7,17 +7,17 @@ Stage 11 introduces a single place that answers one question:
 
 The engine has these SSRT consumers today:
 
-    SSRTGI        screen-space ray-traced diffuse global illumination
-    SSRT AO      ambient occlusion driven by the shared diffuse visibility
+    SSRT-GI       screen-space ray-traced diffuse global illumination
+    SSRT-AO       ambient occlusion driven by the shared diffuse visibility
     Directional AO  reorients ambient integration along the bent direction
-    SSR          screen-space specular reflections
+    SSRT-Reflections  screen-space specular reflections
     Specular Occlusion  attenuates indirect specular by short-range visibility
-    Refraction   screen-space transmission for transmissive materials
+    Refraction    screen-space transmission for transmissive materials
 
-SSRTGI and SSRT AO already share one diffuse trace: ``ssrtgi_trace.comp``
+SSRT-GI and SSRT-AO already share one diffuse trace: ``ssrt_diffuse_trace.comp``
 accumulates radiance and near-range visibility from the *same* rays, gated by
-``u_RadianceRequested`` / ``u_VisibilityRequested``. SSR is an independent
-specular workload and never shares rays with the diffuse trace.
+``u_RadianceRequested`` / ``u_VisibilityRequested``. SSRT-Reflections is an
+independent specular workload and never shares rays with the diffuse trace.
 
 This module only *describes* requirements. It allocates nothing and dispatches
 nothing; the passes own their resources and the pipeline owns activation.
@@ -30,8 +30,8 @@ Capability vocabulary
 ``DIFFUSE_VISIBILITY``  local near-range visibility is consumed (SSRT AO)
 ``DIFFUSE_SUPPORT``     per-pixel hit support is consumed (GI lone rejection)
 ``DIFFUSE_DIRECTION``   dominant open/bent direction is consumed (directional AO)
-``SPECULAR_TRACE``      the specular reflection ray march must run (SSR)
-``SPECULAR_RADIANCE``   reflected radiance is consumed (SSR)
+``SPECULAR_TRACE``      the specular reflection ray march must run (SSRT-Reflections)
+``SPECULAR_RADIANCE``   reflected radiance is consumed (SSRT-Reflections)
 ``SPECULAR_VISIBILITY`` short-range specular visibility is consumed (specular occlusion)
 ``REFRACTION_TRACE``    the screen-space refraction march must run
 ``REFRACTION_RADIANCE`` transmitted radiance is consumed (refraction composite)
@@ -42,27 +42,27 @@ cleanup stage; it had no remaining consumer.
 Final SSRT data contract
 ------------------------
 
-DIFFUSE (producer: ``ssrtgi_trace.comp``, trace resolution)
+DIFFUSE (producer: ``ssrt_diffuse_trace.comp``, trace resolution)
 
-    ``ssrtgi_texture`` / ``ssrtgi_raw_texture``  RGBA16F
+    ``ssrt_gi_texture`` / ``ssrt_gi_raw_texture``  RGBA16F
         RGB = cosine-weighted mean incoming radiance (irradiance / PI),
               linear HDR, clamped by the consumer.
         A   = confidence in [0, 1].
     ``ssrt_diffuse_visibility_raw``  R16F
         R = near-range local visibility in [0, 1] (1 = open). Consumed by
-            SSRT AO. A miss reads as open.
+            SSRT-AO. A miss reads as open.
     ``ssrt_diffuse_direction_raw``  RGBA16F
         RG = octahedral-encoded VIEW-space bent direction (decode then rotate
              by ``u_InvView`` for world-space use).
         B  = direction support/confidence in [0, 1] (0 = fallback to normal).
         A  = 1.0 validity marker.
         Fallback (no evidence): geometric normal with support 0.
-    ``ssrtgi_support_texture``  R16F
+    ``ssrt_gi_support_texture``  R16F
         R = useful-hit support in [0, 1] (GI lone-sample rejection).
 
-SPECULAR (producer: ``ssr.frag``, SSR resolution)
+SPECULAR (producer: ``ssrt_reflections.frag``, reflection resolution)
 
-    ``ssr_texture``  RGBA16F
+    ``ssrt_reflections_texture``  RGBA16F
         RGB = reflected radiance, A = reflection confidence.
     ``ssrt_specular_visibility_raw``  RGBA16F
         R = short-range visibility in [0, 1] (1 = open).
@@ -98,11 +98,11 @@ Ownership rule
   direction, plus the specular trace and its reflected radiance / visibility /
   validity / roughness. These are consumed by more than one effect (GI, AO,
   directional AO, specular occlusion) and keep ``ssrt_*`` names.
-* **SSRTGI** owns GI reconstruction and GI-specific post-processing: the
+* **SSRT-GI** owns GI reconstruction and GI-specific post-processing: the
   resolved/history outputs, temporal accumulation, temporal sample/history
-  length, lone-ray rejection, and denoising. These keep ``ssrtgi_*`` names.
-* **Specular SSRT / SSR** owns the separate specular trace workload, reflection
-  filtering, SSR temporal state, and reflection composition.
+  length, lone-ray rejection, and denoising. These keep ``ssrt_gi_*`` names.
+* **SSRT-Reflections** owns the separate specular trace workload, reflection
+  filtering, reflection temporal state, and reflection composition.
 * **Diagnostic fields are not automatically canonical transport fields.**
 
 Noncanonical (diagnostic-only) data
@@ -113,8 +113,8 @@ canonical reusable transport contract. They are retained for development and
 debug views only; do not promote them into shared transport without a design
 change:
 
-* diffuse nearest-hit distance (``ssrtgi_aux_texture.r``)
-* diffuse range class (``ssrtgi_aux_texture.g``)
+* diffuse nearest-hit distance (``ssrt_gi_aux_texture.r``)
+* diffuse range class (``ssrt_gi_aux_texture.g``)
 * specular hit distance (``ssrt_specular_visibility_raw.g``)
 * hit UV outside immediate trace consumption
 * hit position, hit normal, surface/material ID
@@ -175,7 +175,7 @@ class SSRTResourceState(Enum):
 CONSUMER_GI = "GI"
 CONSUMER_AO = "AO"
 CONSUMER_DIRECTIONAL_AO = "DIRECTIONAL_AO"
-CONSUMER_SSR = "SSR"
+CONSUMER_REFLECTIONS = "REFLECTIONS"
 CONSUMER_SPECULAR_OCCLUSION = "SPECULAR_OCCLUSION"
 CONSUMER_REFRACTION = "REFRACTION"
 
@@ -227,7 +227,7 @@ class SSRTPlan:
 
     @property
     def needs_specular_bundle(self) -> bool:
-        """The SSR trace/blur/history bundle is required."""
+        """The SSRT-Reflections trace/blur/history bundle is required."""
         return self.specular_active
 
     @property
@@ -275,9 +275,9 @@ def resolve_ssrt_plan(config: Any) -> SSRTPlan:
 
     Only capabilities consumed by the *current* implementations are emitted:
 
-    * SSRTGI consumes diffuse radiance and per-pixel hit support.
-    * SSRT AO consumes the shared diffuse visibility.
-    * SSR consumes specular radiance.
+    * SSRT-GI consumes diffuse radiance and per-pixel hit support.
+    * SSRT-AO consumes the shared diffuse visibility.
+    * SSRT-Reflections consumes specular radiance.
 
     ``DIFFUSE_TRACE`` is emitted whenever either diffuse consumer is enabled,
     because the trace is a single atomic dispatch that produces both outputs.
@@ -285,11 +285,11 @@ def resolve_ssrt_plan(config: Any) -> SSRTPlan:
     capabilities = SSRTCapability.NONE
     consumers: set[str] = set()
 
-    gi_mode = str(getattr(config, "gi_mode", "OFF")).upper()
-    ao_mode = str(getattr(config, "ao_mode", "OFF")).upper()
-    ssr_enabled = bool(getattr(config, "ssr_enabled", False))
+    gi_enabled = bool(getattr(config, "ssrt_gi_enabled", False))
+    ao_enabled = bool(getattr(config, "ssrt_ao_enabled", False))
+    reflections_enabled = bool(getattr(config, "ssrt_reflections_enabled", False))
 
-    if gi_mode == "SSRTGI":
+    if gi_enabled:
         consumers.add(CONSUMER_GI)
         capabilities |= (
             SSRTCapability.DIFFUSE_TRACE
@@ -297,27 +297,25 @@ def resolve_ssrt_plan(config: Any) -> SSRTPlan:
             | SSRTCapability.DIFFUSE_SUPPORT
         )
 
-    if ao_mode == "SSRT":
+    if ao_enabled:
         consumers.add(CONSUMER_AO)
         capabilities |= SSRTCapability.DIFFUSE_TRACE | SSRTCapability.DIFFUSE_VISIBILITY
 
     # Stage 12.2: directional AO consumes the bent direction. It is a property of
     # the diffuse trace itself (the same rays produce it), so it must be requested
-    # whenever the user enables it -- not only when ao_mode == "SSRT". Previously
-    # it was nested under the SSRT-AO branch, so enabling "Directional AO" with
-    # any other AO mode silently produced no direction data and the toggle had no
-    # visible effect.
+    # whenever the user enables it -- not only when SSRT-AO is enabled.
     if bool(getattr(config, "ssrt_ao_directional", False)):
         consumers.add(CONSUMER_DIRECTIONAL_AO)
         capabilities |= SSRTCapability.DIFFUSE_TRACE | SSRTCapability.DIFFUSE_DIRECTION
 
-    if ssr_enabled:
-        consumers.add(CONSUMER_SSR)
+    if reflections_enabled:
+        consumers.add(CONSUMER_REFLECTIONS)
         capabilities |= SSRTCapability.SPECULAR_TRACE | SSRTCapability.SPECULAR_RADIANCE
 
     # Stage 12.3: specular occlusion needs a short-range specular visibility
-    # signal. It shares the SSR trace when SSR is enabled; otherwise it runs the
-    # same trace with radiance output disabled (no reflection composition).
+    # signal. It shares the reflection trace when reflections are enabled;
+    # otherwise it runs the same trace with radiance output disabled (no
+    # reflection composition).
     if bool(getattr(config, "ssrt_specular_occlusion", False)):
         consumers.add(CONSUMER_SPECULAR_OCCLUSION)
         capabilities |= (
@@ -338,9 +336,9 @@ __all__ = [
     "CONSUMER_AO",
     "CONSUMER_DIRECTIONAL_AO",
     "CONSUMER_GI",
+    "CONSUMER_REFLECTIONS",
     "CONSUMER_REFRACTION",
     "CONSUMER_SPECULAR_OCCLUSION",
-    "CONSUMER_SSR",
     "SSRTCapability",
     "SSRTFamily",
     "SSRTPlan",

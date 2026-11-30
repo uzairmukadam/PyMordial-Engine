@@ -51,24 +51,16 @@ def _render_frames(pipeline, ecs, frames: int = 3) -> None:
 
 
 class TestAOActivation:
-    def test_ssao_reports_ssao(self, pipeline, ecs):
-        pipeline.config.ao_mode = "SSAO"
+    def test_ssrt_ao_reports_ssrt(self, pipeline, ecs):
+        pipeline.config.ssrt_ao_enabled = True
         pipeline.apply_config(pipeline.config)
         _render_frames(pipeline, ecs)
         state = pipeline.feature_state()["ao"]
-        assert state["mode"] == "SSAO"
-        assert state["active_backend"] == "SSAO"
-
-    def test_gtao_legacy(self, pipeline, ecs):
-        pipeline.config.ao_mode = "GTAO"
-        pipeline.apply_config(pipeline.config)
-        _render_frames(pipeline, ecs)
-        state = pipeline.feature_state()["ao"]
-        assert state["active_backend"] == "LEGACY"
-        assert state["fallback_reason"] is None
+        assert state["enabled"] is True
+        assert state["active_backend"] == "SSRT-AO"
 
     def test_ao_off(self, pipeline, ecs):
-        pipeline.config.ao_mode = "OFF"
+        pipeline.config.ssrt_ao_enabled = False
         pipeline.apply_config(pipeline.config)
         _render_frames(pipeline, ecs)
         assert pipeline.feature_state()["ao"]["active_backend"] == "OFF"
@@ -76,50 +68,42 @@ class TestAOActivation:
 
 class TestGIActivation:
     def test_gi_off(self, pipeline, ecs):
-        pipeline.config.gi_mode = "OFF"
+        pipeline.config.ssrt_gi_enabled = False
         pipeline.apply_config(pipeline.config)
         _render_frames(pipeline, ecs)
         state = pipeline.feature_state()["gi"]
-        assert state["requested_mode"] == "OFF"
-        assert state["active_mode"] == "OFF"
+        assert state["enabled"] is False
+        assert state["active_mode"] in ("OFF", "IBL")
 
     def test_gi_ibl_is_not_off(self, pipeline, ecs):
-        pipeline.config.gi_mode = "IBL"
+        pipeline.config.ssrt_gi_enabled = False
         pipeline.config.ibl_enabled = True
         pipeline.apply_config(pipeline.config)
         _render_frames(pipeline, ecs)
         state = pipeline.feature_state()["gi"]
-        assert state["requested_mode"] == "IBL"
         assert state["active_mode"] == "IBL"
 
-    def test_ssgi_legacy(self, pipeline, ecs):
-        pipeline.config.gi_mode = "SSGI"
+    def test_ssrt_gi_active(self, pipeline, ecs):
+        pipeline.config.ssrt_gi_enabled = True
         pipeline.apply_config(pipeline.config)
         _render_frames(pipeline, ecs)
         state = pipeline.feature_state()["gi"]
-        assert state["active_mode"] == "SSGI"
-        assert state["active_backend"] == "LEGACY"
+        assert state["enabled"] is True
+        assert state["active_mode"] == "SSRT-GI"
 
-    def test_rmgi(self, pipeline, ecs):
-        pipeline.config.gi_mode = "RMGI"
+
+class TestSSRTReflectionsActivation:
+    def test_reflections_off(self, pipeline, ecs):
+        pipeline.config.ssrt_reflections_enabled = False
         pipeline.apply_config(pipeline.config)
         _render_frames(pipeline, ecs)
-        state = pipeline.feature_state()["gi"]
-        assert state["active_mode"] == "RMGI"
+        assert pipeline.feature_state()["reflections"]["active_backend"] == "OFF"
 
-
-class TestSSRActivation:
-    def test_ssr_off(self, pipeline, ecs):
-        pipeline.config.ssr_enabled = False
+    def test_reflections_active(self, pipeline, ecs):
+        pipeline.config.ssrt_reflections_enabled = True
         pipeline.apply_config(pipeline.config)
         _render_frames(pipeline, ecs)
-        assert pipeline.feature_state()["ssr"]["active_backend"] == "OFF"
-
-    def test_ssr_legacy(self, pipeline, ecs):
-        pipeline.config.ssr_enabled = True
-        pipeline.apply_config(pipeline.config)
-        _render_frames(pipeline, ecs)
-        state = pipeline.feature_state()["ssr"]
+        state = pipeline.feature_state()["reflections"]
         assert state["active_backend"] == "LEGACY"
         assert state["fallback_reason"] is None
 

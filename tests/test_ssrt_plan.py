@@ -16,7 +16,7 @@ from engine.gfx.quality_presets import RenderConfig
 from engine.gfx.ssrt_plan import (
     CONSUMER_AO,
     CONSUMER_GI,
-    CONSUMER_SSR,
+    CONSUMER_REFLECTIONS,
     SSRTCapability,
     SSRTPlan,
     SSRTResourceState,
@@ -26,9 +26,9 @@ from engine.gfx.ssrt_plan import (
 
 def _cfg(gi="OFF", ao="OFF", ssr=False) -> RenderConfig:
     cfg = RenderConfig()
-    cfg.gi_mode = gi
-    cfg.ao_mode = ao
-    cfg.ssr_enabled = ssr
+    cfg.ssrt_gi_enabled = (gi == "SSRT-GI")
+    cfg.ssrt_ao_enabled = (ao == "SSRT-AO")
+    cfg.ssrt_reflections_enabled = ssr
     return cfg
 
 
@@ -52,7 +52,7 @@ class TestRequirementResolution:
         assert not plan.specular_active
 
     def test_gi_only(self):
-        plan = resolve_ssrt_plan(_cfg(gi="SSRTGI"))
+        plan = resolve_ssrt_plan(_cfg(gi="SSRT-GI"))
         assert plan.consumers == frozenset({CONSUMER_GI})
         assert plan.has(SSRTCapability.DIFFUSE_TRACE)
         assert plan.has(SSRTCapability.DIFFUSE_RADIANCE)
@@ -63,7 +63,7 @@ class TestRequirementResolution:
         assert not plan.shares_diffuse
 
     def test_ao_only(self):
-        plan = resolve_ssrt_plan(_cfg(ao="SSRT"))
+        plan = resolve_ssrt_plan(_cfg(ao="SSRT-AO"))
         assert plan.consumers == frozenset({CONSUMER_AO})
         assert plan.has(SSRTCapability.DIFFUSE_TRACE)
         assert plan.has(SSRTCapability.DIFFUSE_VISIBILITY)
@@ -74,7 +74,7 @@ class TestRequirementResolution:
 
     def test_ssr_only(self):
         plan = resolve_ssrt_plan(_cfg(ssr=True))
-        assert plan.consumers == frozenset({CONSUMER_SSR})
+        assert plan.consumers == frozenset({CONSUMER_REFLECTIONS})
         assert plan.has(SSRTCapability.SPECULAR_TRACE)
         assert plan.has(SSRTCapability.SPECULAR_RADIANCE)
         assert not plan.diffuse_active
@@ -82,32 +82,32 @@ class TestRequirementResolution:
         assert plan.needs_specular_bundle
 
     def test_gi_and_ao_share_diffuse(self):
-        plan = resolve_ssrt_plan(_cfg(gi="SSRTGI", ao="SSRT"))
+        plan = resolve_ssrt_plan(_cfg(gi="SSRT-GI", ao="SSRT-AO"))
         assert plan.consumers == frozenset({CONSUMER_GI, CONSUMER_AO})
         assert plan.shares_diffuse
         assert plan.has(SSRTCapability.DIFFUSE_RADIANCE)
         assert plan.has(SSRTCapability.DIFFUSE_VISIBILITY)
 
     def test_full_combination(self):
-        plan = resolve_ssrt_plan(_cfg(gi="SSRTGI", ao="SSRT", ssr=True))
-        assert plan.consumers == frozenset({CONSUMER_GI, CONSUMER_AO, CONSUMER_SSR})
+        plan = resolve_ssrt_plan(_cfg(gi="SSRT-GI", ao="SSRT-AO", ssr=True))
+        assert plan.consumers == frozenset({CONSUMER_GI, CONSUMER_AO, CONSUMER_REFLECTIONS})
         assert plan.diffuse_active and plan.specular_active
         assert plan.shares_diffuse
 
     def test_non_ssrt_gi_and_ao_modes_require_nothing(self):
-        # RMGI/SSGI are not SSRT consumers; GTAO/SSAO are not SSRT AO.
-        plan = resolve_ssrt_plan(_cfg(gi="RMGI", ao="GTAO"))
+        # Legacy GI/AO backends no longer exist; only SSRT toggles are consumers.
+        plan = resolve_ssrt_plan(_cfg(gi="OFF", ao="OFF"))
         assert plan.is_empty
 
     def test_plan_is_immutable(self):
-        plan = resolve_ssrt_plan(_cfg(gi="SSRTGI"))
+        plan = resolve_ssrt_plan(_cfg(gi="SSRT-GI"))
         with pytest.raises(Exception):
             plan.capabilities = SSRTCapability.NONE  # type: ignore[misc]
 
     def test_describe_is_serialisable(self):
-        plan = resolve_ssrt_plan(_cfg(gi="SSRTGI", ssr=True))
+        plan = resolve_ssrt_plan(_cfg(gi="SSRT-GI", ssr=True))
         described = plan.describe()
-        assert described["consumers"] == ["GI", "SSR"]
+        assert described["consumers"] == ["GI", "REFLECTIONS"]
         assert "DIFFUSE_RADIANCE" in described["capabilities"]
         assert described["families"]["diffuse"] is True
         assert described["families"]["specular"] is True
@@ -128,11 +128,11 @@ class TestDemandDrivenAllocation:
         from engine.gfx.pipeline import RenderPipeline
         pipeline = _pipeline(render_ctx)
         try:
-            assert pipeline.ssrtgi_pass.trace_state is SSRTResourceState.ABSENT
-            assert pipeline.ssrtgi_pass.gi_state is SSRTResourceState.ABSENT
-            assert pipeline.ssr_pass.resource_state is SSRTResourceState.ABSENT
-            assert pipeline.ssrtgi_pass.raw_radiance_tex is None
-            assert pipeline.ssr_pass.raw_ssr_tex is None
+            assert pipeline.ssrt_gi_pass.trace_state is SSRTResourceState.ABSENT
+            assert pipeline.ssrt_gi_pass.gi_state is SSRTResourceState.ABSENT
+            assert pipeline.ssrt_reflections_pass.resource_state is SSRTResourceState.ABSENT
+            assert pipeline.ssrt_gi_pass.raw_radiance_tex is None
+            assert pipeline.ssrt_reflections_pass.raw_reflections_tex is None
         finally:
             pipeline.destroy()
 
@@ -140,25 +140,25 @@ class TestDemandDrivenAllocation:
         from engine.gfx.pipeline import RenderPipeline
         pipeline = _pipeline(render_ctx)
         try:
-            pipeline.config.gi_mode = "SSRTGI"
-            pipeline.config.ao_mode = "OFF"
-            pipeline.config.ssr_enabled = False
+            pipeline.config.ssrt_gi_enabled = True
+            pipeline.config.ssrt_ao_enabled = False
+            pipeline.config.ssrt_reflections_enabled = False
             pipeline.apply_config(pipeline.config)
-            assert pipeline.ssrtgi_pass.trace_state is SSRTResourceState.ACTIVE
-            assert pipeline.ssrtgi_pass.gi_state is SSRTResourceState.ACTIVE
-            assert pipeline.ssr_pass.resource_state is SSRTResourceState.ABSENT
+            assert pipeline.ssrt_gi_pass.trace_state is SSRTResourceState.ACTIVE
+            assert pipeline.ssrt_gi_pass.gi_state is SSRTResourceState.ACTIVE
+            assert pipeline.ssrt_reflections_pass.resource_state is SSRTResourceState.ABSENT
         finally:
             pipeline.destroy()
 
     def test_ao_only_allocates_trace_but_not_gi_bundle(self, render_ctx: RenderContext):
-        pipeline = _pipeline(render_ctx, ao="SSRT")
+        pipeline = _pipeline(render_ctx, ao="SSRT-AO")
         try:
             pipeline.apply_config(pipeline.config)
-            assert pipeline.ssrtgi_pass.trace_state is SSRTResourceState.ACTIVE
+            assert pipeline.ssrt_gi_pass.trace_state is SSRTResourceState.ACTIVE
             # AO does not need GI reconstruction/denoise targets.
-            assert pipeline.ssrtgi_pass.gi_state is SSRTResourceState.ABSENT
-            assert pipeline.ssrtgi_pass.resolved_tex is None
-            assert pipeline.ssr_pass.resource_state is SSRTResourceState.ABSENT
+            assert pipeline.ssrt_gi_pass.gi_state is SSRTResourceState.ABSENT
+            assert pipeline.ssrt_gi_pass.resolved_tex is None
+            assert pipeline.ssrt_reflections_pass.resource_state is SSRTResourceState.ABSENT
         finally:
             pipeline.destroy()
 
@@ -166,9 +166,9 @@ class TestDemandDrivenAllocation:
         pipeline = _pipeline(render_ctx, ssr=True)
         try:
             pipeline.apply_config(pipeline.config)
-            assert pipeline.ssr_pass.resource_state is SSRTResourceState.ACTIVE
-            assert pipeline.ssrtgi_pass.trace_state is SSRTResourceState.ABSENT
-            assert pipeline.ssrtgi_pass.gi_state is SSRTResourceState.ABSENT
+            assert pipeline.ssrt_reflections_pass.resource_state is SSRTResourceState.ACTIVE
+            assert pipeline.ssrt_gi_pass.trace_state is SSRTResourceState.ABSENT
+            assert pipeline.ssrt_gi_pass.gi_state is SSRTResourceState.ABSENT
         finally:
             pipeline.destroy()
 
@@ -188,15 +188,15 @@ class TestRuntimeToggling:
         from engine.gfx.pipeline import RenderPipeline
         pipeline = _pipeline(render_ctx)
         try:
-            pipeline.config.gi_mode = "SSRTGI"
+            pipeline.config.ssrt_gi_enabled = True
             pipeline.apply_config(pipeline.config)
-            assert pipeline.ssrtgi_pass.gi_state is SSRTResourceState.ACTIVE
+            assert pipeline.ssrt_gi_pass.gi_state is SSRTResourceState.ACTIVE
 
-            pipeline.config.gi_mode = "OFF"
+            pipeline.config.ssrt_gi_enabled = False
             pipeline.apply_config(pipeline.config)
             # Retained, not destroyed.
-            assert pipeline.ssrtgi_pass.gi_state is SSRTResourceState.READY
-            assert pipeline.ssrtgi_pass.resolved_tex is not None
+            assert pipeline.ssrt_gi_pass.gi_state is SSRTResourceState.READY
+            assert pipeline.ssrt_gi_pass.resolved_tex is not None
         finally:
             pipeline.destroy()
 
@@ -204,18 +204,18 @@ class TestRuntimeToggling:
         from engine.gfx.pipeline import RenderPipeline
         pipeline = _pipeline(render_ctx)
         try:
-            pipeline.config.gi_mode = "SSRTGI"
+            pipeline.config.ssrt_gi_enabled = True
             pipeline.apply_config(pipeline.config)
-            first = pipeline.ssrtgi_pass.resolved_tex
+            first = pipeline.ssrt_gi_pass.resolved_tex
 
-            pipeline.config.gi_mode = "OFF"
+            pipeline.config.ssrt_gi_enabled = False
             pipeline.apply_config(pipeline.config)
-            pipeline.config.gi_mode = "SSRTGI"
+            pipeline.config.ssrt_gi_enabled = True
             pipeline.apply_config(pipeline.config)
 
             # No reallocation churn across a toggle cycle.
-            assert pipeline.ssrtgi_pass.resolved_tex is first
-            assert pipeline.ssrtgi_pass.gi_state is SSRTResourceState.ACTIVE
+            assert pipeline.ssrt_gi_pass.resolved_tex is first
+            assert pipeline.ssrt_gi_pass.gi_state is SSRTResourceState.ACTIVE
         finally:
             pipeline.destroy()
 
@@ -223,17 +223,17 @@ class TestRuntimeToggling:
         from engine.gfx.pipeline import RenderPipeline
         pipeline = _pipeline(render_ctx)
         try:
-            pipeline.config.ssr_enabled = True
+            pipeline.config.ssrt_reflections_enabled = True
             pipeline.apply_config(pipeline.config)
-            first = pipeline.ssr_pass.raw_ssr_tex
+            first = pipeline.ssrt_reflections_pass.raw_reflections_tex
 
-            pipeline.config.ssr_enabled = False
+            pipeline.config.ssrt_reflections_enabled = False
             pipeline.apply_config(pipeline.config)
-            assert pipeline.ssr_pass.resource_state is SSRTResourceState.READY
+            assert pipeline.ssrt_reflections_pass.resource_state is SSRTResourceState.READY
 
-            pipeline.config.ssr_enabled = True
+            pipeline.config.ssrt_reflections_enabled = True
             pipeline.apply_config(pipeline.config)
-            assert pipeline.ssr_pass.raw_ssr_tex is first
+            assert pipeline.ssrt_reflections_pass.raw_reflections_tex is first
         finally:
             pipeline.destroy()
 
@@ -242,16 +242,16 @@ class TestRuntimeToggling:
         from engine.gfx.pipeline import RenderPipeline
         pipeline = _pipeline(render_ctx)
         try:
-            pipeline.config.gi_mode = "SSRTGI"
-            pipeline.config.ao_mode = "SSRT"
+            pipeline.config.ssrt_gi_enabled = True
+            pipeline.config.ssrt_ao_enabled = True
             pipeline.apply_config(pipeline.config)
-            assert pipeline.ssrtgi_pass.trace_state is SSRTResourceState.ACTIVE
+            assert pipeline.ssrt_gi_pass.trace_state is SSRTResourceState.ACTIVE
 
-            pipeline.config.gi_mode = "OFF"
+            pipeline.config.ssrt_gi_enabled = False
             pipeline.apply_config(pipeline.config)
             # AO still requires the shared diffuse trace.
-            assert pipeline.ssrtgi_pass.trace_state is SSRTResourceState.ACTIVE
-            assert pipeline.ssrtgi_pass.gi_state is SSRTResourceState.READY
+            assert pipeline.ssrt_gi_pass.trace_state is SSRTResourceState.ACTIVE
+            assert pipeline.ssrt_gi_pass.gi_state is SSRTResourceState.READY
         finally:
             pipeline.destroy()
 
@@ -259,12 +259,12 @@ class TestRuntimeToggling:
         from engine.gfx.pipeline import RenderPipeline
         pipeline = _pipeline(render_ctx)
         try:
-            pipeline.config.gi_mode = "SSRTGI"
+            pipeline.config.ssrt_gi_enabled = True
             pipeline.apply_config(pipeline.config)
-            pipeline.ssrtgi_pass._first_frame = False
-            pipeline.config.gi_mode = "OFF"
+            pipeline.ssrt_gi_pass._first_frame = False
+            pipeline.config.ssrt_gi_enabled = False
             pipeline.apply_config(pipeline.config)
-            assert pipeline.ssrtgi_pass._first_frame is True
+            assert pipeline.ssrt_gi_pass._first_frame is True
         finally:
             pipeline.destroy()
 
@@ -272,12 +272,12 @@ class TestRuntimeToggling:
         from engine.gfx.pipeline import RenderPipeline
         pipeline = _pipeline(render_ctx)
         try:
-            pipeline.config.ssr_enabled = True
+            pipeline.config.ssrt_reflections_enabled = True
             pipeline.apply_config(pipeline.config)
-            pipeline.ssr_pass._history_valid = True
-            pipeline.config.ssr_enabled = False
+            pipeline.ssrt_reflections_pass._history_valid = True
+            pipeline.config.ssrt_reflections_enabled = False
             pipeline.apply_config(pipeline.config)
-            assert pipeline.ssr_pass._history_valid is False
+            assert pipeline.ssrt_reflections_pass._history_valid is False
         finally:
             pipeline.destroy()
 
@@ -298,10 +298,10 @@ class TestResizeSafety:
         pipeline = _pipeline(render_ctx)
         try:
             pipeline.resize(640, 480)
-            assert pipeline.ssrtgi_pass.trace_state is SSRTResourceState.ABSENT
-            assert pipeline.ssr_pass.resource_state is SSRTResourceState.ABSENT
-            assert pipeline.ssrtgi_pass.raw_radiance_tex is None
-            assert pipeline.ssr_pass.raw_ssr_tex is None
+            assert pipeline.ssrt_gi_pass.trace_state is SSRTResourceState.ABSENT
+            assert pipeline.ssrt_reflections_pass.resource_state is SSRTResourceState.ABSENT
+            assert pipeline.ssrt_gi_pass.raw_radiance_tex is None
+            assert pipeline.ssrt_reflections_pass.raw_reflections_tex is None
         finally:
             pipeline.destroy()
 
@@ -309,13 +309,13 @@ class TestResizeSafety:
         from engine.gfx.pipeline import RenderPipeline
         pipeline = _pipeline(render_ctx)
         try:
-            pipeline.config.gi_mode = "SSRTGI"
-            pipeline.config.ssr_enabled = True
+            pipeline.config.ssrt_gi_enabled = True
+            pipeline.config.ssrt_reflections_enabled = True
             pipeline.apply_config(pipeline.config)
             pipeline.resize(640, 480)
-            assert pipeline.ssrtgi_pass.raw_radiance_tex.size == (320, 240)
-            assert pipeline.ssrtgi_pass.resolved_tex.size == (640, 480)
-            assert pipeline.ssr_pass.raw_ssr_tex.size == (640, 480)
+            assert pipeline.ssrt_gi_pass.raw_radiance_tex.size == (320, 240)
+            assert pipeline.ssrt_gi_pass.resolved_tex.size == (640, 480)
+            assert pipeline.ssrt_reflections_pass.raw_reflections_tex.size == (640, 480)
         finally:
             pipeline.destroy()
 
@@ -324,14 +324,14 @@ class TestResizeSafety:
         from engine.gfx.pipeline import RenderPipeline
         pipeline = _pipeline(render_ctx)
         try:
-            pipeline.config.gi_mode = "SSRTGI"
+            pipeline.config.ssrt_gi_enabled = True
             pipeline.apply_config(pipeline.config)
-            pipeline.config.gi_mode = "OFF"
+            pipeline.config.ssrt_gi_enabled = False
             pipeline.apply_config(pipeline.config)
-            assert pipeline.ssrtgi_pass.gi_state is SSRTResourceState.READY
+            assert pipeline.ssrt_gi_pass.gi_state is SSRTResourceState.READY
 
             pipeline.resize(640, 480)
-            assert pipeline.ssrtgi_pass.resolved_tex.size == (640, 480)
+            assert pipeline.ssrt_gi_pass.resolved_tex.size == (640, 480)
         finally:
             pipeline.destroy()
 
@@ -360,10 +360,10 @@ class TestDemandDrivenExecution:
             self._render(pipeline, ecs)
             # No SSRT family is dispatched at all when everything is off.
             assert pipeline._active_ssrt_plan.is_empty
-            assert pipeline.ssr_pass.active_backend == "OFF"
-            assert pipeline._graph_context.resources["ssr_texture"] is pipeline.ssr_pass.black_fallback
+            assert pipeline.ssrt_reflections_pass.active_backend == "OFF"
+            assert pipeline._graph_context.resources["ssrt_reflections_texture"] is pipeline.ssrt_reflections_pass.black_fallback
             # The diffuse pass is never dispatched, so it publishes nothing.
-            assert "ssrtgi_texture" not in pipeline._graph_context.resources
+            assert "ssrt_gi_texture" not in pipeline._graph_context.resources
         finally:
             pipeline.destroy()
 
@@ -372,17 +372,17 @@ class TestDemandDrivenExecution:
         from engine.gfx.pipeline import RenderPipeline
         pipeline = _pipeline(render_ctx)
         try:
-            pipeline.config.gi_mode = "OFF"
-            pipeline.config.ao_mode = "SSRT"
-            pipeline.config.ssr_enabled = False
+            pipeline.config.ssrt_gi_enabled = False
+            pipeline.config.ssrt_ao_enabled = True
+            pipeline.config.ssrt_reflections_enabled = False
             pipeline.apply_config(pipeline.config)
             ecs = EntityManager(max_entities=5)
             ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
             self._render(pipeline, ecs)
-            assert pipeline.ao_pass.active_backend == "SSRT"
+            assert pipeline.ao_pass.active_backend == "SSRT-AO"
             # Visibility-only: no GI reconstruction, history stays invalid.
-            assert pipeline.ssrtgi_pass._first_frame is True
-            assert pipeline._graph_context.resources["ssrtgi_texture"] is pipeline.ssrtgi_pass.black_fallback
+            assert pipeline.ssrt_gi_pass._first_frame is True
+            assert pipeline._graph_context.resources["ssrt_gi_texture"] is pipeline.ssrt_gi_pass.black_fallback
         finally:
             pipeline.destroy()
 
@@ -396,8 +396,8 @@ class TestDemandDrivenExecution:
             self._render(pipeline, ecs)
             # SSR-only: the diffuse trace is never dispatched.
             assert pipeline._active_ssrt_plan.diffuse_active is False
-            assert "ssrtgi_texture" not in pipeline._graph_context.resources
-            assert pipeline.ssr_pass.active_backend == "LEGACY"
+            assert "ssrt_gi_texture" not in pipeline._graph_context.resources
+            assert pipeline.ssrt_reflections_pass.active_backend == "LEGACY"
         finally:
             pipeline.destroy()
 
@@ -406,16 +406,16 @@ class TestDemandDrivenExecution:
         from engine.gfx.pipeline import RenderPipeline
         pipeline = _pipeline(render_ctx)
         try:
-            pipeline.config.gi_mode = "SSRTGI"
-            pipeline.config.ao_mode = "SSRT"
-            pipeline.config.ssr_enabled = False
+            pipeline.config.ssrt_gi_enabled = True
+            pipeline.config.ssrt_ao_enabled = True
+            pipeline.config.ssrt_reflections_enabled = False
             pipeline.apply_config(pipeline.config)
             ecs = EntityManager(max_entities=5)
             ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
             self._render(pipeline, ecs)
             assert pipeline._active_ssrt_plan.shares_diffuse
-            assert pipeline.ao_pass.active_backend == "SSRT"
-            assert pipeline.ssrtgi_pass.active_backend == "ADAPTIVE"
+            assert pipeline.ao_pass.active_backend == "SSRT-AO"
+            assert pipeline.ssrt_gi_pass.active_backend == "ADAPTIVE"
         finally:
             pipeline.destroy()
 
@@ -435,13 +435,13 @@ class TestIntrospection:
         from engine.gfx.pipeline import RenderPipeline
         pipeline = _pipeline(render_ctx)
         try:
-            pipeline.config.gi_mode = "SSRTGI"
-            pipeline.config.ao_mode = "SSRT"
-            pipeline.config.ssr_enabled = True
+            pipeline.config.ssrt_gi_enabled = True
+            pipeline.config.ssrt_ao_enabled = True
+            pipeline.config.ssrt_reflections_enabled = True
             pipeline.apply_config(pipeline.config)
             state = pipeline.feature_state()["ssrt"]
-            assert state["requested_consumers"] == ["AO", "GI", "SSR"]
-            assert state["active_consumers"] == ["AO", "GI", "SSR"]
+            assert state["requested_consumers"] == ["AO", "GI", "REFLECTIONS"]
+            assert state["active_consumers"] == ["AO", "GI", "REFLECTIONS"]
             assert state["diffuse_active"] is True
             assert state["specular_active"] is True
             assert state["shares_diffuse"] is True
@@ -472,23 +472,23 @@ class TestIntrospection:
 
 class TestValidatedPipelinePreserved:
     def test_lone_reject_still_precedes_denoise(self):
-        from engine.gfx.passes.ssrtgi_pass import SSRTGIPass
+        from engine.gfx.passes.ssrt_gi_pass import SSRTGIPass
         src = inspect.getsource(SSRTGIPass.execute)
         assert src.index("_lone_reject(") < src.index("_denoise(")
 
     def test_denoise_iterations_still_clamped_0_to_5(self):
-        from engine.gfx.passes.ssrtgi_pass import SSRTGIPass
+        from engine.gfx.passes.ssrt_gi_pass import SSRTGIPass
         src = inspect.getsource(SSRTGIPass.execute)
-        assert "min(5, int(getattr(context.config, \"ssrtgi_denoise_iterations\"" in src
+        assert "min(5, int(getattr(context.config, \"ssrt_gi_denoise_iterations\"" in src
 
     def test_apply_config_still_clamps_iterations(self):
         from engine.gfx.pipeline import RenderPipeline
         src = inspect.getsource(RenderPipeline.apply_config)
-        assert "min(5, int(getattr(new_config, \"ssrtgi_denoise_iterations\"" in src
+        assert "min(5, int(getattr(new_config, \"ssrt_gi_denoise_iterations\"" in src
 
     def test_ao_does_not_use_gi_denoiser(self):
-        from engine.gfx.passes.ao_pass import AmbientOcclusionPass
-        src = inspect.getsource(AmbientOcclusionPass)
+        from engine.gfx.passes.ssrt_ao_pass import SSRTAOPass
+        src = inspect.getsource(SSRTAOPass)
         assert "denoise" not in src.lower()
 
 
@@ -507,15 +507,15 @@ class TestAtomicActivation:
         from engine.gfx.pipeline import RenderPipeline
         pipeline = _pipeline(render_ctx)
         try:
-            pipeline.config.gi_mode = "SSRTGI"
+            pipeline.config.ssrt_gi_enabled = True
             pipeline.apply_config(pipeline.config)
             previous = pipeline._active_ssrt_plan
 
             def boom(_plan):
                 raise RuntimeError("simulated allocation failure")
 
-            pipeline.ssr_pass.apply_plan = boom  # type: ignore[method-assign]
-            pipeline.config.ssr_enabled = True
+            pipeline.ssrt_reflections_pass.apply_plan = boom  # type: ignore[method-assign]
+            pipeline.config.ssrt_reflections_enabled = True
             pipeline.apply_config(pipeline.config)
 
             # Previous plan preserved, failure reported, no half-transition.

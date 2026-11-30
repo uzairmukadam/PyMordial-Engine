@@ -1,12 +1,12 @@
 #version 450 core
 // ============================================================================
-//  SSRT AO — Visibility Reconstruction
+//  SSRT-AO — Visibility Reconstruction
 //
-//  Upsamples the shared local-diffuse visibility (produced by the SSRTGI trace at
-//  trace resolution) to the AO target resolution with a depth-aware bilateral
-//  gather, so AO does not bleed across silhouettes or from background onto
-//  foreground. The result is written to the AO raw target and then filtered by
-//  the existing bilateral blur, keeping the standard ao_texture contract.
+//  Upsamples the shared local-diffuse visibility (produced by the shared diffuse
+//  trace at trace resolution) to the AO target resolution with a depth-aware
+//  bilateral gather, so AO does not bleed across silhouettes or from background
+//  onto foreground. The result is written to the AO raw target and then filtered
+//  by the existing bilateral blur, keeping the standard ao_texture contract.
 //
 //  This shader performs NO ray traversal. It only reconstructs the visibility
 //  already accumulated by the diffuse SSRT workload.
@@ -81,8 +81,8 @@ void main() {
     }
 
     float visibility = wsum > 1e-5 ? clamp(sum / wsum, 0.0, 1.0) : 1.0;
-    // Apply the shared AO intensity exactly once, with the same semantics as the
-    // SSAO/GTAO paths: intensity 0 disables AO, 1 is the estimator's natural
-    // strength, >1 strengthens it (clamped). V is visibility (1 = open).
+    // Apply the shared AO intensity exactly once: intensity 0 disables AO, 1 is
+    // the estimator's natural strength, >1 strengthens it (clamped).
+    // V is visibility (1 = open).
     out_Visibility = clamp(1.0 - u_Intensity * (1.0 - visibility), 0.0, 1.0);
 }

@@ -92,22 +92,21 @@ Hard directional shadows only. The system is deliberately narrow: one orthograph
 - **Steep Parallax Occlusion Mapping (POM)**: Raymarches displacement layers in tangent space with linear search + secant root-finding and POM self-shadowing.
 
 ### 2.6 Global Illumination & Lighting Passes
-- **Ground Truth Ambient Occlusion (GTAO)**: High-performance horizon-based occlusion with spatial bilateral blur filter. Renders at full resolution by default (`RenderConfig.ao_resolution_scale = 1.0`) so its screen-space radius matches the actual viewport; a downscaled target must still be told the full render size or the radius clamp silently shrinks the effect.
-- **Screen-Space Global Illumination (SSGI)**: Real-time indirect diffuse bounce from on-screen surfaces. Renders at full resolution by default (`RenderConfig.ssgi_resolution_scale = 1.0`); lower it to trade sharpness for cost.
-  - **Temporal denoiser** (`RenderConfig.ssgi_temporal_enabled`, default on): a single-frame SSGI estimate is inherently noisy ? a handful of rays per pixel cannot resolve a smooth irradiance field, and spatial filtering alone either leaves the noise or blurs across geometry. Accumulating across frames is what converges it and keeps it stable while the camera moves.
-  - **`ssgi_temporal_blend`** (default 0.90): history weight. Higher accumulates more and converges further, at the cost of slower response to lighting changes.
-  - Reprojection uses the G-buffer velocity buffer, so both camera and object motion are handled. Three guards prevent ghosting: depth validation (the reprojected world position must match the depth the history stored), a neighbourhood clamp (history is bounded to a band around the current spatial result), and motion confidence (fast screen-space motion drops the history weight). History is invalidated on resize and when the GI mode changes.
-- **Ray-Marched Global Illumination (RMGI)**: Cosine-weighted screen-space ray marching gathers neighboring surfaces' emissive, sun-lit, and ambient radiance for colored diffuse bounce. Renders at full resolution by default (`RenderConfig.rmgi_resolution_scale = 1.0`). G-buffer entity IDs reject same-object hits on the same local surface to reduce self-bleed while preserving bounce from other faces and objects. Normal/depth-aware filtering and motion-reprojected temporal accumulation reduce noise and preserve edges; temporal confidence is reduced for fast screen-space motion and history depth is checked in the previous camera view to limit ghosting. History is invalidated when RC is disabled. Screen-space visibility remains limited to on-screen geometry; mutually exclusive with the classic SSGI path.
-- **GI Mode Selection (`GIMode`)**: Runtime-switchable global illumination pipeline via `RenderConfig.gi_mode` — supports `OFF`, `IBL`, `SSGI`, and `RMGI` (SSRC + FFPC).
+- **SSRT-AO (Ambient Occlusion)**: Screen-space ray-traced ambient occlusion. Consumes the shared SSRT diffuse visibility/direction transport and reconstructs an occlusion mask (`ssrt_ao_reconstruct.frag`). Toggle with `RenderConfig.ssrt_ao_enabled`. Renders at full resolution by default (`RenderConfig.ao_resolution_scale = 1.0`) so its screen-space radius matches the actual viewport; a downscaled target must still be told the full render size or the radius clamp silently shrinks the effect. SSRT-AO does not require SSRT-GI reconstruction.
+- **SSRT-GI (Global Illumination)**: Screen-space ray-traced indirect diffuse bounce. Shares the SSRT diffuse trace (`ssrt_diffuse_trace.comp`) with SSRT-AO, then reconstructs (`ssrt_gi_reconstruct.comp`) and denoises (`ssrt_gi_denoise.comp`) the result. Toggle with `RenderConfig.ssrt_gi_enabled`. Renders at half resolution by default (`RenderConfig.ssrt_gi_resolution_scale = 0.5`); lower it to trade sharpness for cost.
+  - **Temporal denoiser** (`RenderConfig.ssrt_gi_temporal_enabled`, default on): a single-frame SSRT-GI estimate is inherently noisy ? a handful of rays per pixel cannot resolve a smooth irradiance field, and spatial filtering alone either leaves the noise or blurs across geometry. Accumulating across frames is what converges it and keeps it stable while the camera moves.
+  - **`ssrt_gi_temporal_blend`** (default 0.90): history weight. Higher accumulates more and converges further, at the cost of slower response to lighting changes.
+  - Reprojection uses the G-buffer velocity buffer, so both camera and object motion are handled. Three guards prevent ghosting: depth validation (the reprojected world position must match the depth the history stored), a neighbourhood clamp (history is bounded to a band around the current spatial result), and motion confidence (fast screen-space motion drops the history weight). History is invalidated on resize and when the SSRT-GI toggle changes.
+- **SSRT-Reflections**: Full-resolution view-space reflection tracing with tight depth intersection and subpixel refinement (`RenderConfig.ssrt_reflections_resolution_scale = 1.0` by default). Rough surfaces use depth/normal-aware reflection reconstruction, and missing screen-space hits fade into prefiltered HDR IBL. SSRT-Reflections remains limited to camera-visible geometry. `RenderConfig.ssrt_reflections_mode` selects `HIZ` (default, hierarchical-Z accelerated march that strides empty space in coarse mips and refines on contact) or `LINEAR` (legacy fixed-step march). Both modes share the same hit validation, so they agree on which hits are accepted. Toggle with `RenderConfig.ssrt_reflections_enabled`.
+- **SSRT-Specular Occlusion / SSRT-Refraction / SSRT-Transmission**: SSRT specular transport consumers, toggled through the SSRT plan (`ssrt_specular_occlusion`, `ssrt_refraction`, `ssrt_transmission`).
 - **Clustered Forward+ Local Lights (`engine.gfx.passes.clustered_lights.ClusteredLightingPass`)**: Computes 3D screen frustum grid clusters to evaluate hundreds of dynamic point and spot lights simultaneously.
-- **Screen-Space Reflections (SSR)**: Full-resolution view-space reflection tracing with tight depth intersection and subpixel refinement (`RenderConfig.ssr_resolution_scale = 1.0` by default). Rough surfaces use depth/normal-aware reflection reconstruction, and missing screen-space hits fade into prefiltered HDR IBL. SSR remains limited to camera-visible geometry. `RenderConfig.ssr_mode` selects `HIZ` (default, hierarchical-Z accelerated march that strides empty space in coarse mips and refines on contact) or `LINEAR` (legacy fixed-step march). Both modes share the same hit validation, so they agree on which hits are accepted.
 - **Image-Based Lighting (IBL)**: Split-sum GGX specular lighting with a runtime sun-driven linear HDR sky, solid-angle-aware roughness prefiltering across the full mip chain, cosine-convolved diffuse irradiance, and a BRDF integration LUT.
 - **Atmosphere & Sky (`engine.gfx.atmosphere.AtmosphereSystem`)**: Configurable Hillaire Rayleigh/Mie/ozone scattering, planetary dimensions and scale heights, day/night lighting, sun and moon discs, procedural clouds, and a separate star-and-nebula space mode. Built-in presets cover Earth day/sunset/night, two alien atmospheres, and outer space; `AtmosphereConfig` can be customized directly per project.
 - **Solar Kinematics**: `compute_sun_vector` derives the sun from a direct East-North-Up vector, so the arc is continuous through solar noon (an azimuth-only formulation degenerates there and snaps by 90 degrees). `AtmosphereConfig.declination_deg` sets the seasonal tilt; `latitude_deg` and `azimuth_deg` set the observer position and heading.
 - **Global Light System (`engine.modules.atmosphere.global_light.GlobalLightSystem`)**: Single source of truth for `sun_dir`/`sun_lux`/`moon_dir`/`moon_lux`/`moon_phase`/`ambient` plus `primary_dir`/`primary_lux`, which pick whichever body is above the horizon. Shadows, fog, particles, and clouds all read this one surface. The moon orbits on its own hour angle (`moon_orbit_offset_hours`) and its own orbital plane (`moon_declination_deg`, `moon_azimuth_offset_deg`), so it does not simply retrace the sun's arc; its intensity is modulated by the sun-moon separation. All three lunar parameters default to values that preserve the historical antipodal moon, so projects opt in to an independent lunar path.
 - **Sky Tuning**: `AtmosphereConfig.sky_exposure` and `sky_saturation` scale the sky radiance; the day/night blend is driven by sun transmittance so twilight passes through blue, orange, and deep blue instead of snapping.
 - **Volumetric Fog**: Froxel raymarch through anisotropic participating media. Shared phase functions, noise, and CSM sampling live in `shaders/common/volumetrics.glsl` so fog, particles, and clouds use one canonical implementation.
-- **Shared Blur Library**: `shaders/common/blur.glsl` provides Gaussian, Kawase, tent, and depth/normal-aware bilateral kernels. `engine.gfx.passes.blur_pass.BlurPass` owns the ping-pong pair so low-resolution features (AO, SSR, SSGI) share one implementation.
+- **Shared Blur Library**: `shaders/common/blur.glsl` provides Gaussian, Kawase, tent, and depth/normal-aware bilateral kernels. `engine.gfx.passes.blur_pass.BlurPass` owns the ping-pong pair so low-resolution features (SSRT-AO, SSRT-Reflections, SSRT-GI) share one implementation.
 
 ### 2.7 Entity Shapes & Water Surfaces
 - `EntityManager.create_entity` supports the built-in `cube`, `sphere`, `plane`, `capsule`, `cylinder`, `cone`, and `water` shapes. `dimensions` sets local mesh size in meters; `shape`, `position`, `rotation`, `scale`, and material values can also be edited later through `TransformProxy`.
@@ -142,13 +141,12 @@ Every screen-space effect owns its own render scale, so quality can be traded fo
 
 | Config field | Effect |
 | --- | --- |
-| `ao_resolution_scale` | GTAO / SSAO |
-| `ssgi_resolution_scale` | Screen-space GI |
-| `rmgi_resolution_scale` | Ray-Marched Global Illumination |
-| `ssr_resolution_scale` | Screen-space reflections |
+| `ao_resolution_scale` | SSRT-AO |
+| `ssrt_gi_resolution_scale` | SSRT-GI |
+| `ssrt_reflections_resolution_scale` | SSRT-Reflections |
 | `lens_flare_resolution_scale` | Anamorphic and solar flares |
 
-Scales are clamped to `[0.25, 1.0]` and re-applied on both `RenderPipeline.apply_config()` and `RenderPipeline.resize()`, so a window resize never silently resets an effect to a stale size. Shaders that measure distances in pixels (SSR's Hi-Z march) read the effect's own target resolution rather than the viewport, so a downscaled target still traces the correct ray length.
+Scales are clamped to `[0.25, 1.0]` and re-applied on both `RenderPipeline.apply_config()` and `RenderPipeline.resize()`, so a window resize never silently resets an effect to a stale size. Shaders that measure distances in pixels (SSRT-Reflections' Hi-Z march) read the effect's own target resolution rather than the viewport, so a downscaled target still traces the correct ray length.
 
 ### 2.10 Non-Blocking GPU Pass Profiler (`engine.gfx.gpu_profiler.GpuPassProfiler`)
 
@@ -158,20 +156,19 @@ Scales are clamped to `[0.25, 1.0]` and re-applied on both `RenderPipeline.apply
 | --- | --- |
 | `G-buffer` | MDI + tessellated G-Buffer submission |
 | `Hi-Z` | `HiZPass.execute` (copy + downsample chain) |
-| `AO` | `AmbientOcclusionPass.execute` (raw AO + bilateral blur) |
-| `SSGI total` | `SSGIPass.execute` (trace + H/V filter + history copy) |
-| `RC total` | `RMGIPass.execute` (raymarch + merge) |
-| `SSR` | `SSRPass.execute` |
+| `SSRT-AO` | `SSRTAOPass.execute` (visibility reconstruction) |
+| `SSRT-GI` | `SSRTGIPass.execute` (shared diffuse trace + reconstruct + denoise) |
+| `SSRT-Reflections` | `SSRTReflectionsPass.execute` |
 | `Deferred resolve` | `resolve_vao.render` |
 
-Only the selected GI path is recorded, so `SSGI total` and `RC total` never both appear. Results are harvested from a 3-frame ring of query frames, so a query is never read in the frame that created it and no `glFinish` is issued. A region not recorded in a frame (disabled pass) reports `0.0` rather than a stale value. Query objects are allocated once per region and reused; `resize()` is a no-op and `destroy()` releases them.
+Only enabled SSRT regions are recorded. Results are harvested from a 3-frame ring of query frames, so a query is never read in the frame that created it and no `glFinish` is issued. A region not recorded in a frame (disabled pass) reports `0.0` rather than a stale value. Query objects are allocated once per region and reused; `resize()` is a no-op and `destroy()` releases them.
 
 ```python
 profiler.begin_frame()
 with profiler.region("Hi-Z"):
     hiz_pass.execute(ctx)
-profiler.begin("SSR")
-ssr_pass.execute(ctx)
+profiler.begin("SSRT-Reflections")
+ssrt_reflections_pass.execute(ctx)
 profiler.end()
 profiler.end_frame()
 
@@ -198,29 +195,29 @@ Four includes under `shaders/common/` centralize depth math so effects do not ea
 
 **Tracer.** `TraceHiZ` projects the ray, computes the parametric exit from the current cell, compares the ray's depth interval against the cell bounds, and either jumps past the cell (coarsening the mip) or descends without advancing. At mip zero it confirms against the full-resolution depth buffer. Miss reasons distinguish left-screen, exceeded-distance, exceeded-iterations, invalid-projection, and no-intersection.
 
-**SSR backends.** `RenderConfig.ssr_backend` selects `LEGACY` (the original in-shader march) or `HIZ_BOUNDS` (the shared tracer). `ssr_debug_view` selects hit UV, distance, iteration count, miss reason, or final mip. The legacy path remains the default.
+**SSRT-Reflections backends.** `RenderConfig.ssrt_reflections_backend` selects `LEGACY` (the original in-shader march) or `HIZ_BOUNDS` (the shared tracer). `ssrt_reflections_debug_view` selects hit UV, distance, iteration count, miss reason, or final mip. The legacy path remains the default.
 
-### 2.12 SSGI Reconstruction Stages
+### 2.12 SSRT-GI Reconstruction Stages
 
-SSGI reconstruction is three separate responsibilities, not one blur shader doing both:
+SSRT-GI reconstruction is three separate responsibilities, not one blur shader doing both:
 
 | Stage | Shader | Runs | Reads history/motion |
 | --- | --- | --- | --- |
-| Spatial filter | `ssgi_blur.frag` | twice (H then V) | **no** |
-| Temporal resolve | `ssgi_temporal.frag` | exactly once | yes |
-| History update | `copy_framebuffer` | once | — |
+| Spatial filter | `ssrt_gi_denoise.comp` | twice (H then V) | **no** |
+| Temporal resolve | `ssrt_gi_denoise.comp` | exactly once | yes |
+| History update | `copy_framebuffer` | once | ? |
 
-Resource roles: `raw_ssgi_tex` (trace), `spatial_x_tex` (horizontal), `spatial_y_tex` (vertical), `resolved_ssgi_tex` (published), `history_ssgi_tex` (previous resolved).
+Resource roles: `raw_radiance_tex` (shared SSRT diffuse trace), `spatial_x_tex` (horizontal), `spatial_y_tex` (vertical), `resolved_radiance_tex` (published), `history_radiance_tex` (previous resolved).
 
-**History contract:** `rgb` = resolved indirect radiance, `a` = positive linear view depth of the pixel that produced `rgb`. The alpha is what makes reprojection safe — a history sample is only blended when its stored depth matches the depth this pixel reprojects to.
+**History contract:** `rgb` = resolved indirect radiance, `a` = positive linear view depth of the pixel that produced `rgb`. The alpha is what makes reprojection safe ? a history sample is only blended when its stored depth matches the depth this pixel reprojects to.
 
-History is invalidated on resize, on the first frame, on explicit `invalidate_history()`, and whenever `gi_mode` leaves `SSGI`.
+History is invalidated on resize, on the first frame, on explicit `invalidate_history()`, and whenever `ssrt_gi_enabled` turns off.
 
-**Trace backends.** `ssgi_backend` selects `LEGACY` (fixed-step marcher) or `HIZ_BOUNDS` (shared `TraceHiZ`). SSGI-specific work — hemisphere sampling, backface rejection, distance attenuation, edge confidence, radiance integration — stays in `ssgi_trace.frag`. `ssgi_debug_view` exposes raw radiance, hit UV, hit distance, hit ratio, iterations, miss reason, self-rejection and surface rejection. `ssgi_surface_reject` is off by default because it also rejects legitimate same-object bounces.
+**Shared transport.** SSRT-GI and SSRT-AO both consume the SSRT diffuse trace (`ssrt_diffuse_trace.comp`), which publishes `ssrt_diffuse_radiance`, `ssrt_diffuse_visibility`, `ssrt_diffuse_support` and `ssrt_diffuse_direction`. The trace is owned by the SSRT diffuse transport, not by SSRT-GI, so SSRT-AO works with SSRT-GI disabled.
 
-### 2.13 AO Hi-Z Bounds Backend
+### 2.13 SSRT-AO Reconstruction
 
-`RenderConfig.ao_backend` selects `LEGACY` (`gtao.frag`) or `HIZ_BOUNDS` (`gtao_hiz.frag`). The Hi-Z variant keeps the identical horizon model and adds one conservative step: each horizon tap queries the bounds hierarchy at the mip whose texel footprint matches the step's screen-space radius, and skips the full-resolution depth fetch when the ray's depth interval cannot reach the cell's geometry interval. `ao_debug_view` exposes the selected mip, bounds occupancy, rejected count and refined count.
+`ssrt_ao_reconstruct.frag` consumes the shared SSRT diffuse visibility/direction transport and reconstructs the occlusion mask. There is no backend selection: SSRT-AO is the only AO implementation. `ao_debug_view` exposes the raw and directional AO diagnostics.
 
 ### 2.14 Debug Menu Coverage
 
@@ -228,9 +225,9 @@ Every new backend is switchable from the F2 panel, and the values persist throug
 
 | Control | Location | Values |
 | --- | --- | --- |
-| `SSGI Backend` | F2 → Lighting (when GI = SSGI) | `LEGACY`, `HIZ_BOUNDS` |
-| `AO Backend` | F2 → Lighting (when AO = GTAO) | `LEGACY`, `HIZ_BOUNDS` |
-| `SSR Backend` | F2 → Image Quality (when SSR on) | `LEGACY`, `HIZ_BOUNDS` |
+| `SSRT-GI` | F2 ? Lighting | on / off |
+| `SSRT-AO` | F2 ? Lighting | on / off |
+| `SSRT-Reflections` | F2 ? Image Quality | on / off |
 | `Hi-Z Mip Level` | F2 → G-Buffer Debug (mode `HIZ`) | 0–10 |
 | `Hi-Z Bounds Mip Level` | F2 → G-Buffer Debug (modes 17–22) | 0–10 |
 

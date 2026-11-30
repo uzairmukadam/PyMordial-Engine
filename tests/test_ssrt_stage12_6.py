@@ -21,9 +21,9 @@ from engine.gfx.ssrt_plan import (
 
 def _cfg(gi="OFF", ao="OFF", ssr=False, refraction=False) -> RenderConfig:
     cfg = RenderConfig()
-    cfg.gi_mode = gi
-    cfg.ao_mode = ao
-    cfg.ssr_enabled = ssr
+    cfg.ssrt_gi_enabled = (gi == "SSRT-GI")
+    cfg.ssrt_ao_enabled = (ao == "SSRT-AO")
+    cfg.ssrt_reflections_enabled = ssr
     cfg.ssrt_refraction = refraction
     return cfg
 
@@ -53,7 +53,7 @@ class TestRefractionRequirement:
 
     def test_refraction_coexists_with_all(self):
         plan = resolve_ssrt_plan(
-            _cfg(gi="SSRTGI", ao="SSRT", ssr=True, refraction=True)
+            _cfg(gi="SSRT-GI", ao="SSRT-AO", ssr=True, refraction=True)
         )
         assert plan.diffuse_active
         assert plan.specular_active
@@ -68,7 +68,7 @@ class TestRefractionLifecycle:
         yield ctx
 
     def test_absent_when_unused(self, render_ctx: RenderContext):
-        pipeline = _pipeline(render_ctx, gi="SSRTGI")
+        pipeline = _pipeline(render_ctx, gi="SSRT-GI")
         try:
             pipeline.apply_config(pipeline.config)
             assert pipeline.ssrt_refraction_pass.resource_state is SSRTResourceState.ABSENT
@@ -105,7 +105,7 @@ class TestRefractionLifecycle:
             pipeline.destroy()
 
     def test_resize_skips_absent(self, render_ctx: RenderContext):
-        pipeline = _pipeline(render_ctx, gi="SSRTGI")
+        pipeline = _pipeline(render_ctx, gi="SSRT-GI")
         try:
             pipeline.apply_config(pipeline.config)
             pipeline.resize(640, 480)
@@ -150,7 +150,7 @@ class TestRefractionExecution:
             pipeline.destroy()
 
     def test_no_work_when_disabled(self, render_ctx: RenderContext):
-        pipeline = _pipeline(render_ctx, gi="SSRTGI")
+        pipeline = _pipeline(render_ctx, gi="SSRT-GI")
         try:
             pipeline.apply_config(pipeline.config)
             self._render(pipeline)

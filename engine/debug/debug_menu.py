@@ -36,18 +36,9 @@ except ImportError:
 
 
 # Tracing backend choices. LEGACY is the pre-existing implementation.
-_SSGI_BACKENDS = ("LEGACY",)
-_SSR_BACKENDS = ("LEGACY",)
-_AO_BACKENDS = ("LEGACY",)
-_RMGI_TRAVERSAL_MODES = ("LINEAR",)
-
-
-def _backend_index(value: str, choices: tuple[str, ...]) -> int:
-    """Returns the combo index for a backend name, defaulting to LEGACY."""
-    try:
-        return choices.index(str(value).upper())
-    except ValueError:
-        return 0
+_SSRT_GI_BACKENDS = ("LEGACY",)
+_SSRT_REFLECTIONS_BACKENDS = ("LEGACY",)
+_SSRT_AO_BACKENDS = ("LEGACY",)
 
 
 class DebugMenu:
@@ -671,283 +662,148 @@ class DebugMenu:
                     self.toast.show(f"G-Buffer Mode: {et.gbuffer_debug.name}", duration=2.0)
 
             if imgui.collapsing_header(
-                "Lighting: Global Illumination & Occlusion", imgui.TreeNodeFlags_.default_open.value
+                "Lighting: SSRT Global Illumination & Occlusion", imgui.TreeNodeFlags_.default_open.value
             ):
-                # GI Mode (OFF, IBL, SSGI, RMGI, SSRTGI)
-                gi_modes = ["OFF", "IBL", "SSGI", "RMGI", "SSRTGI"]
-                curr_gi_idx = gi_modes.index(et.gi_mode) if et.gi_mode in gi_modes else 3
-                gi_changed, new_gi_idx = imgui.combo("GI Mode", curr_gi_idx, gi_modes)
-                if gi_changed and new_gi_idx != curr_gi_idx:
-                    et.gi_mode = gi_modes[new_gi_idx]
+                # SSRT-GI toggle
+                gi_changed, gi_val = imgui.checkbox("SSRT-GI (Global Illumination)", et.ssrt_gi_enabled)
+                if gi_changed:
+                    et.ssrt_gi_enabled = gi_val
                     et.mark_custom()
-                    self.toast.show(f"GI Mode: {et.gi_mode}", duration=2.0)
+                    self.toast.show(f"SSRT-GI: {'ON' if gi_val else 'OFF'}", duration=2.0)
 
-                if et.gi_mode == "SSGI":
-                    ssgi_st_changed, ssgi_st_val = imgui.slider_int("SSGI Steps", et.ssgi_steps, 4, 32)
-                    if ssgi_st_changed:
-                        et.ssgi_steps = ssgi_st_val
-                        et.mark_custom()
-
-                    ssgi_ray_changed, ssgi_ray_val = imgui.slider_int("SSGI Rays", getattr(et, "ssgi_rays", 8), 1, 16)
-                    if ssgi_ray_changed:
-                        et.ssgi_rays = ssgi_ray_val
-                        et.mark_custom()
-
-                    ssgi_dist_changed, ssgi_dist_val = imgui.slider_float(
-                        "SSGI Distance", getattr(et, "ssgi_ray_distance", 3.0), 0.5, 8.0, "%.1fm"
-                    )
-                    if ssgi_dist_changed:
-                        et.ssgi_ray_distance = ssgi_dist_val
-                        et.mark_custom()
-
-                    ssgi_thick_changed, ssgi_thick_val = imgui.slider_float(
-                        "SSGI Thickness", getattr(et, "ssgi_thickness", 0.35), 0.05, 1.0, "%.2fm"
-                    )
-                    if ssgi_thick_changed:
-                        et.ssgi_thickness = ssgi_thick_val
-                        et.mark_custom()
-
-                    ssgi_in_changed, ssgi_in_val = imgui.slider_float(
-                        "SSGI Intensity", et.ssgi_intensity, 0.1, 3.0, "%.2f"
-                    )
-                    if ssgi_in_changed:
-                        et.ssgi_intensity = ssgi_in_val
-                        et.mark_custom()
-
-                    ssgi_res_changed, ssgi_res_val = imgui.slider_float(
-                        "SSGI Resolution Scale",
-                        float(getattr(et, "ssgi_resolution_scale", 1.0)),
-                        0.25,
-                        1.0,
-                        "%.2f",
-                    )
-                    if ssgi_res_changed:
-                        et.ssgi_resolution_scale = ssgi_res_val
-                        et.mark_custom()
-
-                    ssgi_t_changed, ssgi_t_val = imgui.checkbox(
-                        "SSGI Temporal Denoise", bool(getattr(et, "ssgi_temporal_enabled", True))
-                    )
-                    if ssgi_t_changed:
-                        et.ssgi_temporal_enabled = ssgi_t_val
-                        et.mark_custom()
-
-                    if getattr(et, "ssgi_temporal_enabled", True):
-                        ssgi_tb_changed, ssgi_tb_val = imgui.slider_float(
-                            "SSGI Temporal Blend",
-                            float(getattr(et, "ssgi_temporal_blend", 0.90)),
-                            0.0,
-                            0.95,
-                            "%.2f",
-                        )
-                        if ssgi_tb_changed:
-                            et.ssgi_temporal_blend = ssgi_tb_val
-                            et.mark_custom()
-
-                if et.gi_mode == "RMGI":
-                    rmgi_ray_count_changed, rmgi_ray_count = imgui.slider_int("RMGI Ray Count", et.rmgi_ray_count, 4, 32)
-                    if rmgi_ray_count_changed:
-                        et.rmgi_ray_count = rmgi_ray_count
-                        et.mark_custom()
-
-                    rmgi_in_changed, rmgi_in_val = imgui.slider_float(
-                        "RMGI Intensity", getattr(et, "rmgi_intensity", 1.0), 0.1, 3.0, "%.2f"
-                    )
-                    if rmgi_in_changed:
-                        et.rmgi_intensity = rmgi_in_val
-                        et.mark_custom()
-
-                    rmgi_c0_changed, rmgi_c0_val = imgui.slider_float(
-                        "RMGI C0 Range", getattr(et, "rmgi_interval_c0", 0.40), 0.1, 1.0, "%.2fm"
-                    )
-                    if rmgi_c0_changed:
-                        et.rmgi_interval_c0 = rmgi_c0_val
-                        et.mark_custom()
-
-                    rmgi_c1_changed, rmgi_c1_val = imgui.slider_float(
-                        "RMGI C1 Range", getattr(et, "rmgi_interval_c1", 2.50), 1.0, 6.0, "%.1fm"
-                    )
-                    if rmgi_c1_changed:
-                        et.rmgi_interval_c1 = rmgi_c1_val
-                        et.mark_custom()
-
-                    rmgi_c2_changed, rmgi_c2_val = imgui.slider_float("RMGI C2 Range", et.rmgi_interval_c2, 6.0, 100.0, "%.1fm")
-                    if rmgi_c2_changed:
-                        et.rmgi_interval_c2 = rmgi_c2_val
-                        et.mark_custom()
-
-                    rmgi_steps_c0_changed, rmgi_steps_c0 = imgui.slider_int("RMGI C0 Steps", et.rmgi_steps_c0, 1, 32)
-                    if rmgi_steps_c0_changed:
-                        et.rmgi_steps_c0 = rmgi_steps_c0
-                        et.mark_custom()
-
-                    rmgi_steps_c1_changed, rmgi_steps_c1 = imgui.slider_int("RMGI C1 Steps", et.rmgi_steps_c1, 1, 32)
-                    if rmgi_steps_c1_changed:
-                        et.rmgi_steps_c1 = rmgi_steps_c1
-                        et.mark_custom()
-
-                    rmgi_thickness_changed, rmgi_thickness = imgui.slider_float(
-                        "RMGI Thickness", et.rmgi_thickness, 0.01, 1.0, "%.2fm"
-                    )
-                    if rmgi_thickness_changed:
-                        et.rmgi_thickness = rmgi_thickness
-                        et.mark_custom()
-
-                    rmgi_blend_changed, rmgi_blend_val = imgui.slider_float(
-                        "RMGI Temporal Blend", getattr(et, "rmgi_temporal_blend", 0.96), 0.0, 0.98, "%.2f"
-                    )
-                    if rmgi_blend_changed:
-                        et.rmgi_temporal_blend = rmgi_blend_val
-                        et.mark_custom()
-
-                    rmgi_res_changed, rmgi_res_val = imgui.slider_float(
-                        "RMGI Resolution Scale",
-                        float(getattr(et, "rmgi_resolution_scale", 1.0)),
-                        0.25,
-                        1.0,
-                        "%.2f",
-                    )
-                    if rmgi_res_changed:
-                        et.rmgi_resolution_scale = rmgi_res_val
-                        et.mark_custom()
-
-                if et.gi_mode == "SSRTGI" or et.ao_mode == "SSRT":
-                    # Shared diffuse SSRT workload controls. The internal config
-                    # fields keep their historical `ssrtgi_*` names, but they now
-                    # govern the single shared diffuse trace used by both SSRTGI
-                    # radiance and SSRT AO visibility.
-                    _ssrt_tree = "SSRTGI Quality" if et.gi_mode == "SSRTGI" else "Diffuse SSRT Quality"
-                    if imgui.tree_node(_ssrt_tree):
-                        c, v = imgui.slider_float("Diffuse SSRT Resolution", float(getattr(et, "ssrtgi_resolution_scale", 0.5)), 0.25, 1.0, "%.2f")
+                if et.ssrt_gi_enabled:
+                    # Shared diffuse SSRT workload controls. These fields govern
+                    # the single shared diffuse trace used by both SSRT-GI
+                    # radiance and SSRT-AO visibility.
+                    if imgui.tree_node("SSRT-GI Quality"):
+                        c, v = imgui.slider_float("Diffuse SSRT Resolution", float(getattr(et, "ssrt_gi_resolution_scale", 0.5)), 0.25, 1.0, "%.2f")
                         if c:
-                            et.ssrtgi_resolution_scale = v
+                            et.ssrt_gi_resolution_scale = v
                             et.mark_custom()
-                        c, v = imgui.slider_int("Diffuse SSRT Rays", int(getattr(et, "ssrtgi_ray_count", 1)), 1, 32)
+                        c, v = imgui.slider_int("Diffuse SSRT Rays", int(getattr(et, "ssrt_gi_ray_count", 1)), 1, 32)
                         if c:
-                            et.ssrtgi_ray_count = v
+                            et.ssrt_gi_ray_count = v
                             et.mark_custom()
                             # Ray count changes the sample budget, so the temporal
                             # history was accumulated under a different estimator
                             # variance. Invalidate it to avoid mixing states.
                             _pipe = getattr(self.app, "pipeline", None) if self.app is not None else None
-                            _ap = getattr(_pipe, "ssrtgi_pass", None) if _pipe is not None else None
+                            _ap = getattr(_pipe, "ssrt_gi_pass", None) if _pipe is not None else None
                             if _ap is not None:
                                 _ap.invalidate_history()
-                        imgui.text(f"Diffuse SSRT Rays: {int(getattr(et, 'ssrtgi_ray_count', 1))}")
+                        imgui.text(f"Diffuse SSRT Rays: {int(getattr(et, 'ssrt_gi_ray_count', 1))}")
                         # Stage 9/10 production SSRT denoiser controls.
-                        c, v = imgui.checkbox("Temporal History", bool(getattr(et, "ssrtgi_temporal_enabled", True)))
+                        c, v = imgui.checkbox("Temporal History", bool(getattr(et, "ssrt_gi_temporal_enabled", True)))
                         if c:
-                            et.ssrtgi_temporal_enabled = v
+                            et.ssrt_gi_temporal_enabled = v
                             et.mark_custom()
                             _pipe = getattr(self.app, "pipeline", None) if self.app is not None else None
-                            _ap = getattr(_pipe, "ssrtgi_pass", None) if _pipe is not None else None
+                            _ap = getattr(_pipe, "ssrt_gi_pass", None) if _pipe is not None else None
                             if _ap is not None:
                                 # Re-enabling must start from a clean history.
                                 _ap.invalidate_history()
-                        c, v = imgui.slider_int("Denoiser Iterations", int(getattr(et, "ssrtgi_denoise_iterations", 2)), 0, 5)
+                        c, v = imgui.slider_int("Denoiser Iterations", int(getattr(et, "ssrt_gi_denoise_iterations", 2)), 0, 5)
                         if c:
-                            et.ssrtgi_denoise_iterations = v
+                            et.ssrt_gi_denoise_iterations = v
                             et.mark_custom()
-                        c, v = imgui.checkbox("Lone Sample Rejection", bool(getattr(et, "ssrtgi_lone_reject_enabled", True)))
+                        c, v = imgui.checkbox("Lone Sample Rejection", bool(getattr(et, "ssrt_gi_lone_reject_enabled", True)))
                         if c:
-                            et.ssrtgi_lone_reject_enabled = v
+                            et.ssrt_gi_lone_reject_enabled = v
                             et.mark_custom()
                         if imgui.tree_node("Denoiser Advanced"):
-                            c, v = imgui.slider_float("Denoise Strength", float(getattr(et, "ssrtgi_denoise_strength", 1.0)), 0.0, 1.0, "%.2f")
+                            c, v = imgui.slider_float("Denoise Strength", float(getattr(et, "ssrt_gi_denoise_strength", 1.0)), 0.0, 1.0, "%.2f")
                             if c:
-                                et.ssrtgi_denoise_strength = v
+                                et.ssrt_gi_denoise_strength = v
                                 et.mark_custom()
-                            c, v = imgui.slider_float("Depth Strength", float(getattr(et, "ssrtgi_denoise_depth_strength", 1.0)), 0.1, 4.0, "%.2f")
+                            c, v = imgui.slider_float("Depth Strength", float(getattr(et, "ssrt_gi_denoise_depth_strength", 1.0)), 0.1, 4.0, "%.2f")
                             if c:
-                                et.ssrtgi_denoise_depth_strength = v
+                                et.ssrt_gi_denoise_depth_strength = v
                                 et.mark_custom()
-                            c, v = imgui.slider_float("Normal Strength", float(getattr(et, "ssrtgi_denoise_normal_strength", 16.0)), 1.0, 64.0, "%.1f")
+                            c, v = imgui.slider_float("Normal Strength", float(getattr(et, "ssrt_gi_denoise_normal_strength", 16.0)), 1.0, 64.0, "%.1f")
                             if c:
-                                et.ssrtgi_denoise_normal_strength = v
+                                et.ssrt_gi_denoise_normal_strength = v
                                 et.mark_custom()
-                            c, v = imgui.slider_int("Lone Min Support", int(getattr(et, "ssrtgi_lone_reject_min_support", 2)), 1, 8)
+                            c, v = imgui.slider_int("Lone Min Support", int(getattr(et, "ssrt_gi_lone_reject_min_support", 2)), 1, 8)
                             if c:
-                                et.ssrtgi_lone_reject_min_support = v
+                                et.ssrt_gi_lone_reject_min_support = v
                                 et.mark_custom()
                             imgui.tree_pop()
                         imgui.tree_pop()
-                    if imgui.tree_node("SSRTGI Range"):
-                        c, v = imgui.slider_float("Near End", float(getattr(et, "ssrtgi_near_end", 3.0)), 0.5, 10.0, "%.1fm")
+                    if imgui.tree_node("SSRT-GI Range"):
+                        c, v = imgui.slider_float("Near End", float(getattr(et, "ssrt_gi_near_end", 3.0)), 0.5, 10.0, "%.1fm")
                         if c:
-                            et.ssrtgi_near_end = v
+                            et.ssrt_gi_near_end = v
                             et.mark_custom()
-                        c, v = imgui.slider_float("Mid End", float(getattr(et, "ssrtgi_mid_end", 12.0)), 2.0, 30.0, "%.1fm")
+                        c, v = imgui.slider_float("Mid End", float(getattr(et, "ssrt_gi_mid_end", 12.0)), 2.0, 30.0, "%.1fm")
                         if c:
-                            et.ssrtgi_mid_end = v
+                            et.ssrt_gi_mid_end = v
                             et.mark_custom()
-                        c, v = imgui.slider_float("Far End", float(getattr(et, "ssrtgi_far_end", 40.0)), 10.0, 120.0, "%.1fm")
+                        c, v = imgui.slider_float("Far End", float(getattr(et, "ssrt_gi_far_end", 40.0)), 10.0, 120.0, "%.1fm")
                         if c:
-                            et.ssrtgi_far_end = v
+                            et.ssrt_gi_far_end = v
                             et.mark_custom()
-                        c, v = imgui.slider_int("Near Steps", int(getattr(et, "ssrtgi_near_steps", 7)), 1, 32)
+                        c, v = imgui.slider_int("Near Steps", int(getattr(et, "ssrt_gi_near_steps", 7)), 1, 32)
                         if c:
-                            et.ssrtgi_near_steps = v
+                            et.ssrt_gi_near_steps = v
                             et.mark_custom()
-                        c, v = imgui.slider_int("Mid Steps", int(getattr(et, "ssrtgi_mid_steps", 5)), 1, 32)
+                        c, v = imgui.slider_int("Mid Steps", int(getattr(et, "ssrt_gi_mid_steps", 5)), 1, 32)
                         if c:
-                            et.ssrtgi_mid_steps = v
+                            et.ssrt_gi_mid_steps = v
                             et.mark_custom()
-                        c, v = imgui.slider_int("Far Steps", int(getattr(et, "ssrtgi_far_steps", 4)), 1, 32)
+                        c, v = imgui.slider_int("Far Steps", int(getattr(et, "ssrt_gi_far_steps", 4)), 1, 32)
                         if c:
-                            et.ssrtgi_far_steps = v
+                            et.ssrt_gi_far_steps = v
                             et.mark_custom()
-                        c, v = imgui.slider_int("Near Refine", int(getattr(et, "ssrtgi_near_refine_steps", 3)), 0, 8)
+                        c, v = imgui.slider_int("Near Refine", int(getattr(et, "ssrt_gi_near_refine_steps", 3)), 0, 8)
                         if c:
-                            et.ssrtgi_near_refine_steps = v
+                            et.ssrt_gi_near_refine_steps = v
                             et.mark_custom()
-                        c, v = imgui.slider_int("Mid Rate (1/N)", int(getattr(et, "ssrtgi_mid_rate", 2)), 1, 16)
+                        c, v = imgui.slider_int("Mid Rate (1/N)", int(getattr(et, "ssrt_gi_mid_rate", 2)), 1, 16)
                         if c:
-                            et.ssrtgi_mid_rate = v
+                            et.ssrt_gi_mid_rate = v
                             et.mark_custom()
-                        c, v = imgui.slider_int("Far Rate (1/N)", int(getattr(et, "ssrtgi_far_rate", 4)), 1, 16)
+                        c, v = imgui.slider_int("Far Rate (1/N)", int(getattr(et, "ssrt_gi_far_rate", 4)), 1, 16)
                         if c:
-                            et.ssrtgi_far_rate = v
-                            et.mark_custom()
-                        imgui.tree_pop()
-                    if imgui.tree_node("SSRTGI Reconstruction"):
-                        c, v = imgui.slider_float("Temporal Blend", float(getattr(et, "ssrtgi_temporal_blend", 0.90)), 0.0, 0.95, "%.2f")
-                        if c:
-                            et.ssrtgi_temporal_blend = v
-                            et.mark_custom()
-                        c, v = imgui.slider_float("Spatial Strength", float(getattr(et, "ssrtgi_spatial_strength", 1.0)), 0.0, 1.0, "%.2f")
-                        if c:
-                            et.ssrtgi_spatial_strength = v
-                            et.mark_custom()
-                        c, v = imgui.slider_float("Depth Edge", float(getattr(et, "ssrtgi_depth_edge", 1.0)), 0.1, 4.0, "%.2f")
-                        if c:
-                            et.ssrtgi_depth_edge = v
-                            et.mark_custom()
-                        c, v = imgui.slider_float("Normal Edge", float(getattr(et, "ssrtgi_normal_edge", 16.0)), 1.0, 64.0, "%.0f")
-                        if c:
-                            et.ssrtgi_normal_edge = v
+                            et.ssrt_gi_far_rate = v
                             et.mark_custom()
                         imgui.tree_pop()
-                    if imgui.tree_node("SSRTGI Lighting"):
-                        c, v = imgui.slider_float("Intensity", float(getattr(et, "ssrtgi_intensity", 1.0)), 0.1, 3.0, "%.2f")
+                    if imgui.tree_node("SSRT-GI Reconstruction"):
+                        c, v = imgui.slider_float("Temporal Blend", float(getattr(et, "ssrt_gi_temporal_blend", 0.90)), 0.0, 0.95, "%.2f")
                         if c:
-                            et.ssrtgi_intensity = v
+                            et.ssrt_gi_temporal_blend = v
                             et.mark_custom()
-                        c, v = imgui.slider_float("Radiance Clamp", float(getattr(et, "ssrtgi_radiance_clamp", 4.0)), 0.5, 16.0, "%.1f")
+                        c, v = imgui.slider_float("Spatial Strength", float(getattr(et, "ssrt_gi_spatial_strength", 1.0)), 0.0, 1.0, "%.2f")
                         if c:
-                            et.ssrtgi_radiance_clamp = v
+                            et.ssrt_gi_spatial_strength = v
+                            et.mark_custom()
+                        c, v = imgui.slider_float("Depth Edge", float(getattr(et, "ssrt_gi_depth_edge", 1.0)), 0.1, 4.0, "%.2f")
+                        if c:
+                            et.ssrt_gi_depth_edge = v
+                            et.mark_custom()
+                        c, v = imgui.slider_float("Normal Edge", float(getattr(et, "ssrt_gi_normal_edge", 16.0)), 1.0, 64.0, "%.0f")
+                        if c:
+                            et.ssrt_gi_normal_edge = v
+                            et.mark_custom()
+                        imgui.tree_pop()
+                    if imgui.tree_node("SSRT-GI Lighting"):
+                        c, v = imgui.slider_float("Intensity", float(getattr(et, "ssrt_gi_intensity", 1.0)), 0.1, 3.0, "%.2f")
+                        if c:
+                            et.ssrt_gi_intensity = v
+                            et.mark_custom()
+                        c, v = imgui.slider_float("Radiance Clamp", float(getattr(et, "ssrt_gi_radiance_clamp", 4.0)), 0.5, 16.0, "%.1f")
+                        if c:
+                            et.ssrt_gi_radiance_clamp = v
                             et.mark_custom()
                         imgui.tree_pop()
 
-                # AO Mode (OFF, SSAO, GTAO, SSRT)
-                ao_modes = ["OFF", "SSAO", "GTAO", "SSRT"]
-                curr_ao_idx = ao_modes.index(et.ao_mode) if et.ao_mode in ao_modes else 3
-                ao_changed, new_ao_idx = imgui.combo("AO Mode", curr_ao_idx, ao_modes)
-                if ao_changed and new_ao_idx != curr_ao_idx:
-                    et.ao_mode = ao_modes[new_ao_idx]
+                # SSRT-AO toggle
+                ao_changed, ao_val = imgui.checkbox("SSRT-AO (Ambient Occlusion)", et.ssrt_ao_enabled)
+                if ao_changed:
+                    et.ssrt_ao_enabled = ao_val
                     et.mark_custom()
-                    self.toast.show(f"AO Mode: {et.ao_mode}", duration=2.0)
+                    self.toast.show(f"SSRT-AO: {'ON' if ao_val else 'OFF'}", duration=2.0)
 
-                if et.ao_mode != "OFF":
+                if et.ssrt_ao_enabled:
                     ao_in_changed, ao_in_val = imgui.slider_float("AO Intensity", et.ao_intensity, 0.0, 3.0, "%.2f")
                     if ao_in_changed:
                         et.ao_intensity = ao_in_val
@@ -958,34 +814,33 @@ class DebugMenu:
                         et.ao_radius = ao_rad_val
                         et.mark_custom()
 
-                    if et.ao_mode == "SSRT":
-                        ssrt_rad_changed, ssrt_rad_val = imgui.slider_float(
-                            "SSRT Radius", float(getattr(et, "ssrt_ao_radius", 0.5)), 0.05, 3.0, "%.2f"
-                        )
-                        if ssrt_rad_changed:
-                            et.ssrt_ao_radius = ssrt_rad_val
-                            et.mark_custom()
+                    ssrt_rad_changed, ssrt_rad_val = imgui.slider_float(
+                        "SSRT Radius", float(getattr(et, "ssrt_ao_radius", 0.5)), 0.05, 3.0, "%.2f"
+                    )
+                    if ssrt_rad_changed:
+                        et.ssrt_ao_radius = ssrt_rad_val
+                        et.mark_custom()
 
-                        # ---- Stage 12.2: directional SSRT AO ----
-                        imgui.separator()
-                        imgui.text_disabled("SSRT Directional AO (Stage 12.2)")
-                        dir_changed, dir_val = imgui.checkbox(
-                            "Directional AO (bent normal)", et.ssrt_ao_directional
+                    # ---- Stage 12.2: directional SSRT-AO ----
+                    imgui.separator()
+                    imgui.text_disabled("SSRT Directional AO (Stage 12.2)")
+                    dir_changed, dir_val = imgui.checkbox(
+                        "Directional AO (bent normal)", et.ssrt_ao_directional
+                    )
+                    if dir_changed:
+                        et.ssrt_ao_directional = dir_val
+                        et.mark_custom()
+                        self.toast.show(
+                            f"Directional AO: {'ON' if dir_val else 'OFF'}", duration=1.5
                         )
-                        if dir_changed:
-                            et.ssrt_ao_directional = dir_val
+                    if et.ssrt_ao_directional:
+                        dirs_changed, dirs_val = imgui.slider_float(
+                            "  Directional Strength",
+                            et.ssrt_ao_directional_strength, 0.0, 1.0, "%.2f",
+                        )
+                        if dirs_changed:
+                            et.ssrt_ao_directional_strength = dirs_val
                             et.mark_custom()
-                            self.toast.show(
-                                f"Directional AO: {'ON' if dir_val else 'OFF'}", duration=1.5
-                            )
-                        if et.ssrt_ao_directional:
-                            dirs_changed, dirs_val = imgui.slider_float(
-                                "  Directional Strength",
-                                et.ssrt_ao_directional_strength, 0.0, 1.0, "%.2f",
-                            )
-                            if dirs_changed:
-                                et.ssrt_ao_directional_strength = dirs_val
-                                et.mark_custom()
 
                     ao_res_changed, ao_res_val = imgui.slider_float(
                         "AO Resolution Scale", float(getattr(et, "ao_resolution_scale", 1.0)), 0.25, 1.0, "%.2f"
@@ -1002,89 +857,89 @@ class DebugMenu:
                     et.mark_custom()
                     self.toast.show(f"IBL: {'ON' if ibl_val else 'OFF'}", duration=1.5)
 
-                # SSR
-                ssr_changed, ssr_val = imgui.checkbox("Screen-Space Reflections (SSR)", et.ssr_enabled)
+                # SSRT-Reflections
+                ssr_changed, ssr_val = imgui.checkbox("SSRT-Reflections", et.ssrt_reflections_enabled)
                 if ssr_changed:
-                    et.ssr_enabled = ssr_val
+                    et.ssrt_reflections_enabled = ssr_val
                     et.mark_custom()
-                    self.toast.show(f"SSR: {'ON' if ssr_val else 'OFF'}", duration=1.5)
+                    self.toast.show(f"SSRT-Reflections: {'ON' if ssr_val else 'OFF'}", duration=1.5)
 
-                if et.ssr_enabled:
-                    ssr_st_changed, ssr_st_val = imgui.slider_int("SSR Steps", et.ssr_steps, 24, 128)
+                if et.ssrt_reflections_enabled:
+                    ssr_st_changed, ssr_st_val = imgui.slider_int("Reflection Steps", et.ssrt_reflections_steps, 24, 128)
                     if ssr_st_changed:
-                        et.ssr_steps = ssr_st_val
+                        et.ssrt_reflections_steps = ssr_st_val
                         et.mark_custom()
 
                     ssr_tk_changed, ssr_tk_val = imgui.slider_float(
-                        "SSR Thickness", et.ssr_thickness, 0.03, 0.65, "%.2fm"
+                        "Reflection Thickness", et.ssrt_reflections_thickness, 0.03, 0.65, "%.2fm"
                     )
                     if ssr_tk_changed:
-                        et.ssr_thickness = ssr_tk_val
+                        et.ssrt_reflections_thickness = ssr_tk_val
                         et.mark_custom()
 
                     ssr_mr_changed, ssr_mr_val = imgui.slider_float(
-                        "SSR Max Roughness", et.ssr_max_roughness, 0.1, 1.0, "%.2f"
+                        "Reflection Max Roughness", et.ssrt_reflections_max_roughness, 0.1, 1.0, "%.2f"
                     )
                     if ssr_mr_changed:
-                        et.ssr_max_roughness = ssr_mr_val
+                        et.ssrt_reflections_max_roughness = ssr_mr_val
                         et.mark_custom()
 
                     ssr_dist_changed, ssr_dist_val = imgui.slider_float(
-                        "SSR Max Distance", et.ssr_max_distance, 5.0, 100.0, "%.0f m"
+                        "Reflection Max Distance", et.ssrt_reflections_max_distance, 5.0, 100.0, "%.0f m"
                     )
                     if ssr_dist_changed:
-                        et.ssr_max_distance = ssr_dist_val
+                        et.ssrt_reflections_max_distance = ssr_dist_val
                         et.mark_custom()
 
                     ssr_res_changed, ssr_res_val = imgui.slider_float(
-                        "SSR Resolution Scale",
-                        float(getattr(et, "ssr_resolution_scale", 1.0)),
+                        "Reflection Resolution Scale",
+                        float(getattr(et, "ssrt_reflections_resolution_scale", 1.0)),
                         0.25,
                         1.0,
                         "%.2f",
                     )
                     if ssr_res_changed:
-                        et.ssr_resolution_scale = ssr_res_val
+                        et.ssrt_reflections_resolution_scale = ssr_res_val
                         et.mark_custom()
 
                     # ---- Stage 12.4: PBR-driven rough / glossy reflections ----
                     imgui.separator()
-                    imgui.text_disabled("SSRT Reflections (Stage 12.4)")
+                    imgui.text_disabled("SSRT-Reflections (Stage 12.4)")
                     ro_changed, ro_val = imgui.checkbox(
-                        "Roughness Debug Override", et.ssr_roughness_override_enabled
+                        "Roughness Debug Override", et.ssrt_reflections_roughness_override_enabled
                     )
                     if ro_changed:
-                        et.ssr_roughness_override_enabled = ro_val
+                        et.ssrt_reflections_roughness_override_enabled = ro_val
                         et.mark_custom()
                         self.toast.show(
                             f"Roughness Override: {'ON' if ro_val else 'OFF (material)'}",
                             duration=1.5,
                         )
-                    if et.ssr_roughness_override_enabled:
+                    if et.ssrt_reflections_roughness_override_enabled:
                         rov_changed, rov_val = imgui.slider_float(
-                            "Override Roughness", et.ssr_roughness_override, 0.0, 1.0, "%.2f"
+                            "Override Roughness", et.ssrt_reflections_roughness_override, 0.0, 1.0, "%.2f"
                         )
                         if rov_changed:
-                            et.ssr_roughness_override = rov_val
+                            et.ssrt_reflections_roughness_override = rov_val
                             et.mark_custom()
                     gl_changed, gl_val = imgui.slider_float(
-                        "Glossy Lobe Strength", et.ssr_glossy_lobe_strength, 0.0, 1.0, "%.2f"
+                        "Glossy Lobe Strength", et.ssrt_reflections_glossy_lobe_strength, 0.0, 1.0, "%.2f"
                     )
                     if gl_changed:
-                        et.ssr_glossy_lobe_strength = gl_val
+                        et.ssrt_reflections_glossy_lobe_strength = gl_val
                         et.mark_custom()
 
                     # ---- Stage 12.3: specular occlusion ----
                     imgui.separator()
-                    imgui.text_disabled("SSRT Specular Occlusion (Stage 12.3)")
+                    imgui.text_disabled("SSRT-Specular Occlusion (Stage 12.3)")
                     so_changed, so_val = imgui.checkbox(
-                        "Specular Occlusion", et.ssrt_specular_occlusion
+                        "SSRT-Specular Occlusion", et.ssrt_specular_occlusion
                     )
                     if so_changed:
                         et.ssrt_specular_occlusion = so_val
                         et.mark_custom()
                         self.toast.show(
-                            f"Specular Occlusion: {'ON' if so_val else 'OFF'}", duration=1.5
+                            f"SSRT-Specular Occlusion: {'ON' if so_val else 'OFF'}", duration=1.5
                         )
                     if et.ssrt_specular_occlusion:
                         sor_changed, sor_val = imgui.slider_float(
@@ -1104,12 +959,12 @@ class DebugMenu:
 
                 # ---- Stage 12.6: SSRT screen-space refraction ----
                 imgui.separator()
-                imgui.text_disabled("SSRT Refraction (Stage 12.6)")
-                rf_changed, rf_val = imgui.checkbox("Refraction", et.ssrt_refraction)
+                imgui.text_disabled("SSRT-Refraction (Stage 12.6)")
+                rf_changed, rf_val = imgui.checkbox("SSRT-Refraction", et.ssrt_refraction)
                 if rf_changed:
                     et.ssrt_refraction = rf_val
                     et.mark_custom()
-                    self.toast.show(f"Refraction: {'ON' if rf_val else 'OFF'}", duration=1.5)
+                    self.toast.show(f"SSRT-Refraction: {'ON' if rf_val else 'OFF'}", duration=1.5)
                 if et.ssrt_refraction:
                     rfi_changed, rfi_val = imgui.slider_float(
                         "  IOR", et.ssrt_refraction_ior, 1.0, 2.5, "%.2f"
@@ -2188,13 +2043,18 @@ class DebugMenu:
                 imgui.text_colored(imgui.ImVec4(1.0, 0.55, 0.35, 1.0), f"[fallback: {reason}]")
 
         gi = state["gi"]
-        _row("GI", gi["requested_mode"], gi["active_mode"])
+        _row("SSRT-GI", "ON" if gi["enabled"] else "OFF", gi["active_mode"])
         if gi["requested_backend"] is not None:
             _row("  GI backend", gi["requested_backend"], gi["active_backend"], gi["fallback_reason"])
         ao = state["ao"]
-        _row("AO", ao["mode"], ao["active_backend"], ao["fallback_reason"])
-        ssr = state["ssr"]
-        _row("SSR", ssr["requested_backend"] if ssr["enabled"] else "OFF", ssr["active_backend"], ssr["fallback_reason"])
+        _row("SSRT-AO", "ON" if ao["enabled"] else "OFF", ao["active_backend"], ao["fallback_reason"])
+        refl = state["reflections"]
+        _row(
+            "SSRT-Reflections",
+            refl["requested_backend"] if refl["enabled"] else "OFF",
+            refl["active_backend"],
+            refl["fallback_reason"],
+        )
         imgui.text_disabled(f"AA stages: {', '.join(state['aa']['active_stages']) or 'none'}")
         sh = state["shadows"]
         imgui.text_disabled(f"Shadows: {sh['filter']} x{sh['cascades']} @ {sh['resolution']}")

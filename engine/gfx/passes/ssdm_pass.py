@@ -3,7 +3,7 @@
 Executes between G-Buffer and Ambient Occlusion passes to modify the depth
 buffer (gl_FragDepth) and G-Buffer normals based on displacement heightmaps.
 This creates true silhouette extrusion and micro-geometry crevices that all
-downstream screen-space effects (GTAO, SSGI, SSR) automatically interact with.
+downstream screen-space effects (SSRT-AO, SSRT-GI, SSRT-Reflections) automatically interact with.
 
 Strict Mutual Exclusivity:
 Reads G-Buffer RT3 (Displacement Info). If disp_mode != 2, pixels are passed

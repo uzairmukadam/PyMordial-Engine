@@ -2,7 +2,7 @@
 // ============================================================================
 //  Direct Radiance Pass
 //
-//  Produces the current-frame GI source radiance consumed by SSGI (and, later,
+//  Produces the current-frame GI source radiance consumed by SSRT-GI (and, later,
 //  Ray-Marched Global Illumination). It is deliberately NOT the final composition: it exists
 //  so screen-space GI never samples a stale or previously composited HDR frame.
 //
@@ -13,11 +13,11 @@
 //      * emissive radiance
 //
 //  CONTRACT — what this texture does NOT contain:
-//      * any indirect diffuse (no SSGI, no RC, no IBL irradiance)
+//      * any indirect diffuse (no SSRT-GI, no RC, no IBL irradiance)
 //      * any specular term (no direct specular, no SSR, no environment specular)
 //      * any previous-frame data
 //
-//  Because it excludes indirect and specular terms, sampling it from SSGI can
+//  Because it excludes indirect and specular terms, sampling it from SSRT-GI can
 //  never create a recursive feedback loop through the HDR history.
 //
 //  Output: rgb = direct diffuse + emissive radiance, a = 1.0

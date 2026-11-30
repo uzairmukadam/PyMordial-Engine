@@ -15,12 +15,12 @@ from engine.gfx.quality_presets import RenderConfig
 
 def _cfg(ssr=True, override=False, override_value=0.0, lobe=1.0) -> RenderConfig:
     cfg = RenderConfig()
-    cfg.gi_mode = "OFF"
-    cfg.ao_mode = "OFF"
-    cfg.ssr_enabled = ssr
-    cfg.ssr_roughness_override_enabled = override
-    cfg.ssr_roughness_override = override_value
-    cfg.ssr_glossy_lobe_strength = lobe
+    cfg.ssrt_gi_enabled = False
+    cfg.ssrt_ao_enabled = False
+    cfg.ssrt_reflections_enabled = ssr
+    cfg.ssrt_reflections_roughness_override_enabled = override
+    cfg.ssrt_reflections_roughness_override = override_value
+    cfg.ssrt_reflections_glossy_lobe_strength = lobe
     return cfg
 
 
@@ -32,22 +32,22 @@ def _pipeline(render_ctx, **kwargs):
 class TestMaterialRoughnessIsAuthoritative:
     def test_shader_reads_material_roughness(self):
         from engine.gfx.shader_utils import load_shader
-        src = load_shader("ssr.frag")
+        src = load_shader("ssrt_reflections.frag")
         assert "float roughness = albedo_rough.a;" in src
 
     def test_override_is_explicit_and_opt_in(self):
         from engine.gfx.shader_utils import load_shader
-        src = load_shader("ssr.frag")
+        src = load_shader("ssrt_reflections.frag")
         assert "u_RoughnessOverrideEnabled != 0" in src
         assert "roughness = clamp(u_RoughnessOverride, 0.0, 1.0);" in src
 
     def test_override_defaults_off(self):
         cfg = RenderConfig()
-        assert cfg.ssr_roughness_override_enabled is False
+        assert cfg.ssrt_reflections_roughness_override_enabled is False
 
     def test_override_does_not_replace_material_by_default(self):
         from engine.gfx.shader_utils import load_shader
-        src = load_shader("ssr.frag")
+        src = load_shader("ssrt_reflections.frag")
         # The assignment is inside the override branch only.
         idx_branch = src.index("if (u_RoughnessOverrideEnabled != 0)")
         idx_assign = src.index("roughness = clamp(u_RoughnessOverride, 0.0, 1.0);")
@@ -58,23 +58,23 @@ class TestMaterialRoughnessIsAuthoritative:
 class TestGlossyLobe:
     def test_lobe_scales_with_roughness_squared(self):
         from engine.gfx.shader_utils import load_shader
-        src = load_shader("ssr.frag")
+        src = load_shader("ssrt_reflections.frag")
         assert "float lobe = clamp(roughness * roughness * u_GlossyLobeStrength, 0.0, 1.0);" in src
 
     def test_mirror_surface_keeps_sharp_direction(self):
         from engine.gfx.shader_utils import load_shader
-        src = load_shader("ssr.frag")
+        src = load_shader("ssrt_reflections.frag")
         # The lobe is skipped entirely below the mirror threshold.
         assert "if (roughness > 0.02 && u_GlossyLobeStrength > 0.0)" in src
 
     def test_lobe_never_points_into_surface(self):
         from engine.gfx.shader_utils import load_shader
-        src = load_shader("ssr.frag")
+        src = load_shader("ssrt_reflections.frag")
         assert "if (dot(view_normal, perturbed) > 0.001)" in src
 
     def test_no_extra_ray_work(self):
         from engine.gfx.shader_utils import load_shader
-        src = load_shader("ssr.frag")
+        src = load_shader("ssrt_reflections.frag")
         # Still exactly one traversal call.
         assert src.count("SSRT_Hit hit = SSRT_TraceLinear(") == 1
 
@@ -87,7 +87,7 @@ class TestGlossyLobe:
             ecs = EntityManager(max_entities=2)
             ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.1)
-            assert pipeline.ssr_pass._u_glossy_lobe.value <= 1.0
+            assert pipeline.ssrt_reflections_pass._u_glossy_lobe.value <= 1.0
         finally:
             pipeline.destroy()
 
@@ -123,13 +123,13 @@ class TestRoughnessMaterials:
                 metallic=metallic,
             )
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.1)
-            assert pipeline.ssr_pass.active_backend == "LEGACY"
+            assert pipeline.ssrt_reflections_pass.active_backend == "LEGACY"
         finally:
             pipeline.destroy()
 
     def test_very_rough_surface_skips_work(self):
         from engine.gfx.shader_utils import load_shader
-        src = load_shader("ssr.frag")
+        src = load_shader("ssrt_reflections.frag")
         # Surfaces beyond max roughness early-out before any traversal.
         idx_skip = src.index("if (roughness > u_SSR_MaxRoughness)")
         idx_trace = src.index("SSRT_Hit hit = SSRT_TraceLinear(")
@@ -139,13 +139,13 @@ class TestRoughnessMaterials:
 class TestRoughnessFiltering:
     def test_blur_respects_roughness(self):
         from engine.gfx.shader_utils import load_shader
-        src = load_shader("ssr_blur.frag")
+        src = load_shader("ssrt_reflections_blur.frag")
         assert "float kernel_radius = clamp(roughness * 6.0 + 1.0, 1.0, 6.0);" in src
         assert "if (roughness < 0.04)" in src
 
     def test_gi_denoiser_not_used_for_specular(self):
-        from engine.gfx.passes.ssr_pass import SSRPass
+        from engine.gfx.passes.ssrt_reflections_pass import SSRTReflectionsPass
         import inspect
-        src = inspect.getsource(SSRPass)
-        assert "ssrtgi_denoise" not in src
+        src = inspect.getsource(SSRTReflectionsPass)
+        assert "ssrt_gi_denoise" not in src
         assert "lone_reject" not in src

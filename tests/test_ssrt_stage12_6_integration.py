@@ -20,9 +20,9 @@ from engine.gfx.quality_presets import RenderConfig
 
 def _cfg(refraction=True, **kw) -> RenderConfig:
     cfg = RenderConfig()
-    cfg.gi_mode = kw.get("gi", "OFF")
-    cfg.ao_mode = kw.get("ao", "OFF")
-    cfg.ssr_enabled = kw.get("ssr", False)
+    cfg.ssrt_gi_enabled = (kw.get("gi", "OFF") == "SSRTGI")
+    cfg.ssrt_ao_enabled = (kw.get("ao", "OFF") == "SSRT-AO")
+    cfg.ssrt_reflections_enabled = kw.get("ssr", False)
     cfg.ssrt_refraction = refraction
     return cfg
 
