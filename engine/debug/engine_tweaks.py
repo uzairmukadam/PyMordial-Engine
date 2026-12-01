@@ -1,4 +1,4 @@
-"""Tier 2 Debug Subsystem: Engine Graphics, G-Buffer & Pipeline Tweaks.
+﻿"""Tier 2 Debug Subsystem: Engine Graphics, G-Buffer & Pipeline Tweaks.
 
 Provides standardized controls for runtime quality presets, tonemapping operators,
 G-Buffer inspection modes, visual 3D wireframes, and shadow parameters.
@@ -42,14 +42,9 @@ class GBufferDebugMode(IntEnum):
     SSRT_AO = 31  # SSRT Diffuse Visibility Temporal (stabilized, AO-res)
     SSRT_GI_SUPPORT = 32  # SSRT-GI sample support heatmap (Stage 8.3)
     SSRT_DIRECTION = 33  # Bent/open diffuse direction (Stage 12.1)
-    SSRT_SPECULAR_VISIBILITY = 34  # Short-range specular visibility (Stage 12.3)
     SSRT_REFRACTION = 36  # Screen-space refraction transport (Stage 12.6)
     # Stage 12 repair: separated, unambiguous SSRT diagnostic views.
     SSRT_BENT_CONFIDENCE = 37  # Bent-direction support/confidence (grayscale)
-    SSRT_SPECULAR_DIRECTION = 38  # Specular reflection direction (RGB)
-    SSRT_SPECULAR_VALIDITY = 39  # Specular trace validity (grayscale)
-    SSRT_SPECULAR_DISTANCE = 40  # Specular hit distance (grayscale)
-    SSRT_SPECULAR_OCCLUSION_FACTOR = 41  # Final specular-occlusion multiplier
     SSRT_TRANSMISSION_MASK = 42  # SSRT-Transmission coverage (white = transmissive)
     SSRT_TRANSMISSION_NORMAL = 43  # SSRT-Transmission surface normal (RGB)
     SSRT_TRANSMISSION_DEPTH = 44  # SSRT-Transmission front depth (grayscale)
@@ -146,9 +141,6 @@ class EngineTweaks:
         # Stage 12: demand-driven SSRT feature controls.
         "ssrt_ao_directional",
         "ssrt_ao_directional_strength",
-        "ssrt_specular_occlusion",
-        "ssrt_specular_occlusion_range",
-        "ssrt_specular_occlusion_strength",
         "ssrt_reflections_roughness_override_enabled",
         "ssrt_reflections_roughness_override",
         "ssrt_reflections_glossy_lobe_strength",
@@ -421,9 +413,6 @@ class EngineTweaks:
         # Stage 12: demand-driven SSRT features (all off by default).
         self.ssrt_ao_directional = False
         self.ssrt_ao_directional_strength = 0.5
-        self.ssrt_specular_occlusion = False
-        self.ssrt_specular_occlusion_range = 1.0
-        self.ssrt_specular_occlusion_strength = 1.0
         self.ssrt_reflections_roughness_override_enabled = False
         self.ssrt_reflections_roughness_override = 0.0
         self.ssrt_reflections_glossy_lobe_strength = 1.0
@@ -842,9 +831,6 @@ class EngineTweaks:
             # Stage 12: demand-driven SSRT features.
             p_cfg.ssrt_ao_directional = bool(self.ssrt_ao_directional)
             p_cfg.ssrt_ao_directional_strength = float(self.ssrt_ao_directional_strength)
-            p_cfg.ssrt_specular_occlusion = bool(self.ssrt_specular_occlusion)
-            p_cfg.ssrt_specular_occlusion_range = float(self.ssrt_specular_occlusion_range)
-            p_cfg.ssrt_specular_occlusion_strength = float(self.ssrt_specular_occlusion_strength)
             p_cfg.ssrt_reflections_roughness_override_enabled = bool(self.ssrt_reflections_roughness_override_enabled)
             p_cfg.ssrt_reflections_roughness_override = float(self.ssrt_reflections_roughness_override)
             p_cfg.ssrt_reflections_glossy_lobe_strength = float(self.ssrt_reflections_glossy_lobe_strength)
@@ -1134,9 +1120,6 @@ class EngineTweaks:
             "ssrt_reflections_resolution_scale",
             "ssrt_ao_directional",
             "ssrt_ao_directional_strength",
-            "ssrt_specular_occlusion",
-            "ssrt_specular_occlusion_range",
-            "ssrt_specular_occlusion_strength",
             "ssrt_reflections_roughness_override_enabled",
             "ssrt_reflections_roughness_override",
             "ssrt_reflections_glossy_lobe_strength",
@@ -1388,9 +1371,6 @@ class EngineTweaks:
             "ssrt_reflections_resolution_scale": float(self.ssrt_reflections_resolution_scale),
             "ssrt_ao_directional": bool(self.ssrt_ao_directional),
             "ssrt_ao_directional_strength": float(self.ssrt_ao_directional_strength),
-            "ssrt_specular_occlusion": bool(self.ssrt_specular_occlusion),
-            "ssrt_specular_occlusion_range": float(self.ssrt_specular_occlusion_range),
-            "ssrt_specular_occlusion_strength": float(self.ssrt_specular_occlusion_strength),
             "ssrt_reflections_roughness_override_enabled": bool(self.ssrt_reflections_roughness_override_enabled),
             "ssrt_reflections_roughness_override": float(self.ssrt_reflections_roughness_override),
             "ssrt_reflections_glossy_lobe_strength": float(self.ssrt_reflections_glossy_lobe_strength),

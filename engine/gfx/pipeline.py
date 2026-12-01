@@ -201,8 +201,6 @@ class RenderPipeline:
         "_u_ssr_enabled",
         "_u_ssrt_directional_ao",
         "_u_ssrt_directional_strength",
-        "_u_ssrt_specular_occlusion",
-        "_u_ssrt_specular_occlusion_strength",
         "_u_energy_compensation_enabled",
         "_u_specular_aa_enabled",
         "_u_specular_aa_strength",
@@ -565,10 +563,6 @@ class RenderPipeline:
         self._u_ssr_enabled = self.resolve_prog.get("u_SSREnabled", None)
         self._u_ssrt_directional_ao = self.resolve_prog.get("u_SSRTDirectionalAO", None)
         self._u_ssrt_directional_strength = self.resolve_prog.get("u_SSRTDirectionalStrength", None)
-        self._u_ssrt_specular_occlusion = self.resolve_prog.get("u_SSRTSpecularOcclusion", None)
-        self._u_ssrt_specular_occlusion_strength = self.resolve_prog.get(
-            "u_SSRTSpecularOcclusionStrength", None
-        )
         self._u_energy_compensation_enabled = self.resolve_prog.get("u_EnergyCompensationEnabled", None)
         self._u_specular_aa_enabled = self.gbuffer_prog.get("u_SpecularAAEnabled", None)
         self._u_specular_aa_strength = self.gbuffer_prog.get("u_SpecularAAStrength", None)
@@ -1056,10 +1050,6 @@ class RenderPipeline:
             resources.pop("ssrt_gi_texture", None)
         if not plan.needs_direction:
             resources.pop("ssrt_diffuse_direction_raw", None)
-        if not plan.needs_specular_visibility:
-            resources.pop("ssrt_specular_visibility_raw", None)
-            resources.pop("ssrt_specular_visibility", None)
-            resources.pop("ssrt_specular_direction", None)
         if not plan.needs_refraction:
             resources.pop("ssrt_refraction_texture", None)
             resources.pop("ssrt_transmission_mask", None)
@@ -1277,25 +1267,13 @@ class RenderPipeline:
         # Stage 12.1: bent/open diffuse direction (debug view 33).
         ssrt_dir_tex = ctx.resources.get("ssrt_diffuse_direction_raw", self.ssrt_gi_pass.black_fallback)
         ssrt_dir_tex.use(location=24)
-        # Stage 12.3: short-range specular visibility (debug view 34).
-        # A missing resource means "no occlusion evidence" -> white (open).
-        # The consumer uses the FILTERED visibility (stable, roughness-aware);
-        # the raw trace is kept for the debug view.
-        ssrt_spec_vis_tex = ctx.resources.get(
-            "ssrt_specular_visibility", self.ssrt_reflections_pass.white_fallback
-        )
-        ssrt_spec_vis_tex.use(location=25)
         # Stage 12.6: screen-space refraction transport (debug view 36).
         # A missing resource means "no refraction data" -> neutral grey.
         ssrt_refraction_tex = ctx.resources.get(
             "ssrt_refraction_texture", self.ssrt_reflections_pass.black_fallback
         )
         ssrt_refraction_tex.use(location=27)
-        # Stage 12 repair: specular direction (view 38) and transmission attributes.
-        ssrt_spec_dir_tex = ctx.resources.get(
-            "ssrt_specular_direction", self.ssrt_reflections_pass.black_fallback
-        )
-        ssrt_spec_dir_tex.use(location=28)
+        # Stage 12 repair: transmission attributes.
         trans_mask_tex = ctx.resources.get("ssrt_transmission_mask", self.ssrt_reflections_pass.black_fallback)
         trans_mask_tex.use(location=29)
         trans_normal_tex = ctx.resources.get("ssrt_transmission_normal", self.ssrt_reflections_pass.black_fallback)
@@ -1376,18 +1354,6 @@ class RenderPipeline:
         if self._u_ssrt_directional_strength is not None:
             self._u_ssrt_directional_strength.value = min(
                 max(float(getattr(self.config, "ssrt_ao_directional_strength", 0.5)), 0.0), 1.0
-            )
-        # Stage 12.3: specular occlusion is only meaningful when the specular
-        # visibility signal is actually produced by the active plan.
-        spec_occ = bool(
-            getattr(self.config, "ssrt_specular_occlusion", False)
-            and self._active_ssrt_plan.needs_specular_visibility
-        )
-        if self._u_ssrt_specular_occlusion is not None:
-            self._u_ssrt_specular_occlusion.value = 1 if spec_occ else 0
-        if self._u_ssrt_specular_occlusion_strength is not None:
-            self._u_ssrt_specular_occlusion_strength.value = min(
-                max(float(getattr(self.config, "ssrt_specular_occlusion_strength", 1.0)), 0.0), 1.0
             )
         if self._u_energy_compensation_enabled is not None:
             self._u_energy_compensation_enabled.value = (
@@ -2324,9 +2290,6 @@ class RenderPipeline:
             ).value,
             "specular_bundle": getattr(
                 getattr(self, "ssrt_reflections_pass", None), "resource_state", SSRTResourceState.ABSENT
-            ).value,
-            "specular_visibility_bundle": getattr(
-                getattr(self, "ssrt_reflections_pass", None), "spec_vis_state", SSRTResourceState.ABSENT
             ).value,
             "refraction_bundle": getattr(
                 getattr(self, "ssrt_refraction_pass", None),

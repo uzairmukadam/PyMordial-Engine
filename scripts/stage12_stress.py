@@ -14,7 +14,6 @@ from engine.core.ecs import EntityManager
 from engine.gfx.context import RenderContext
 from engine.gfx.pipeline import RenderPipeline
 from engine.gfx.quality_presets import RenderConfig
-from engine.gfx.ssrt_plan import SSRTResourceState
 
 
 def _scene() -> EntityManager:
@@ -35,7 +34,6 @@ def _cfg(**kw) -> RenderConfig:
     cfg.ssrt_ao_enabled = kw.get("ao", False)
     cfg.ssrt_reflections_enabled = kw.get("reflections", False)
     cfg.ssrt_ao_directional = kw.get("directional", False)
-    cfg.ssrt_specular_occlusion = kw.get("spec_occ", False)
     cfg.ssrt_refraction = kw.get("refraction", False)
     cfg.ssrt_gi_ray_count = 4
     cfg.ssrt_gi_denoise_iterations = 2
@@ -48,14 +46,13 @@ MATRIX = [
     ("SSRT-AO only", dict(ao=True)),
     ("SSRT-Reflections only", dict(reflections=True)),
     ("SSRT-GI + directional AO", dict(gi=True, ao=True, directional=True)),
-    ("SSRT-Reflections + specular occlusion", dict(reflections=True, spec_occ=True)),
     ("glossy SSRT-Reflections only", dict(reflections=True)),
     ("SSRT-Refraction only", dict(refraction=True)),
     ("SSRT-GI + SSRT-AO + Reflections", dict(gi=True, ao=True, reflections=True)),
     ("SSRT-GI + dirAO + glossy Reflections", dict(gi=True, ao=True, reflections=True, directional=True)),
     ("full Stage 12", dict(
         gi=True, ao=True, reflections=True, directional=True,
-        spec_occ=True, refraction=True,
+        refraction=True,
     )),
 ]
 
@@ -98,13 +95,12 @@ def main() -> int:
                 f"gi={pipeline.ssrt_gi_pass.gi_state.value:6s} "
                 f"dir={pipeline.ssrt_gi_pass.direction_state.value:6s} "
                 f"spec={pipeline.ssrt_reflections_pass.resource_state.value:6s} "
-                f"specvis={pipeline.ssrt_reflections_pass.spec_vis_state.value:6s} "
                 f"refr={pipeline.ssrt_refraction_pass.resource_state.value}"
             )
 
         # Repeated toggling across the whole matrix must not churn allocations.
         full = _cfg(gi=True, ao=True, reflections=True, directional=True,
-                    spec_occ=True, refraction=True)
+                    refraction=True)
         pipeline.config = full
         pipeline.apply_config(full)
         pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=1.0)
@@ -114,7 +110,6 @@ def main() -> int:
             id(pipeline.ssrt_gi_pass.history_tex),
             id(pipeline.ssrt_gi_pass.direction_tex),
             id(pipeline.ssrt_reflections_pass.raw_reflections_tex),
-            id(pipeline.ssrt_reflections_pass.spec_vis_tex),
             id(pipeline.ssrt_refraction_pass.refraction_tex),
         }
         for i in range(48):
@@ -134,7 +129,6 @@ def main() -> int:
             id(pipeline.ssrt_gi_pass.history_tex),
             id(pipeline.ssrt_gi_pass.direction_tex),
             id(pipeline.ssrt_reflections_pass.raw_reflections_tex),
-            id(pipeline.ssrt_reflections_pass.spec_vis_tex),
             id(pipeline.ssrt_refraction_pass.refraction_tex),
         }
         if baseline != after:
@@ -196,7 +190,6 @@ def main() -> int:
         for key in (
             "ssrt_gi_texture",
             "ssrt_refraction_texture", "ssrt_diffuse_direction_raw",
-            "ssrt_specular_visibility_raw",
         ):
             if key in pipeline._graph_context.resources:
                 failures.append(f"all-off still publishes {key}")

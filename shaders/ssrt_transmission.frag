@@ -9,7 +9,7 @@
 //
 //  Outputs (all at full resolution):
 //    out_Mask      (R16F)  : 1 = transmissive surface present, 0 = none
-//    out_Normal    (RGBA16F): RG = octahedral view-space normal, B = roughness
+//    out_Normal    (RGBA16F): RG = octahedral view-space normal (B unused, A = 1)
 //    out_Tint      (RGBA16F): RGB = material base colour (tint), A = IOR
 //    out_Depth     (R32F)  : front-surface view depth (positive metres)
 //
@@ -93,7 +93,7 @@ void main() {
     }
 
     out_Mask = 1.0;
-    out_Normal = vec4(OctahedralEncode(view_normal), clamp(mat0.a, 0.0, 1.0), 1.0);
+    out_Normal = vec4(OctahedralEncode(view_normal), 0.0, 1.0);
     out_Tint = vec4(clamp(mat0.rgb, 0.0, 1.0), u_IOR);
     out_Depth = max(view_depth, 0.0);
 }

@@ -136,10 +136,10 @@ transports. Effects consume a transport; they do not own it.
                               SSRT
                     /                    \
         Diffuse Transport          Specular Transport
-          /          \                /            \
-     SSRT-GI      SSRT-AO      SSRT-Reflections   SSRT-Specular Occlusion
-          |          |                |
-   reconstruct   temporal        temporal + blur
+          /          \                     |
+     SSRT-GI      SSRT-AO          SSRT-Reflections
+          |          |                     |
+   reconstruct   temporal          temporal + blur
    temporal      stabilize
    lone reject
    denoise
@@ -150,9 +150,8 @@ transports. Effects consume a transport; they do not own it.
   `ssrt_gi_support_texture` and `ssrt_diffuse_direction_raw`. SSRT-GI and
   SSRT-AO share one dispatch; `ssrt_diffuse_temporal.frag` then stabilizes the
   visibility into `ssrt_diffuse_visibility`.
-- **Specular transport** publishes `ssrt_specular_visibility` and
-  `ssrt_specular_direction`. SSRT-Reflections and SSRT-Specular Occlusion share
-  the same trace when both are enabled.
+- **Specular transport** publishes `ssrt_reflections_texture`. SSRT-Reflections
+  is the sole consumer of the specular trace.
 - **SSRT-Refraction / SSRT-Transmission** are separate screen-space passes for
   transmissive materials; they do not consume the diffuse or specular transport.
 

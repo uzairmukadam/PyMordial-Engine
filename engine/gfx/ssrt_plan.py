@@ -11,7 +11,6 @@ The engine has these SSRT consumers today:
     SSRT-AO       ambient occlusion driven by the shared diffuse visibility
     Directional AO  reorients ambient integration along the bent direction
     SSRT-Reflections  screen-space specular reflections
-    Specular Occlusion  attenuates indirect specular by short-range visibility
     Refraction    screen-space transmission for transmissive materials
 
 SSRT-GI and SSRT-AO already share one diffuse trace: ``ssrt_diffuse_trace.comp``
@@ -32,7 +31,6 @@ Capability vocabulary
 ``DIFFUSE_DIRECTION``   dominant open/bent direction is consumed (directional AO)
 ``SPECULAR_TRACE``      the specular reflection ray march must run (SSRT-Reflections)
 ``SPECULAR_RADIANCE``   reflected radiance is consumed (SSRT-Reflections)
-``SPECULAR_VISIBILITY`` short-range specular visibility is consumed (specular occlusion)
 ``REFRACTION_TRACE``    the screen-space refraction march must run
 ``REFRACTION_RADIANCE`` transmitted radiance is consumed (refraction composite)
 
@@ -64,25 +62,13 @@ SPECULAR (producer: ``ssrt_reflections.frag``, reflection resolution)
 
     ``ssrt_reflections_texture``  RGBA16F
         RGB = reflected radiance, A = reflection confidence.
-    ``ssrt_specular_visibility_raw``  RGBA16F
-        R = short-range visibility in [0, 1] (1 = open).
-        G = hit distance / occlusion range in [0, 1] (0 on miss).
-        B = validity (1 = a specular hit was found, 0 = miss / no evidence).
-        A = material roughness in [0, 1].
-        Miss default: ``vec4(1, 0, 0, 0)`` (open, no evidence).
-    ``ssrt_specular_visibility``  RGBA16F
-        Geometry-aware bilateral filter of the raw signal (same channel layout).
-        This is what the specular-occlusion consumer reads.
-    ``ssrt_specular_direction``  RGBA16F
-        RG = octahedral-encoded VIEW-space reflection direction.
-        B  = validity, A = 1.0. Never multiplied by visibility.
 
 TRANSMISSION (producer: ``ssrt_transmission.frag``, full resolution)
 
     ``ssrt_transmission_mask``   R16F   R = 1 where a transmissive surface is
                                         present, 0 elsewhere.
     ``ssrt_transmission_normal`` RGBA16F RG = octahedral VIEW-space normal,
-                                        B = roughness.
+                                        A = 1 (B unused).
     ``ssrt_transmission_tint``   RGBA16F RGB = material tint, A = IOR.
     ``ssrt_transmission_depth``  R32F   R = front-surface VIEW depth (metres),
                                         0 = no transmissive surface.
@@ -95,9 +81,9 @@ Ownership rule
 
 * **Shared SSRT** owns the reusable trace outputs: the diffuse trace itself,
   diffuse radiance/confidence, near-range visibility, support, and bent
-  direction, plus the specular trace and its reflected radiance / visibility /
-  validity / roughness. These are consumed by more than one effect (GI, AO,
-  directional AO, specular occlusion) and keep ``ssrt_*`` names.
+  direction, plus the specular trace and its reflected radiance. These are
+  consumed by more than one effect (GI, AO, directional AO) and keep
+  ``ssrt_*`` names.
 * **SSRT-GI** owns GI reconstruction and GI-specific post-processing: the
   resolved/history outputs, temporal accumulation, temporal sample/history
   length, lone-ray rejection, and denoising. These keep ``ssrt_gi_*`` names.
@@ -115,7 +101,6 @@ change:
 
 * diffuse nearest-hit distance (``ssrt_gi_aux_texture.r``)
 * diffuse range class (``ssrt_gi_aux_texture.g``)
-* specular hit distance (``ssrt_specular_visibility_raw.g``)
 * hit UV outside immediate trace consumption
 * hit position, hit normal, surface/material ID
 * trace step count, hit flags
@@ -142,9 +127,6 @@ class SSRTCapability(IntFlag):
     # Stage 12.1: dominant open/bent direction derived from the SAME diffuse
     # rays. Requested only by consumers that genuinely use it (directional AO).
     DIFFUSE_DIRECTION = 1 << 6
-    # Stage 12.3: short-range specular visibility derived from the SAME specular
-    # rays. Requested only by specular occlusion.
-    SPECULAR_VISIBILITY = 1 << 7
     # Stage 12.6: screen-space refraction for transmissive materials.
     REFRACTION_TRACE = 1 << 8
     REFRACTION_RADIANCE = 1 << 9
@@ -176,7 +158,6 @@ CONSUMER_GI = "GI"
 CONSUMER_AO = "AO"
 CONSUMER_DIRECTIONAL_AO = "DIRECTIONAL_AO"
 CONSUMER_REFLECTIONS = "REFLECTIONS"
-CONSUMER_SPECULAR_OCCLUSION = "SPECULAR_OCCLUSION"
 CONSUMER_REFRACTION = "REFRACTION"
 
 
@@ -229,11 +210,6 @@ class SSRTPlan:
     def needs_specular_bundle(self) -> bool:
         """The SSRT-Reflections trace/blur/history bundle is required."""
         return self.specular_active
-
-    @property
-    def needs_specular_visibility(self) -> bool:
-        """Short-range specular visibility is required (specular occlusion)."""
-        return self.has(SSRTCapability.SPECULAR_VISIBILITY)
 
     @property
     def shares_diffuse(self) -> bool:
@@ -312,16 +288,6 @@ def resolve_ssrt_plan(config: Any) -> SSRTPlan:
         consumers.add(CONSUMER_REFLECTIONS)
         capabilities |= SSRTCapability.SPECULAR_TRACE | SSRTCapability.SPECULAR_RADIANCE
 
-    # Stage 12.3: specular occlusion needs a short-range specular visibility
-    # signal. It shares the reflection trace when reflections are enabled;
-    # otherwise it runs the same trace with radiance output disabled (no
-    # reflection composition).
-    if bool(getattr(config, "ssrt_specular_occlusion", False)):
-        consumers.add(CONSUMER_SPECULAR_OCCLUSION)
-        capabilities |= (
-            SSRTCapability.SPECULAR_TRACE | SSRTCapability.SPECULAR_VISIBILITY
-        )
-
     # Stage 12.6: screen-space refraction for transmissive materials.
     if bool(getattr(config, "ssrt_refraction", False)):
         consumers.add(CONSUMER_REFRACTION)
@@ -338,7 +304,6 @@ __all__ = [
     "CONSUMER_GI",
     "CONSUMER_REFLECTIONS",
     "CONSUMER_REFRACTION",
-    "CONSUMER_SPECULAR_OCCLUSION",
     "SSRTCapability",
     "SSRTFamily",
     "SSRTPlan",

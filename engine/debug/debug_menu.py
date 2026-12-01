@@ -943,34 +943,6 @@ class DebugMenu:
                         et.ssrt_reflections_glossy_lobe_strength = gl_val
                         et.mark_custom()
 
-                    # ---- Stage 12.3: specular occlusion ----
-                    imgui.separator()
-                    imgui.text_disabled("SSRT-Specular Occlusion (Stage 12.3)")
-                    so_changed, so_val = imgui.checkbox(
-                        "SSRT-Specular Occlusion", et.ssrt_specular_occlusion
-                    )
-                    if so_changed:
-                        et.ssrt_specular_occlusion = so_val
-                        et.mark_custom()
-                        self.toast.show(
-                            f"SSRT-Specular Occlusion: {'ON' if so_val else 'OFF'}", duration=1.5
-                        )
-                    if et.ssrt_specular_occlusion:
-                        sor_changed, sor_val = imgui.slider_float(
-                            "  Occlusion Range", et.ssrt_specular_occlusion_range,
-                            0.1, 5.0, "%.2f m",
-                        )
-                        if sor_changed:
-                            et.ssrt_specular_occlusion_range = sor_val
-                            et.mark_custom()
-                        sos_changed, sos_val = imgui.slider_float(
-                            "  Occlusion Strength", et.ssrt_specular_occlusion_strength,
-                            0.0, 1.0, "%.2f",
-                        )
-                        if sos_changed:
-                            et.ssrt_specular_occlusion_strength = sos_val
-                            et.mark_custom()
-
                 # ---- Stage 12.6: SSRT screen-space refraction ----
                 imgui.separator()
                 imgui.text_disabled("SSRT-Refraction (Stage 12.6)")
@@ -2091,8 +2063,7 @@ class DebugMenu:
             imgui.text_disabled(
                 f"  bundles trace={ssrt['diffuse_bundle']} gi={ssrt['gi_bundle']} "
                 f"dir={ssrt.get('direction_bundle', '-')} "
-                f"spec={ssrt['specular_bundle']} "
-                f"specvis={ssrt.get('specular_visibility_bundle', '-')}"
+                f"spec={ssrt['specular_bundle']}"
             )
             imgui.text_disabled(
                 f"  refr={ssrt.get('refraction_bundle', '-')}"

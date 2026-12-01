@@ -182,16 +182,6 @@ class RenderConfig:
     ssrt_reflections_max_roughness: float = 0.65
     ssrt_reflections_thickness: float = 0.12
 
-    # Stage 12.3: specular occlusion. Suppresses environment/specular
-    # contribution where nearby geometry blocks the specular lobe. Shares the
-    # reflection trace when reflections are enabled; otherwise runs the same
-    # trace with radiance output disabled. Off by default.
-    ssrt_specular_occlusion: bool = False
-    # Short-range distance (m) used for the specular occlusion visibility estimate.
-    ssrt_specular_occlusion_range: float = 1.0
-    # How strongly the visibility signal suppresses indirect specular (0..1).
-    ssrt_specular_occlusion_strength: float = 1.0
-
     # Stage 12.4: material roughness drives the SSRT reflection lobe. The debug
     # override is explicit and off by default so material roughness stays
     # authoritative.

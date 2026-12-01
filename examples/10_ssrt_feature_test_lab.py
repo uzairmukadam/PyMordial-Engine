@@ -10,7 +10,7 @@ The lab is divided into five spatially distinct areas:
 
     NORTH
     +---------------------------+---------------------------+
-    |  BENT NORMAL              |  SPECULAR OCCLUSION       |
+    |  BENT NORMAL              |  REFLECTIONS              |
     |  (walls, alcove, pillar)  |  (roughness rows)         |
     +---------------------------+---------------------------+
     |                    STRESS / FAILURE                   |
@@ -25,7 +25,7 @@ Each area is built by its own ``build_*_area`` helper and is reachable by free
 flight. Camera presets jump to a useful view of each area.
 
 This scene does not modify or tune any renderer algorithm. Rendering options
-(GI mode, AO mode, SSR, specular occlusion, refraction, debug views) are
+(GI mode, AO mode, SSR, refraction, debug views) are
 provided by the engine's existing debug/settings system (F1/F2/F3) and are not
 duplicated here.
 
@@ -42,7 +42,6 @@ Controls:
 
 Debug views of interest (F2 -> G-Buffer Debug):
     SSRT_DIRECTION (33)            bent/open diffuse direction
-    SSRT_SPECULAR_VISIBILITY (34)  short-range specular visibility
     SSRT_REFRACTION (36)           screen-space refraction transport
     SSRT_VISIBILITY_RAW (30)       shared local-diffuse visibility
     SSRT_AO (31)                   final SSRT ambient occlusion
@@ -189,16 +188,15 @@ def build_bent_normal_area(app) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Area 2 — Specular occlusion
+# Area 2 — Reflections (roughness rows)
 # ---------------------------------------------------------------------------
 
 
-def build_specular_occlusion_area(app) -> None:
+def build_reflections_area(app) -> None:
     """Two roughness rows: one open, one against an occluding wall/corner.
 
-    Validates: open objects receive little unnecessary suppression; objects near
-    occluding geometry show stronger specular suppression; the effect is not a
-    generic AO multiply. Compare Specular Occlusion OFF vs ON here.
+    Validates: reflective content across a roughness progression, and that
+    reflections remain stable near occluding geometry.
     """
     cx, cz = 18.0, -18.0
     _box(app, (cx, 0.02, cz), (16.0, 0.04, 16.0), MATERIALS["neutral"])
@@ -263,16 +261,16 @@ def build_refraction_area(app) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Area 4 — Specular visibility / SSR
+# Area 4 — SSR reflection availability
 # ---------------------------------------------------------------------------
 
 
-def build_specular_visibility_area(app) -> None:
+def build_reflection_availability_area(app) -> None:
     """Reflective floor with content arranged for screen-space availability tests.
 
     Validates: fully-available reflections, partially occluded content, content
     near the screen edge, content easily lost when moving, and content hidden
-    behind another object. Inspect with the SSRT_SPECULAR_VISIBILITY debug view.
+    behind another object. Inspect with the SSRT-Reflections output.
     """
     cx, cz = 18.0, 18.0
     # Large smooth reflective floor section.
@@ -355,7 +353,7 @@ def create_lights(app) -> None:
     # Bent-normal area: soft neutral fill so wall/alcove gradients read clearly.
     app.pipeline.add_point_light((-18.0, 4.0, -18.0), radius=12.0, color=(0.9, 0.92, 1.0), intensity=4.0)
 
-    # Specular occlusion area: a spot to give the metal spheres visible content.
+    # Reflections area: a spot to give the metal spheres visible content.
     app.pipeline.add_spot_light(
         position=(18.0, 6.0, -10.0), direction=(0.0, -1.0, -0.3), radius=16.0,
         inner_cone_angle=math.radians(22.0), outer_cone_angle=math.radians(36.0),
@@ -385,9 +383,9 @@ CAMERA_PRESETS: tuple[tuple[str, tuple[float, float, float], tuple[float, float,
     ("OVERVIEW", (0.0, 30.0, 40.0), (0.0, 0.0, 0.0), 60.0),
     ("BENT_NORMAL", (-18.0, 3.0, -8.0), (-18.0, 1.2, -22.0), 62.0),
     ("BENT_NORMAL_CLOSE", (-14.0, 1.6, -14.0), (-24.0, 1.2, -22.0), 65.0),
-    ("SPECULAR_OCCLUSION", (18.0, 3.0, -8.0), (18.0, 0.8, -22.0), 62.0),
+    ("REFLECTIONS", (18.0, 3.0, -8.0), (18.0, 0.8, -22.0), 62.0),
     ("REFRACTION", (-18.0, 2.2, 26.0), (-18.0, 1.4, 10.0), 62.0),
-    ("SPECULAR_VISIBILITY", (18.0, 2.4, 26.0), (18.0, 0.8, 10.0), 62.0),
+    ("SSR_AVAILABILITY", (18.0, 2.4, 26.0), (18.0, 0.8, 10.0), 62.0),
     ("SSR_EDGE", (24.0, 1.6, 12.0), (12.0, 1.0, 22.0), 65.0),
     ("STRESS", (0.0, 2.6, 12.0), (0.0, 1.2, -4.0), 62.0),
     ("STRESS_CLOSE", (0.0, 1.6, 6.0), (4.0, 1.0, -4.0), 65.0),
@@ -428,8 +426,8 @@ class SSRTFeatureLabOverlay(ProjectModule):
         self.status_label = panel.add_child(UILabel("", x=14.0, y=40.0, w=610.0, h=24.0, font_size=14))
         self.help_label = panel.add_child(UILabel(
             "1-9 camera presets | H help | Home reset | WASD/QE fly\n"
-            "Areas: BENT NORMAL | SPECULAR OCCLUSION | REFRACTION | SPECULAR VISIBILITY | STRESS\n"
-            "GI / AO / SSR / specular occlusion / refraction / debug views: engine debug (F1/F2/F3)",
+            "Areas: BENT NORMAL | REFLECTIONS | REFRACTION | SSR AVAILABILITY | STRESS\n"
+            "GI / AO / SSR / refraction / debug views: engine debug (F1/F2/F3)",
             x=14.0, y=70.0, w=610.0, h=80.0, font_size=13,
         ))
         app.ui.set_screen(screen)
@@ -444,7 +442,6 @@ class SSRTFeatureLabOverlay(ProjectModule):
                 f"Preset: {name} | GI: {'SSRT-GI' if cfg.ssrt_gi_enabled else 'OFF'} | "
                 f"AO: {'SSRT-AO' if cfg.ssrt_ao_enabled else 'OFF'} | "
                 f"SSRT-Reflections: {'ON' if cfg.ssrt_reflections_enabled else 'OFF'} | "
-                f"SpecOcc: {'ON' if getattr(cfg, 'ssrt_specular_occlusion', False) else 'OFF'} | "
                 f"Refr: {'ON' if getattr(cfg, 'ssrt_refraction', False) else 'OFF'}"
             )
         if self.help_label is not None:
@@ -487,9 +484,9 @@ def build_scene(app) -> dict:
     """Builds the full feature-test lab and returns metadata for tooling."""
     _build_hall(app)
     build_bent_normal_area(app)
-    build_specular_occlusion_area(app)
+    build_reflections_area(app)
     build_refraction_area(app)
-    build_specular_visibility_area(app)
+    build_reflection_availability_area(app)
     build_stress_area(app)
     create_lights(app)
 
@@ -503,7 +500,7 @@ def build_scene(app) -> dict:
     return {
         "camera": camera,
         "overlay": overlay,
-        "zones": ("BENT_NORMAL", "SPECULAR_OCCLUSION", "REFRACTION", "SPECULAR_VISIBILITY", "STRESS"),
+        "zones": ("BENT_NORMAL", "REFLECTIONS", "REFRACTION", "SSR_AVAILABILITY", "STRESS"),
         "presets": tuple(p[0] for p in CAMERA_PRESETS),
     }
 

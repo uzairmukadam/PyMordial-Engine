@@ -1,4 +1,4 @@
-"""Focused tests for the Stage 12 SSRT repair (bent direction, specular
+﻿"""Focused tests for the Stage 12 SSRT repair (bent direction, specular
 occlusion, refraction pipeline separation).
 
 These tests cover the invariants the repair introduced:
@@ -37,7 +37,6 @@ def _cfg(**kw) -> RenderConfig:
     cfg.ssrt_gi_enabled = (kw.get("gi", "OFF") == "SSRT-GI")
     cfg.ssrt_ao_enabled = (kw.get("ao", "OFF") == "SSRT-AO")
     cfg.ssrt_reflections_enabled = kw.get("ssr", False)
-    cfg.ssrt_specular_occlusion = kw.get("spec_occ", False)
     cfg.ssrt_refraction = kw.get("refraction", False)
     cfg.ssrt_ao_directional = kw.get("directional", False)
     return cfg
@@ -107,93 +106,6 @@ class TestBentDirectionEncoding:
         assert "OctahedralDecode" in block
         assert "* 0.5 + 0.5" in block
 
-
-# ---------------------------------------------------------------------------
-# Specular occlusion
-# ---------------------------------------------------------------------------
-
-
-class TestSpecularVisibilityChannels:
-    def test_producer_writes_rgba(self):
-        src = load_shader("ssrt_reflections.frag")
-        assert "layout (location = 1) out vec4 out_SpecularVisibility;" in src
-        # R=visibility, G=distance, B=validity, A=roughness.
-        assert "out_SpecularVisibility = vec4(1.0, 0.0, 0.0, 0.0);" in src
-
-    def test_miss_is_open_not_occluded(self):
-        src = load_shader("ssrt_reflections.frag")
-        # A miss must default to fully open (1.0) with zero validity, so it can
-        # never darken the frame.
-        assert "out_SpecularVisibility = vec4(1.0, 0.0, 0.0, 0.0);" in src
-
-    def test_filter_does_not_weight_by_roughness_alpha(self):
-        src = load_shader("ssrt_specular_visibility_filter.frag")
-        # Regression guard: BLUR_WEIGHT_ALPHA weights by the roughness alpha
-        # (~0.001), and the shared accumulator clamps total weight to 1e-4,
-        # which destroyed normalisation and darkened the whole image. The flag
-        # may still be *defined* by the shared header, but it must not be passed
-        # to the blur call.
-        assert "BLUR_USE_NORMAL | BLUR_CLAMP_UV" in src
-        assert "BLUR_USE_NORMAL | BLUR_WEIGHT_ALPHA" not in src
-
-    def test_filter_has_minimum_radius(self):
-        src = load_shader("ssrt_specular_visibility_filter.frag")
-        # A minimum radius guarantees an isolated dark sample is always averaged
-        # against open neighbours (no stippling).
-        assert "clamp(2.0 + roughness * 5.0, 2.0, 7.0)" in src
-
-    def test_consumer_uses_filtered_signal(self):
-        src = load_shader("deferred_resolve.frag")
-        idx = src.index("u_SSRTSpecularOcclusion == 1")
-        block = src[idx:idx + 1400]
-        assert "u_SSRTSpecularVisibility" in block
-        # Validity gates the effect so a miss falls back to neutral.
-        assert "valid" in block
-        # The final factor is clamped to [0, 1].
-        assert "clamp(" in block
-
-
-class TestSpecularVisibilityLifecycle:
-    @pytest.fixture(scope="class")
-    def render_ctx(self):
-        ctx = RenderContext.create_headless(width=320, height=240)
-        yield ctx
-
-    def test_filtered_texture_allocated(self, render_ctx: RenderContext):
-        pipeline = RenderPipeline(render_ctx, config=_cfg(ssr=True, spec_occ=True))
-        try:
-            pipeline.apply_config(pipeline.config)
-            assert pipeline.ssrt_reflections_pass.spec_vis_state is SSRTResourceState.ACTIVE
-            assert pipeline.ssrt_reflections_pass.spec_vis_filtered_tex is not None
-            assert pipeline.ssrt_reflections_pass.spec_vis_filtered_tex.components == 4
-            assert pipeline.ssrt_reflections_pass.spec_dir_tex is not None
-        finally:
-            pipeline.destroy()
-
-    def test_filtered_visibility_is_stable(self, render_ctx: RenderContext):
-        """The filtered signal must stay near open on an open surface."""
-        pipeline = RenderPipeline(render_ctx, config=_cfg(ssr=True, spec_occ=True))
-        ecs = EntityManager(max_entities=4)
-        ecs.create_entity(
-            position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5)
-        )
-        try:
-            for i in range(4):
-                pipeline.render_frame(
-                    ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.016 * (i + 1)
-                )
-            tex = pipeline.ssrt_reflections_pass.spec_vis_filtered_tex
-            arr = np.frombuffer(tex.read(), dtype=np.float16).reshape(
-                tex.size[1], tex.size[0], tex.components
-            ).astype(np.float32)
-            vis = arr[..., 0]
-            # No NaN/inf, and the mean must stay near open (no global darkening).
-            assert np.isfinite(vis).all()
-            assert float(vis.mean()) > 0.9
-            assert float(vis.min()) >= 0.0
-            assert float(vis.max()) <= 1.0
-        finally:
-            pipeline.destroy()
 
 
 # ---------------------------------------------------------------------------
@@ -315,10 +227,6 @@ class TestDebugViews:
 
         expected = {
             "SSRT_BENT_CONFIDENCE": 37,
-            "SSRT_SPECULAR_DIRECTION": 38,
-            "SSRT_SPECULAR_VALIDITY": 39,
-            "SSRT_SPECULAR_DISTANCE": 40,
-            "SSRT_SPECULAR_OCCLUSION_FACTOR": 41,
             "SSRT_TRANSMISSION_MASK": 42,
             "SSRT_TRANSMISSION_NORMAL": 43,
             "SSRT_TRANSMISSION_DEPTH": 44,
@@ -331,7 +239,7 @@ class TestDebugViews:
 
     def test_every_new_view_has_a_shader_branch(self):
         src = load_shader("deferred_resolve.frag")
-        for value in range(37, 48):
+        for value in (37, 42, 43, 44, 45, 46, 47):
             assert f"u_GBufferDebug == {value}" in src
 
     def test_debug_trace_runs_before_debug_resolve(self):

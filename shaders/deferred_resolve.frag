@@ -36,12 +36,8 @@ layout (binding = 26) uniform sampler2D u_SSRTDiffuseVisibilityTexture;
 layout (binding = 23) uniform sampler2D u_SSRTGISupportTexture;
 // Stage 12.1: bent/open diffuse direction (trace-res RGBA16F, RG=octahedral). Unit 24.
 layout (binding = 24) uniform sampler2D u_SSRTDirectionTexture;
-// Stage 12.3: short-range specular visibility (RG16F, R=visibility). Unit 25.
-layout (binding = 25) uniform sampler2D u_SSRTSpecularVisibility;
 // Stage 12.6: screen-space refraction transport (RGBA16F, A=validity). Unit 27.
 layout (binding = 27) uniform sampler2D u_SSRTRefractionTexture;
-// Stage 12 repair: specular reflection direction (RGBA16F, RG=oct view dir). Unit 28.
-layout (binding = 28) uniform sampler2D u_SSRTSpecularDirection;
 // Stage 12 repair: transmission attributes. Units 29-31.
 layout (binding = 29) uniform sampler2D u_TransmissionMask;
 layout (binding = 30) uniform sampler2D u_TransmissionNormal;
@@ -145,9 +141,6 @@ uniform int u_SSREnabled = 1;    // SSRT-Reflections contribution
 // Stage 12.2: directional SSRT-AO (0 = scalar AO, 1 = bent-direction ambient).
 uniform int u_SSRTDirectionalAO = 0;
 uniform float u_SSRTDirectionalStrength = 0.5;
-// Stage 12.3: SSRT specular occlusion (0 = off, 1 = suppress by specular visibility).
-uniform int u_SSRTSpecularOcclusion = 0;
-uniform float u_SSRTSpecularOcclusionStrength = 1.0;
 uniform int u_EnergyCompensationEnabled = 1;
 uniform int u_PointLightCount = 0;
 uniform int u_SpotLightCount = 0;
@@ -269,11 +262,7 @@ void main() {
             // Visibility debug views treat "no surface" as "no occlusion
             // evidence", which must read as white (open), not black. Other
             // diagnostic views keep the conventional black background.
-            if (u_GBufferDebug == 34 || u_GBufferDebug == 41) {
-                out_HDRColor = vec4(1.0, 1.0, 1.0, 1.0);
-            } else {
-                out_HDRColor = vec4(0.0, 0.0, 0.0, 1.0);
-            }
+            out_HDRColor = vec4(0.0, 0.0, 0.0, 1.0);
             return;
         }
 
@@ -618,11 +607,6 @@ void main() {
         vec3 col = dir * 0.5 + 0.5;
         out_HDRColor = vec4(mix(vec3(0.35), col, support), 1.0);
         return;
-    } else if (u_GBufferDebug == 34) {
-        // Stage 12.3: short-range specular visibility. White = open, black = blocked.
-        float v = clamp(texture(u_SSRTSpecularVisibility, v_UV).r, 0.0, 1.0);
-        out_HDRColor = vec4(vec3(v), 1.0);
-        return;
     } else if (u_GBufferDebug == 36) {
         // Stage 12.6: screen-space refraction transport.
         //   RGB = transmitted scene radiance (what is seen through the surface)
@@ -638,37 +622,6 @@ void main() {
         // Bent-direction confidence/support (grayscale). 0 = fallback to normal.
         float conf = clamp(texture(u_SSRTDirectionTexture, v_UV).b, 0.0, 1.0);
         out_HDRColor = vec4(vec3(conf), 1.0);
-        return;
-    } else if (u_GBufferDebug == 38) {
-        // Specular reflection direction (view space, octahedral RG). Never
-        // multiplied by visibility, so it is a smooth vector field. Pixels with
-        // no specular trace evidence (validity 0) are shown as flat grey so a
-        // real direction can never be confused with the default fallback.
-        vec4 d = texture(u_SSRTSpecularDirection, v_UV);
-        float valid = clamp(d.b, 0.0, 1.0);
-        vec3 dir = OctahedralDecode(d.rg);
-        vec3 col = dir * 0.5 + 0.5;
-        out_HDRColor = vec4(mix(vec3(0.35), col, valid), 1.0);
-        return;
-    } else if (u_GBufferDebug == 39) {
-        // Specular trace validity (grayscale): 1 = hit found, 0 = miss.
-        float v = clamp(texture(u_SSRTSpecularVisibility, v_UV).b, 0.0, 1.0);
-        out_HDRColor = vec4(vec3(v), 1.0);
-        return;
-    } else if (u_GBufferDebug == 40) {
-        // Specular hit distance (grayscale, normalized by occlusion range).
-        float d = clamp(texture(u_SSRTSpecularVisibility, v_UV).g, 0.0, 1.0);
-        out_HDRColor = vec4(vec3(d), 1.0);
-        return;
-    } else if (u_GBufferDebug == 41) {
-        // Final specular-occlusion factor (grayscale): 1 = unoccluded.
-        vec4 sv = texture(u_SSRTSpecularVisibility, v_UV);
-        float vis = clamp(sv.r, 0.0, 1.0);
-        float valid = clamp(sv.b, 0.0, 1.0);
-        float lobe = clamp(sv.a, 0.0, 1.0);
-        float vis_eff = mix(vis, 1.0, lobe * 0.5);
-        vis_eff = mix(1.0, vis_eff, valid);
-        out_HDRColor = vec4(vec3(vis_eff), 1.0);
         return;
     } else if (u_GBufferDebug == 42) {
         // Transmission mask: white = transmissive, black = non-transmissive.
@@ -811,29 +764,6 @@ void main() {
 
         // Specular occlusion (Lagarde / Frostbite) prevents specular light leaks into deep crevices
         float spec_ao = clamp(ao * ao + sqrt(NdotV) * (1.0 - ao), 0.0, 1.0);
-
-        // Stage 12.3 (repaired): SSRT specular occlusion. Consumes the FILTERED,
-        // roughness-aware visibility (not the raw sparse trace), so there is no
-        // black stippling. Channel layout of u_SSRTSpecularVisibility:
-        //   R = filtered visibility (1 = open, 0 = blocked)
-        //   B = validity (0 = no trace evidence -> neutral fallback)
-        //   A = roughness
-        // A miss (validity 0) leaves spec_ao unchanged. The occlusion is applied
-        // only to indirect/environment specular energy below, never to direct
-        // highlights.
-        if (u_SSRTSpecularOcclusion == 1) {
-            vec4 sv = texture(u_SSRTSpecularVisibility, v_UV);
-            float vis = clamp(sv.r, 0.0, 1.0);
-            float valid = clamp(sv.b, 0.0, 1.0);
-            // Roughness-aware: a broad lobe integrates more of the visible cone,
-            // so its occlusion is softened relative to a sharp mirror.
-            float lobe = clamp(roughness, 0.0, 1.0);
-            float vis_eff = mix(vis, 1.0, lobe * 0.5);
-            // Blend toward neutral (1.0) where there is no evidence.
-            vis_eff = mix(1.0, vis_eff, valid);
-            float occ = mix(1.0, vis_eff, u_SSRTSpecularOcclusionStrength);
-            spec_ao *= clamp(occ, 0.0, 1.0);
-        }
 
         vec3 F_env = FresnelSchlickRoughness(NdotV, F0, roughness);
         indirect_specular = env_radiance * (F_env * brdf.x + brdf.y) * spec_ao * energy_comp;

@@ -2,17 +2,6 @@
 
 in vec2 v_UV;
 layout (location = 0) out vec4 out_SSR;
-// Stage 12.3: short-range specular visibility for specular occlusion.
-// RGBA16F channel layout (documented contract, producer = this shader):
-//   R = visibility (1 = open, 0 = blocked)
-//   G = hit distance / max range (0 on miss)
-//   B = validity (1 = a specular hit was found, 0 = miss / no evidence)
-//   A = material roughness (used by the occlusion filter for lobe width)
-// Written only when u_SpecularVisibilityRequested != 0.
-layout (location = 1) out vec4 out_SpecularVisibility;
-// Stage 12 repair: specular reflection direction (view space, octahedral RG),
-// B = validity. Written only when u_SpecularVisibilityRequested != 0.
-layout (location = 2) out vec4 out_SpecularDirection;
 
 layout (binding = 0) uniform sampler2D u_GBufferAlbedoRoughness;
 layout (binding = 1) uniform sampler2D u_GBufferNormalMetallic;
@@ -51,10 +40,6 @@ uniform float u_SSR_MaxRoughness = 0.65;
 // than the full viewport size, otherwise a downscaled reflection target mis-measures
 // ray lengths in pixels.
 uniform vec2 u_TargetResolution = vec2(1.0);
-// Stage 12.3: 1 = also emit short-range specular visibility (specular occlusion).
-uniform int u_SpecularVisibilityRequested = 0;
-// Short-range distance used for the specular occlusion visibility estimate.
-uniform float u_SpecularOcclusionRange = 1.0;
 // Stage 12.4: material roughness drives the reflection lobe. The debug override
 // is explicit and off by default, so material roughness is authoritative.
 uniform int u_RoughnessOverrideEnabled = 0;
@@ -83,12 +68,6 @@ float InterleavedGradientNoise(vec2 screen_pos) {
 }
 
 void main() {
-    // Stage 12.3: default to fully open (no occlusion) so a miss or an early-out
-    // never darkens the frame. B (validity) stays 0 so consumers know there is
-    // no evidence; A carries roughness for the occlusion filter.
-    out_SpecularVisibility = vec4(1.0, 0.0, 0.0, 0.0);
-    out_SpecularDirection = vec4(0.5, 0.5, 0.0, 0.0);
-
     float raw_depth = texture(u_GBufferDepth, v_UV).r;
     if (raw_depth <= 0.000001) {
         out_SSR = vec4(0.0);
@@ -158,10 +137,6 @@ void main() {
     // octahedral RG) with validity in B. This is the geometric reflection
     // direction, NOT the bent diffuse direction, and is never multiplied by
     // visibility so the debug view shows a smooth vector field.
-    if (u_SpecularVisibilityRequested != 0) {
-        out_SpecularDirection = vec4(OctahedralEncode(R), 1.0, 1.0);
-    }
-
     // Interleaved Gradient Noise for sub-texel ray jittering. When temporal
     // accumulation is active the offset advances through a bounded sequence so
     // successive frames average different sub-texel samples, then locks once
@@ -253,20 +228,6 @@ void main() {
         float alpha = edge_factor * dist_fade * rough_fade * grazing_fade * energy_fade;
         if (isnan(alpha) || isinf(alpha)) alpha = 0.0;
         out_SSR = vec4(reflected_color, clamp(alpha, 0.0, 1.0));
-
-        // Stage 12.3: short-range specular visibility. A hit closer than the
-        // occlusion range means the specular lobe is locally blocked, so the
-        // environment/specular contribution should be reduced. This is a
-        // continuous signal (no binary popping) and is independent of whether
-        // the reflection itself was accepted.
-        if (u_SpecularVisibilityRequested != 0) {
-            float range = max(u_SpecularOcclusionRange, 1e-3);
-            float local = 1.0 - smoothstep(0.0, range, hit_dist);
-            out_SpecularVisibility = vec4(clamp(1.0 - local, 0.0, 1.0),
-                                          clamp(hit_dist / range, 0.0, 1.0),
-                                          1.0,
-                                          roughness);
-        }
     } else {
         out_SSR = vec4(0.0);
     }

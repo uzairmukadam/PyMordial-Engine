@@ -45,9 +45,9 @@ def build_scene(ecs: EntityManager) -> dict[str, int]:
 
 def _cfg(refraction: bool) -> RenderConfig:
     cfg = RenderConfig()
-    cfg.gi_mode = "OFF"
-    cfg.ao_mode = "OFF"
-    cfg.ssr_enabled = False
+    cfg.ssrt_gi_enabled = False
+    cfg.ssrt_ao_enabled = False
+    cfg.ssrt_reflections_enabled = False
     cfg.ssrt_refraction = refraction
     cfg.particles_enabled = True
     return cfg

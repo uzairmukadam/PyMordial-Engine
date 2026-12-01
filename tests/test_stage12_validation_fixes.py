@@ -27,9 +27,6 @@ from engine.gfx.quality_presets import RenderConfig
 STAGE12_FIELDS = (
     "ssrt_ao_directional",
     "ssrt_ao_directional_strength",
-    "ssrt_specular_occlusion",
-    "ssrt_specular_occlusion_range",
-    "ssrt_specular_occlusion_strength",
     "ssrt_reflections_roughness_override_enabled",
     "ssrt_reflections_roughness_override",
     "ssrt_reflections_glossy_lobe_strength",
@@ -62,7 +59,6 @@ class TestF2ExposesStage12Controls:
         )
         required_labels = (
             "Directional AO (bent normal)",
-            "Specular Occlusion",
             "Roughness Debug Override",
             "Glossy Lobe Strength",
             "Refraction",
@@ -78,7 +74,6 @@ class TestF2ExposesStage12Controls:
         )
         for header in (
             "SSRT Directional AO (Stage 12.2)",
-            "SSRT-Specular Occlusion (Stage 12.3)",
             "SSRT-Reflections (Stage 12.4)",
             "SSRT-Refraction (Stage 12.6)",
         ):
@@ -86,7 +81,6 @@ class TestF2ExposesStage12Controls:
 
     def test_debug_views_registered(self):
         assert GBufferDebugMode.SSRT_DIRECTION == 33
-        assert GBufferDebugMode.SSRT_SPECULAR_VISIBILITY == 34
 
 
 class TestF2RoutesThroughRuntimeConfig:
@@ -94,9 +88,6 @@ class TestF2RoutesThroughRuntimeConfig:
         et = EngineTweaks()
         et.ssrt_ao_directional = True
         et.ssrt_ao_directional_strength = 0.75
-        et.ssrt_specular_occlusion = True
-        et.ssrt_specular_occlusion_range = 2.0
-        et.ssrt_specular_occlusion_strength = 0.6
         et.ssrt_reflections_roughness_override_enabled = True
         et.ssrt_reflections_roughness_override = 0.3
         et.ssrt_reflections_glossy_lobe_strength = 0.8
@@ -122,9 +113,6 @@ class TestF2RoutesThroughRuntimeConfig:
 
         assert c.ssrt_ao_directional is True
         assert abs(c.ssrt_ao_directional_strength - 0.75) < 1e-6
-        assert c.ssrt_specular_occlusion is True
-        assert abs(c.ssrt_specular_occlusion_range - 2.0) < 1e-6
-        assert abs(c.ssrt_specular_occlusion_strength - 0.6) < 1e-6
         assert c.ssrt_reflections_roughness_override_enabled is True
         assert abs(c.ssrt_reflections_roughness_override - 0.3) < 1e-6
         assert abs(c.ssrt_reflections_glossy_lobe_strength - 0.8) < 1e-6
@@ -163,7 +151,6 @@ class TestF2RoutesThroughRuntimeConfig:
         et.sync_from_config(pipeline.config)
         et.csm_cascade_distances = (10.0, 25.0, 50.0, 100.0)
         et.ssrt_ao_directional = True
-        et.ssrt_specular_occlusion = True
         et.ssrt_refraction = True
         try:
             et.apply_to_pipeline(pipeline, force=True)
@@ -183,7 +170,6 @@ class TestF2RoutesThroughRuntimeConfig:
             assert families["specular"] is True
             assert families["refraction"] is True
             assert pipeline.ssrt_gi_pass.direction_state.value == "ACTIVE"
-            assert pipeline.ssrt_reflections_pass.spec_vis_state.value == "ACTIVE"
             assert pipeline.ssrt_refraction_pass.resource_state.value == "ACTIVE"
         finally:
             pipeline.destroy()
@@ -333,13 +319,11 @@ class TestSSRIsTemporallyStable:
 # ---------------------------------------------------------------------------
 
 
-def _render_debug_view(debug_id: int, *, ssr: bool, spec_occ: bool,
-                       frames: int = 8) -> np.ndarray:
+def _render_debug_view(debug_id: int, *, ssr: bool, frames: int = 8) -> np.ndarray:
     cfg = RenderConfig()
     cfg.ssrt_gi_enabled = False
     cfg.ssrt_ao_enabled = False
     cfg.ssrt_reflections_enabled = ssr
-    cfg.ssrt_specular_occlusion = spec_occ
     cfg.aa_mode = "OFF"
     cfg.bloom_enabled = False
     cfg.particles_enabled = False
@@ -363,69 +347,26 @@ def _render_debug_view(debug_id: int, *, ssr: bool, spec_occ: bool,
 
 class TestDebugViewSemantics:
     def test_visibility_views_have_distinct_ids(self):
-        assert GBufferDebugMode.SSRT_SPECULAR_VISIBILITY == 34
         assert GBufferDebugMode.SSRT_REFRACTION == 36
 
-    def test_visibility_views_use_distinct_samplers_and_units(self):
+    def test_refraction_view_uses_its_own_sampler(self):
         from engine.gfx.shader_utils import load_shader
         src = load_shader("deferred_resolve.frag")
-        assert "layout (binding = 25) uniform sampler2D u_SSRTSpecularVisibility;" in src
-
-    def test_visibility_views_bind_distinct_texture_objects(self):
-        cfg = RenderConfig()
-        cfg.ssrt_gi_enabled = False
-        cfg.ssrt_ao_enabled = False
-        cfg.ssrt_reflections_enabled = True
-        cfg.ssrt_specular_occlusion = True
-        cfg.aa_mode = "OFF"
-        cfg.bloom_enabled = False
-        cfg.particles_enabled = False
-        ctx = RenderContext.create_headless(width=320, height=240)
-        pipeline = RenderPipeline(ctx, config=cfg)
-        ecs = EntityManager(max_entities=16)
-        _static_scene(ecs)
-        try:
-            for i in range(6):
-                pipeline.render_frame(
-                    ecs=ecs, camera_pos=(0.0, 2.0, 5.0),
-                    camera_target=(0.0, 0.0, 0.0), time_elapsed=0.016 * (i + 1),
-                )
-            res = pipeline._graph_context.resources
-            spec = res.get("ssrt_specular_visibility_raw")
-            assert spec is not None
-        finally:
-            pipeline.destroy()
-
-    def test_visibility_views_are_not_depth(self):
-        """Visibility views must not be a copy of the depth buffer."""
-        from engine.gfx.shader_utils import load_shader
-        src = load_shader("deferred_resolve.frag")
-        start = src.index("} else if (u_GBufferDebug == 34) {")
-        end = src.index("} else if (u_GBufferDebug == 36) {", start)
-        block = src[start:end]
-        assert "u_GBufferDepth" not in block
-        assert "u_SSRTSpecularVisibility" in block
-
-    def test_inactive_visibility_views_are_neutral_white(self):
-        """With no visibility resource the view must read white (open), not black."""
-        img = _render_debug_view(34, ssr=False, spec_occ=False)
-        assert float(img[..., :3].mean()) > 250.0
+        assert "layout (binding = 27) uniform sampler2D u_SSRTRefractionTexture;" in src
 
     def test_debug_views_bypass_post_resolve_compositing(self):
         """A debug view must be identical whether SSR is on or off."""
-        off = _render_debug_view(34, ssr=False, spec_occ=True)
-        on = _render_debug_view(34, ssr=True, spec_occ=True)
+        off = _render_debug_view(36, ssr=False)
+        on = _render_debug_view(36, ssr=True)
         assert np.array_equal(off, on), "post-resolve passes overwrote the debug view"
 
 
 class TestEffectIntegration:
-    def _render_lit(self, *, spec_occ: bool) -> np.ndarray:
+    def _render_lit(self, *, ssr: bool) -> np.ndarray:
         cfg = RenderConfig()
         cfg.ssrt_gi_enabled = False
         cfg.ssrt_ao_enabled = False
-        cfg.ssrt_reflections_enabled = True
-        cfg.ssrt_specular_occlusion = spec_occ
-        cfg.ssrt_specular_occlusion_range = 2.0
+        cfg.ssrt_reflections_enabled = ssr
         cfg.aa_mode = "OFF"
         cfg.bloom_enabled = False
         cfg.particles_enabled = False
@@ -446,9 +387,9 @@ class TestEffectIntegration:
         finally:
             pipeline.destroy()
 
-    def test_specular_occlusion_changes_only_localized_region(self):
-        base = self._render_lit(spec_occ=False)
-        on = self._render_lit(spec_occ=True)
+    def test_reflections_change_only_localized_region(self):
+        base = self._render_lit(ssr=False)
+        on = self._render_lit(ssr=True)
         diff = np.abs(base[..., :3] - on[..., :3]).max(axis=2)
         changed = float((diff > 0.002).mean() * 100.0)
         # Localized: a small fraction of the frame, never a global darkening.

@@ -8,7 +8,7 @@ itself.
 The pass owns four full-resolution targets:
 
     mask_tex   (R16F)   : 1 = transmissive surface present
-    normal_tex (RGBA16F): RG = octahedral view normal, B = roughness
+    normal_tex (RGBA16F): RG = octahedral view normal (B unused, A = 1)
     tint_tex   (RGBA16F): RGB = material tint, A = IOR
     depth_tex  (R32F)   : front-surface view depth (metres)
 
