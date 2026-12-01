@@ -132,7 +132,6 @@ class RenderConfig:
     ssrt_gi_thickness: float = 0.30
     ssrt_gi_intensity: float = 1.0
     ssrt_gi_radiance_clamp: float = 4.0   # stabilization clamp on hit radiance
-    ssrt_gi_temporal_blend: float = 0.90
     ssrt_gi_spatial_strength: float = 1.0  # 0 = nearest tap, 1 = full bilateral
     ssrt_gi_depth_edge: float = 1.0        # depth edge sensitivity (larger = softer)
     ssrt_gi_normal_edge: float = 16.0      # normal edge sensitivity (larger = softer)

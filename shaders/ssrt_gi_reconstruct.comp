@@ -46,7 +46,6 @@ layout(std140, binding = 0) uniform FrameData {
 
 uniform vec2 u_FullResolution;
 uniform vec2 u_HalfResolution;
-uniform float u_TemporalBlend;
 uniform int u_HistoryValid;
 uniform mat4 u_PrevView;
 uniform vec2 u_PrevJitter;

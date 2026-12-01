@@ -164,8 +164,7 @@ class SSRTGIPass(RenderPass):
         self._u_recon = {
             name: self.reconstruct_prog.get(name, None)
             for name in (
-                "u_FullResolution", "u_HalfResolution", "u_TemporalBlend",
-                "u_HistoryValid", "u_PrevView", "u_PrevJitter",
+                "u_FullResolution", "u_HalfResolution", "u_HistoryValid", "u_PrevView", "u_PrevJitter",
                 "u_SpatialStrength", "u_DepthEdge", "u_NormalEdge",
                 "u_MaxHistory", "u_MissDecay",
                 "u_MotionRejectStart", "u_MotionRejectEnd",
@@ -599,8 +598,6 @@ class SSRTGIPass(RenderPass):
             u["u_FullResolution"].value = self._full_res_tuple
         if u["u_HalfResolution"] is not None:
             u["u_HalfResolution"].value = self._half_res_tuple
-        if u["u_TemporalBlend"] is not None:
-            u["u_TemporalBlend"].value = float(getattr(cfg, "ssrt_gi_temporal_blend", 0.90))
         if u["u_HistoryValid"] is not None:
             u["u_HistoryValid"].value = 0 if self._first_frame else 1
         if u["u_PrevView"] is not None:

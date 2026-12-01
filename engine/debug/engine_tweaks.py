@@ -115,7 +115,6 @@ class EngineTweaks:
         "ssrt_gi_near_refine_steps",
         "ssrt_gi_mid_rate",
         "ssrt_gi_far_rate",
-        "ssrt_gi_temporal_blend",
         "ssrt_gi_max_history",
         "ssrt_gi_miss_decay",
         "ssrt_gi_spatial_strength",
@@ -382,7 +381,6 @@ class EngineTweaks:
         self.ssrt_gi_near_refine_steps = 3
         self.ssrt_gi_mid_rate = 2
         self.ssrt_gi_far_rate = 4
-        self.ssrt_gi_temporal_blend = 0.90
         self.ssrt_gi_max_history = 32.0
         self.ssrt_gi_miss_decay = 0.90
         self.ssrt_gi_spatial_strength = 1.0
@@ -792,7 +790,6 @@ class EngineTweaks:
             p_cfg.ssrt_gi_near_refine_steps = int(self.ssrt_gi_near_refine_steps)
             p_cfg.ssrt_gi_mid_rate = int(self.ssrt_gi_mid_rate)
             p_cfg.ssrt_gi_far_rate = int(self.ssrt_gi_far_rate)
-            p_cfg.ssrt_gi_temporal_blend = float(self.ssrt_gi_temporal_blend)
             p_cfg.ssrt_gi_max_history = float(self.ssrt_gi_max_history)
             p_cfg.ssrt_gi_miss_decay = float(self.ssrt_gi_miss_decay)
             p_cfg.ssrt_gi_spatial_strength = float(self.ssrt_gi_spatial_strength)
@@ -1089,7 +1086,6 @@ class EngineTweaks:
             "ssrt_gi_near_refine_steps",
             "ssrt_gi_mid_rate",
             "ssrt_gi_far_rate",
-            "ssrt_gi_temporal_blend",
             "ssrt_gi_max_history",
             "ssrt_gi_miss_decay",
             "ssrt_gi_spatial_strength",
@@ -1334,7 +1330,6 @@ class EngineTweaks:
             "ssrt_gi_near_refine_steps": int(self.ssrt_gi_near_refine_steps),
             "ssrt_gi_mid_rate": int(self.ssrt_gi_mid_rate),
             "ssrt_gi_far_rate": int(self.ssrt_gi_far_rate),
-            "ssrt_gi_temporal_blend": float(self.ssrt_gi_temporal_blend),
             "ssrt_gi_max_history": float(self.ssrt_gi_max_history),
             "ssrt_gi_miss_decay": float(self.ssrt_gi_miss_decay),
             "ssrt_gi_spatial_strength": float(self.ssrt_gi_spatial_strength),

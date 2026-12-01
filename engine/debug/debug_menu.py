@@ -762,10 +762,6 @@ class DebugMenu:
                             et.mark_custom()
                         imgui.tree_pop()
                     if imgui.tree_node("SSRT-GI Reconstruction"):
-                        c, v = imgui.slider_float("Temporal Blend", float(getattr(et, "ssrt_gi_temporal_blend", 0.90)), 0.0, 0.95, "%.2f")
-                        if c:
-                            et.ssrt_gi_temporal_blend = v
-                            et.mark_custom()
                         c, v = imgui.slider_float("Spatial Strength", float(getattr(et, "ssrt_gi_spatial_strength", 1.0)), 0.0, 1.0, "%.2f")
                         if c:
                             et.ssrt_gi_spatial_strength = v

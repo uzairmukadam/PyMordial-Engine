@@ -216,7 +216,7 @@ class TestSSRTGlobalIllumination:
     def test_ssrt_gi_temporal_config_defaults(self) -> None:
         cfg = RenderConfig()
         assert cfg.ssrt_gi_temporal_enabled is True
-        assert 0.0 < cfg.ssrt_gi_temporal_blend <= 0.95
+        assert 0.0 < cfg.ssrt_gi_motion_reject_end <= 24.0
 
     def test_ssrt_gi_history_invalidated_on_resize(self, render_ctx: RenderContext):
         pipeline = RenderPipeline(render_ctx)
