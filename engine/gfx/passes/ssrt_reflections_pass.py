@@ -39,8 +39,8 @@ class SSRTReflectionsPass(RenderPass):
         super().__init__(name="SSRTReflectionsPass", enabled=True)
         self.ctx = ctx
         # Observable backend state: what was requested vs what actually ran.
-        self.requested_backend = "LEGACY"
-        self.active_backend = "LEGACY"
+        self.requested_backend = "SSRT-Reflections"
+        self.active_backend = "SSRT-Reflections"
         self.fallback_reason: str | None = None
         self.resolution_scale = min(max(resolution_scale, 0.25), 1.0)
         self.width = max(int(round(width * self.resolution_scale)), 1)
@@ -313,7 +313,7 @@ class SSRTReflectionsPass(RenderPass):
             self._create_spec_vis_target()
 
     def execute(self, context: RenderGraphContext) -> None:
-        self.requested_backend = "LEGACY"
+        self.requested_backend = "SSRT-Reflections"
         self.fallback_reason = None
         # Stage 11: the active SSRT plan is authoritative for specular work.
         plan = getattr(context, "ssrt_plan", None)
@@ -363,13 +363,13 @@ class SSRTReflectionsPass(RenderPass):
         # Shared SSRT tracer binding contract (surface-ID G-buffer).
         g_buffer.surface_id_texture.use(location=4)
 
-        self.active_backend = "LEGACY"
+        self.active_backend = "SSRT-Reflections"
         profiler = getattr(context, "profiler", None)
         if profiler is not None:
             with profiler.region("SSRT reflections trace"):
-                self._render_legacy(context, g_buffer, spec_vis_active)
+                self._render_trace(context, g_buffer, spec_vis_active)
         else:
-            self._render_legacy(context, g_buffer, spec_vis_active)
+            self._render_trace(context, g_buffer, spec_vis_active)
 
         # Stage 12.3: publish the specular visibility for specular occlusion.
         if spec_vis_active:
@@ -526,7 +526,7 @@ class SSRTReflectionsPass(RenderPass):
         # Restart the jitter sequence so the fresh history re-converges.
         self._jitter_frame = 0
 
-    def _render_legacy(self, context: RenderGraphContext, g_buffer,
+    def _render_trace(self, context: RenderGraphContext, g_buffer,
                        spec_vis_active: bool = False) -> None:
         """In-shader linear screen-space march."""
         if self._u_steps is not None:

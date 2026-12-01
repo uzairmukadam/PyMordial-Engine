@@ -397,7 +397,7 @@ class TestDemandDrivenExecution:
             # SSR-only: the diffuse trace is never dispatched.
             assert pipeline._active_ssrt_plan.diffuse_active is False
             assert "ssrt_gi_texture" not in pipeline._graph_context.resources
-            assert pipeline.ssrt_reflections_pass.active_backend == "LEGACY"
+            assert pipeline.ssrt_reflections_pass.active_backend == "SSRT-Reflections"
         finally:
             pipeline.destroy()
 
@@ -415,7 +415,7 @@ class TestDemandDrivenExecution:
             self._render(pipeline, ecs)
             assert pipeline._active_ssrt_plan.shares_diffuse
             assert pipeline.ao_pass.active_backend == "SSRT-AO"
-            assert pipeline.ssrt_gi_pass.active_backend == "ADAPTIVE"
+            assert pipeline.ssrt_gi_pass.active_backend == "SSRT-GI"
         finally:
             pipeline.destroy()
 

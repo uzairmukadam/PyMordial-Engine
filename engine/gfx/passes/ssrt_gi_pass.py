@@ -1,8 +1,7 @@
-"""Adaptive Multi-Range Global Illumination (SSRT-GI) Pass for PyMordial Engine.
+"""SSRT-GI Pass for PyMordial Engine.
 
 A single screen-space diffuse GI pipeline that adapts per pixel between near,
-mid and far ray ranges. It is an independent implementation: it does not call,
-copy, or run any legacy GI backend.
+mid and far ray ranges. It is the only active GI implementation.
 
 Pipeline (two compute dispatches per frame):
 
@@ -35,7 +34,7 @@ from engine.gfx.ssrt_plan import SSRTCapability, SSRTPlan, SSRTResourceState, re
 
 
 class SSRTGIPass(RenderPass):
-    """Adaptive Multi-Range Global Illumination (experimental).
+    """SSRT-GI: screen-space diffuse global illumination.
 
     Stage 11: the pass owns two independently allocatable resource bundles.
 
@@ -102,8 +101,8 @@ class SSRTGIPass(RenderPass):
     ) -> None:
         super().__init__(name="SSRTGIPass", enabled=True)
         self.ctx = ctx
-        self.requested_backend = "ADAPTIVE"
-        self.active_backend = "ADAPTIVE"
+        self.requested_backend = "SSRT-GI"
+        self.active_backend = "SSRT-GI"
         self.fallback_reason: str | None = None
 
         self.full_width = max(int(width), 1)
@@ -411,7 +410,7 @@ class SSRTGIPass(RenderPass):
         radiance_requested = plan.has(SSRTCapability.DIFFUSE_RADIANCE)
         visibility_requested = plan.has(SSRTCapability.DIFFUSE_VISIBILITY)
         direction_requested = plan.needs_direction
-        self.requested_backend = "ADAPTIVE"
+        self.requested_backend = "SSRT-GI"
         self.fallback_reason = None
         if not radiance_requested and not visibility_requested and not direction_requested:
             self.active_backend = "OFF"
@@ -435,7 +434,7 @@ class SSRTGIPass(RenderPass):
             self.invalidate_history()
             return
 
-        self.active_backend = "ADAPTIVE"
+        self.active_backend = "SSRT-GI"
         profiler = getattr(context, "profiler", None)
         if profiler is not None:
             with profiler.region("SSRT-GI trace"):

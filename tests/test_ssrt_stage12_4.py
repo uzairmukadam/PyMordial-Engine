@@ -123,7 +123,7 @@ class TestRoughnessMaterials:
                 metallic=metallic,
             )
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.1)
-            assert pipeline.ssrt_reflections_pass.active_backend == "LEGACY"
+            assert pipeline.ssrt_reflections_pass.active_backend == "SSRT-Reflections"
         finally:
             pipeline.destroy()
 

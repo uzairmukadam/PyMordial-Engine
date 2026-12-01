@@ -194,7 +194,7 @@ class TestExistingVisualsUnchanged:
             ecs = EntityManager(max_entities=5)
             ecs.create_entity(position=(0.0, -1.0, 0.0), scale=(10.0, 0.2, 10.0), color=(0.5, 0.5, 0.5))
             pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 3.0, 6.0), time_elapsed=0.1)
-            assert pipeline.ssrt_gi_pass.active_backend == "ADAPTIVE"
+            assert pipeline.ssrt_gi_pass.active_backend == "SSRT-GI"
             assert pipeline.ssrt_gi_pass.direction_tex is None
         finally:
             pipeline.destroy()

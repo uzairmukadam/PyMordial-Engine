@@ -51,7 +51,7 @@ class SSRTAOPass(RenderPass):
         super().__init__(name="SSRTAOPass", enabled=True)
         self.ctx = ctx
         # Observable backend state: what was requested vs what actually ran.
-        self.requested_backend = "SSRT"
+        self.requested_backend = "SSRT-AO"
         self.active_backend = "SSRT-AO"
         self.fallback_reason: str | None = None
         self.resolution_scale = min(max(float(resolution_scale), 0.25), 1.0)
@@ -106,11 +106,6 @@ class SSRTAOPass(RenderPass):
         self.resolve_vao = self.ctx.vertex_array(self.resolve_prog, [])
         self._u_rs_intensity = self.resolve_prog.get("u_Intensity", None)
 
-    @property
-    def blur_ao_tex(self) -> moderngl.Texture:
-        """Backwards-compatible alias for the final AO mask."""
-        return self.raw_ao_tex
-
     def resize(self, width: int, height: int) -> None:
         new_w = max(int(round(width * self.resolution_scale)), 1)
         new_h = max(int(round(height * self.resolution_scale)), 1)
@@ -156,7 +151,7 @@ class SSRTAOPass(RenderPass):
         self.resize(full_width, full_height)
 
     def execute(self, context: RenderGraphContext) -> None:
-        self.requested_backend = "SSRT"
+        self.requested_backend = "SSRT-AO"
         self.fallback_reason = None
         if not bool(getattr(context.config, "ssrt_ao_enabled", True)):
             self.active_backend = "OFF"

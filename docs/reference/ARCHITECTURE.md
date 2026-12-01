@@ -127,6 +127,52 @@ Resizing only the viewport is a bug: the passes keep their old dimensions, so th
 
 ---
 
+## 3.5 SSRT-First Rendering Architecture
+
+The screen-space ray-traced (SSRT) subsystem is organised around two shared
+transports. Effects consume a transport; they do not own it.
+
+```text
+                              SSRT
+                    /                    \
+        Diffuse Transport          Specular Transport
+          /          \                /            \
+     SSRT-GI      SSRT-AO      SSRT-Reflections   SSRT-Specular Occlusion
+          |          |                |
+   reconstruct   temporal        temporal + blur
+   temporal      stabilize
+   lone reject
+   denoise
+```
+
+- **Diffuse transport** (`ssrt_diffuse_trace.comp`) publishes
+  `ssrt_gi_raw_texture` (radiance + confidence), `ssrt_diffuse_visibility_raw`,
+  `ssrt_gi_support_texture` and `ssrt_diffuse_direction_raw`. SSRT-GI and
+  SSRT-AO share one dispatch; `ssrt_diffuse_temporal.frag` then stabilizes the
+  visibility into `ssrt_diffuse_visibility`.
+- **Specular transport** publishes `ssrt_specular_visibility` and
+  `ssrt_specular_direction`. SSRT-Reflections and SSRT-Specular Occlusion share
+  the same trace when both are enabled.
+- **SSRT-Refraction / SSRT-Transmission** are separate screen-space passes for
+  transmissive materials; they do not consume the diffuse or specular transport.
+
+The asymmetry is intentional: radiance and scalar visibility have different
+filtering requirements. SSRT-GI keeps its own reconstruction + temporal +
+lone-reject + denoise chain. SSRT-AO has **no spatial denoiser**; the shared
+diffuse visibility is stabilized temporally by the diffuse transport and then
+resolved into AO.
+
+**Legacy backends are gone.** SSGI, RMGI, SSAO and GTAO are no longer active
+implementations. `GIMode` survives only so persisted configs can be migrated
+onto the `ssrt_gi_enabled` toggle.
+
+**Conventional systems remain separate** and are not part of SSRT: direct
+lighting, shadow maps, PBR material evaluation, IBL/environment lighting,
+emissive rendering, G-buffer/depth generation, volumetrics, post processing,
+tone mapping, bloom, anti-aliasing, and Forward+ clustered lighting.
+
+---
+
 ## 4. Render Pass Order
 
 `RenderPipeline.render_frame` executes passes in a fixed order. Several are mutually exclusive.
@@ -141,10 +187,10 @@ Resizing only the viewport is a bug: the passes keep their old dimensions, so th
 | 2.6 | Decals | HDR | Deferred decal projection |
 | 2.7 | Hi-Z pyramid | Hi-Z chain | Feeds occlusion culling + SSRT-Reflections |
 | 2.8 | Direct radiance | GI source | Current-frame direct diffuse + emissive for SSRT-GI |
-| 3 | SSRT-AO | AO mask | SSRT-AO visibility reconstruction (`ssrt_ao_enabled`) |
+| 3 | SSRT-AO | AO mask | Shared diffuse visibility + temporal stabilize + intensity resolve (`ssrt_ao_enabled`) |
 | 4 | Local lights | HDR | Clustered forward+ evaluation |
-| 5 | SSRT-GI | HDR | SSRT-GI reconstruction (`ssrt_gi_enabled`) |
-| 6 | IBL + SSRT-Reflections | HDR | Split-sum specular, SSRT reflections |
+| 5 | SSRT-GI | HDR | Shared diffuse trace + reconstruct + temporal + lone reject + denoise (`ssrt_gi_enabled`) |
+| 6 | IBL + SSRT-Reflections | HDR | Split-sum specular, SSRT reflections (temporal + blur) |
 | 6.5 | Sky & Atmosphere | HDR | Hillaire scattering — provided by the `pymordial.atmosphere` engine module via `EnvironmentProvider` |
 | 7 | Deferred resolve | HDR | Combines all lighting into final radiance |
 | 7.1 | Auto-exposure | 1×1 EV | Log-luminance histogram + temporal adaptation (`auto_exposure_enabled`) |

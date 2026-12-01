@@ -109,7 +109,6 @@ class TestSSRTAOAndBilateralBlur:
         # AO defaults to full resolution so its screen-space radius matches the
         # actual viewport (a half-res target silently shrank the effect).
         assert pipeline.ao_pass.raw_ao_tex.size == (320, 240)
-        assert pipeline.ao_pass.blur_ao_tex.size == (320, 240)
 
         ecs = EntityManager(max_entities=10)
         ecs.create_entity(position=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0))

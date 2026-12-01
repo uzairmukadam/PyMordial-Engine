@@ -165,7 +165,7 @@ class TestSpecularOcclusionExecution:
         try:
             pipeline.apply_config(pipeline.config)
             self._render(pipeline)
-            assert pipeline.ssrt_reflections_pass.active_backend == "LEGACY"
+            assert pipeline.ssrt_reflections_pass.active_backend == "SSRT-Reflections"
             assert "ssrt_specular_visibility_raw" in pipeline._graph_context.resources
         finally:
             pipeline.destroy()

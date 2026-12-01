@@ -104,7 +104,7 @@ class TestSSRTReflectionsActivation:
         pipeline.apply_config(pipeline.config)
         _render_frames(pipeline, ecs)
         state = pipeline.feature_state()["reflections"]
-        assert state["active_backend"] == "LEGACY"
+        assert state["active_backend"] == "SSRT-Reflections"
         assert state["fallback_reason"] is None
 
 

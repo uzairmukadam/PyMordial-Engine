@@ -35,12 +35,6 @@ except ImportError:
     gl = None
 
 
-# Tracing backend choices. LEGACY is the pre-existing implementation.
-_SSRT_GI_BACKENDS = ("LEGACY",)
-_SSRT_REFLECTIONS_BACKENDS = ("LEGACY",)
-_SSRT_AO_BACKENDS = ("LEGACY",)
-
-
 class DebugMenu:
     """Coordinates independent Dear ImGui debug panels for F1, F2, and F3."""
 

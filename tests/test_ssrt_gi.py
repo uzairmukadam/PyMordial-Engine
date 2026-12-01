@@ -1,4 +1,4 @@
-"""Tests for Adaptive Multi-Range Global Illumination (SSRTGI).
+"""Tests for SSRT-GI (screen-space diffuse global illumination).
 
 Covers mode selection, mutual exclusivity, resource lifecycle, resize, history
 reset, fallback, half-resolution odd sizes, deterministic scheduling, temporal

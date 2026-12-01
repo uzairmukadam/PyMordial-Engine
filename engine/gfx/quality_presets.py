@@ -116,7 +116,7 @@ class RenderConfig:
 
     # Global Illumination — SSRT-GI (shared diffuse trace)
     ssrt_gi_enabled: bool = True
-    # Adaptive Multi-Range Global Illumination (SSRT-GI)
+    # SSRT-GI (screen-space diffuse global illumination)
     # One continuous near->mid->far ray per half-res sample. Range boundaries
     # and step budgets are derived from quality presets; only intensity and
     # maximum reach are ordinary user-facing knobs.
