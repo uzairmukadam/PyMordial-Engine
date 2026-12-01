@@ -198,18 +198,19 @@ class TestFallback:
     def test_total_internal_reflection_leaves_zero_alpha(self):
         from engine.gfx.shader_utils import load_shader
         src = load_shader("ssrt_refraction.comp")
-        assert "dot(refracted, refracted) < 1e-6" in src
-        # TIR path writes zero (no undefined transmission).
-        idx = src.index("dot(refracted, refracted) < 1e-6")
+        # TIR at entry and exit both write zero (no undefined transmission).
+        assert "dot(dir1, dir1) < 1e-6" in src
+        assert "dot(dir2, dir2) < 1e-6" in src
+        idx = src.index("dot(dir1, dir1) < 1e-6")
         assert "vec4(0.0)" in src[idx:idx + 400]
 
     def test_foreground_leak_rejected(self):
         from engine.gfx.shader_utils import load_shader
         src = load_shader("ssrt_refraction.comp")
         # Depth disparity protection: only accept surfaces behind the glass.
-        # Stage 12.6 repair compares in view-space metres against the
-        # transmissive front depth rather than raw depth-buffer values.
-        assert "behind = candDepth >= transDepth - 1e-3" in src
+        # Compares in view-space metres against the exit-point depth rather
+        # than raw depth-buffer values, preventing foreground leaks.
+        assert "behind = candDepth >= -exitPos.z - 1e-3" in src
 
     def test_no_stretched_miss(self):
         from engine.gfx.shader_utils import load_shader

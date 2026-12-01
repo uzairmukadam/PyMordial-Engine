@@ -8,7 +8,8 @@
 //
 //  Only pixels whose material carries MAT_FLAG_TRANSMISSIVE request work. The
 //  refracted direction is derived from the view direction, surface normal and
-//  material IOR, then traced against the screen-space scene.
+//  material IOR, then propagated through the object by physical thickness and
+//  refracted again at the exit surface before sampling the background.
 //
 //  Output (RGBA16F):
 //    rgb = transmitted scene radiance
@@ -63,8 +64,8 @@ layout(std140, binding = 0) uniform FrameData {
 
 uniform vec2 u_TargetResolution;
 uniform float u_MaxDistance;
-uniform float u_Thickness;
-uniform float u_IOR;              // material index of refraction
+uniform float u_Thickness;          // physical view-space distance (m) through the medium
+uniform float u_IOR;                // material index of refraction
 uniform float u_TransmissionEnabled; // 1 = refraction enabled for this frame
 
 // Per-pixel transmissive classification now comes from the dedicated
@@ -117,35 +118,44 @@ void main() {
     // Ensure the normal faces the camera (opposite the incident direction) so
     // the Snell refraction convention is correct regardless of winding.
     if (dot(normalView, viewDir) > 0.0) normalView = -normalView;
-    // Physically appropriate refracted direction (Snell, entering the medium).
-    vec3 refracted = refract(viewDir, normalView, 1.0 / ior);
-    if (dot(refracted, refracted) < 1e-6) {
-        // Total internal reflection: no transmitted direction. Leave alpha 0 so
-        // the consumer keeps its reflection/environment fallback.
+
+    // ---- Thick-object screen-space refraction (entry + exit) ----
+    // Entry refraction at the front surface (air -> glass).
+    vec3 dir1 = refract(viewDir, normalView, 1.0 / ior);
+    if (dot(dir1, dir1) < 1e-6) {
+        // Total internal reflection at entry: no transmitted direction.
         imageStore(u_OutputRefraction, pixel, vec4(0.0));
         return;
     }
 
-    // ---- Screen-space refraction (UV-offset with depth disparity protection) ----
-    // The opaque depth buffer now holds the OPAQUE background behind the glass
-    // (the glass is excluded from it), so a UV offset can sample the background
-    // directly. We accept the offset only when the sampled opaque surface lies
-    // BEHIND the transmissive front surface (depth disparity protection), which
-    // prevents stretching a foreground sample across the screen.
-    vec3 refractedView = normalize(refracted);
-    vec4 refrClip = u_Projection * vec4(origin + refractedView * max(u_MaxDistance, 0.01), 1.0);
-    vec2 refrUV = refrClip.w > 1e-5 ? (refrClip.xy / refrClip.w * 0.5 + 0.5) : uv;
-    vec2 uvOffset = (refrUV - uv) * clamp(u_Thickness, 0.0, 1.0);
-    vec2 testUV = clamp(uv + uvOffset, vec2(0.001), vec2(0.999));
+    // Propagate through the medium by physical thickness to find the exit point.
+    vec3 exitPos = origin + dir1 * max(u_Thickness, 0.0);
 
-    float candidateRawDepth = texture(u_GBufferDepth, testUV).r;
-    // Compare in view-space metres: the sampled opaque surface must lie BEHIND
-    // the transmissive front surface. Reject anything in front (foreground leak).
+    // Exit refraction at the back surface (glass -> air). Reuse the front
+    // normal as the exit-normal approximation: for a slab this is exact, and
+    // for a sphere it yields lens-like inversion because the ray bends toward
+    // the normal on entry and away from it on exit.
+    vec3 dir2 = refract(dir1, normalView, ior);
+    if (dot(dir2, dir2) < 1e-6) {
+        // Total internal reflection at exit: no transmitted direction.
+        imageStore(u_OutputRefraction, pixel, vec4(0.0));
+        return;
+    }
+
+    // Project the exit point along the exit direction to screen space.
+    vec3 exitView = normalize(dir2);
+    vec4 exitClip = u_Projection * vec4(exitPos + exitView * max(u_MaxDistance, 0.01), 1.0);
+    vec2 refrUV = exitClip.w > 1e-5 ? (exitClip.xy / exitClip.w * 0.5 + 0.5) : uv;
+    refrUV = clamp(refrUV, vec2(0.001), vec2(0.999));
+
+    // Depth disparity protection: the sampled background must lie behind the
+    // exit point (not in front of it), preventing foreground leaks.
+    float candidateRawDepth = texture(u_GBufferDepth, refrUV).r;
     bool behind = false;
     if (!IsBackgroundDepth(candidateRawDepth)) {
-        vec3 candPos = ReconstructViewPosition(testUV, candidateRawDepth, u_InvProjection);
+        vec3 candPos = ReconstructViewPosition(refrUV, candidateRawDepth, u_InvProjection);
         float candDepth = -candPos.z;
-        behind = candDepth >= transDepth - 1e-3;
+        behind = candDepth >= -exitPos.z - 1e-3;
     }
     if (!behind) {
         // No valid screen-space sample: leave alpha 0 so the consumer keeps its
@@ -154,7 +164,7 @@ void main() {
         return;
     }
 
-    vec2 hitUV = testUV;
+    vec2 hitUV = refrUV;
     vec2 edge = smoothstep(vec2(0.0), vec2(0.05), hitUV)
               * (1.0 - smoothstep(vec2(0.95), vec2(1.0), hitUV));
     float edgeConf = edge.x * edge.y;

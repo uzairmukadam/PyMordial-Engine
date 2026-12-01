@@ -195,7 +195,7 @@ class RenderConfig:
     ssrt_refraction: bool = False
     ssrt_refraction_ior: float = 1.5
     ssrt_refraction_max_distance: float = 8.0
-    ssrt_refraction_thickness: float = 0.2
+    ssrt_refraction_thickness: float = 0.2  # physical view-space distance (m) through the medium
     ssrt_refraction_resolution_scale: float = 1.0
     # How strongly a valid refraction sample replaces the base frame (0..1).
     ssrt_refraction_transmission: float = 1.0

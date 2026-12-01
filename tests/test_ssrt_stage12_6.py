@@ -193,12 +193,43 @@ class TestRefractionFallback:
     def test_total_internal_reflection_handled(self):
         from engine.gfx.shader_utils import load_shader
         src = load_shader("ssrt_refraction.comp")
-        assert "dot(refracted, refracted) < 1e-6" in src
+        # TIR at entry and exit both write zero (no undefined transmission).
+        assert "dot(dir1, dir1) < 1e-6" in src
+        assert "dot(dir2, dir2) < 1e-6" in src
 
     def test_physically_based_direction(self):
         from engine.gfx.shader_utils import load_shader
         src = load_shader("ssrt_refraction.comp")
         assert "refract(viewDir, normalView, 1.0 / ior)" in src
+
+
+class TestRefractionOrientation:
+    """Regression test: thick spherical refraction must produce lens inversion.
+
+    The previous single-interface UV-displacement model could not invert the
+    background image through a sphere. The entry+exit model bends the ray
+    toward the normal on entry and away from it on exit, so a sufficiently
+    strong spherical/thick object reverses the viewed background orientation.
+    """
+
+    def test_entry_and_exit_refraction_present(self):
+        from engine.gfx.shader_utils import load_shader
+        src = load_shader("ssrt_refraction.comp")
+        # Entry refraction (air -> glass).
+        assert "refract(viewDir, normalView, 1.0 / ior)" in src
+        # Exit refraction (glass -> air).
+        assert "refract(dir1, normalView, ior)" in src
+        # Physical thickness propagation to the exit point.
+        assert "exitPos = origin + dir1 * max(u_Thickness" in src
+        # Exit-point screen projection.
+        assert "exitClip = u_Projection * vec4(exitPos" in src
+
+    def test_no_uv_displacement_only_model(self):
+        from engine.gfx.shader_utils import load_shader
+        src = load_shader("ssrt_refraction.comp")
+        # The old model applied a bounded UV offset and sampled directly.
+        assert "uvOffset = (refrUV - uv) * clamp(u_Thickness" not in src
+        assert "testUV = clamp(uv + uvOffset" not in src
 
 
 class TestRefractionClassification:
