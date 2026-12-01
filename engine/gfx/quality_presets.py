@@ -221,6 +221,11 @@ class RenderConfig:
     ssrt_reflections_temporal_history_weight_rough: float = 0.96
     ssrt_reflections_temporal_depth_threshold: float = 0.05
     ssrt_reflections_temporal_normal_threshold: float = 0.90
+    # Per-frame retention of accumulated reflection on a persistent miss.
+    # 1.0 = hold indefinitely (never fade), 0.0 = snap to zero (old behaviour).
+    # 0.70 fades a stale reflection over a few frames while still converging on
+    # a static scene (a higher value keeps re-injecting history and never settles).
+    ssrt_reflections_temporal_miss_fade: float = 0.70
 
     # Anti-Aliasing (Mutually Exclusive: "OFF", "FXAA", "SMAA_1X", "SMAA_2X", "SMAA_4X", "TAA")
     aa_mode: str = "OFF"

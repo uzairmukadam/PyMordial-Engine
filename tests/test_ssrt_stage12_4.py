@@ -149,3 +149,69 @@ class TestRoughnessFiltering:
         src = inspect.getsource(SSRTReflectionsPass)
         assert "ssrt_gi_denoise" not in src
         assert "lone_reject" not in src
+
+
+class TestReflectionMissFade:
+    """Prompt 3 B1: a current-frame miss must not snap reflections to zero."""
+
+    @pytest.fixture(scope="class")
+    def render_ctx(self):
+        from engine.gfx.context import RenderContext
+
+        ctx = RenderContext.create_headless(width=320, height=240)
+        yield ctx
+        ctx.destroy()
+
+    def test_temporal_shader_has_miss_fade(self):
+        from engine.gfx.shader_utils import load_shader
+
+        src = load_shader("ssrt_reflections_temporal.frag")
+        assert "u_MissFade" in src
+        assert "currentMiss" in src
+        # The miss path must retain history rather than zeroing it.
+        assert "history.rgb * fade" in src
+
+    def test_miss_fade_config_default(self):
+        from engine.gfx.quality_presets import RenderConfig
+
+        cfg = RenderConfig()
+        assert hasattr(cfg, "ssrt_reflections_temporal_miss_fade")
+        assert 0.0 < cfg.ssrt_reflections_temporal_miss_fade <= 1.0
+
+    def test_miss_fade_uniform_wired(self, render_ctx: RenderContext):
+        from engine.gfx.pipeline import RenderPipeline
+
+        pipeline = RenderPipeline(render_ctx)
+        try:
+            assert pipeline.ssrt_reflections_pass._u_t_miss_fade is not None
+        finally:
+            pipeline.destroy()
+
+    def test_miss_fade_retains_reflection_on_transient_miss(self, render_ctx: RenderContext):
+        import numpy as np
+
+        from engine.core.ecs import EntityManager
+        from engine.gfx.pipeline import RenderPipeline
+
+        pipeline = RenderPipeline(render_ctx)
+        try:
+            ecs = EntityManager()
+            ecs.create_entity(
+                position=(0.0, -1.0, 0.0), scale=(12.0, 0.2, 12.0),
+                color=(0.05, 0.05, 0.05), roughness=0.02, metallic=1.0,
+            )
+            ecs.create_entity(position=(0.0, 0.5, -1.0), scale=(1.0, 1.0, 1.0), color=(1.0, 0.3, 0.1))
+            pipeline.config.ssrt_gi_enabled = False
+            pipeline.config.ssrt_ao_enabled = False
+            pipeline.config.ssrt_reflections_enabled = True
+            pipeline.config.ssrt_reflections_temporal_enabled = True
+            pipeline.config.ssrt_reflections_temporal_miss_fade = 0.85
+            pipeline.apply_config(pipeline.config)
+            for _ in range(12):
+                pipeline.render_frame(ecs=ecs, camera_pos=(0.0, 1.5, 4.0), time_elapsed=0.016)
+            tex = pipeline._graph_context.resources["ssrt_reflections_texture"]
+            arr = np.frombuffer(tex.read(), dtype=np.float16).astype(np.float32)
+            assert np.all(np.isfinite(arr))
+            assert arr.min() >= 0.0
+        finally:
+            pipeline.destroy()

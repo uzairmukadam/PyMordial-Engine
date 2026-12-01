@@ -121,6 +121,7 @@ class SSRTReflectionsPass(RenderPass):
         self._u_t_hist_weight_rough = self.temporal_prog.get("u_HistoryWeightRough", None)
         self._u_t_depth_thresh = self.temporal_prog.get("u_DepthThreshold", None)
         self._u_t_normal_thresh = self.temporal_prog.get("u_NormalThreshold", None)
+        self._u_t_miss_fade = self.temporal_prog.get("u_MissFade", None)
         self._u_t_ssr_res = self.temporal_prog.get("u_SSRResolution", None)
 
     @property
@@ -480,6 +481,10 @@ class SSRTReflectionsPass(RenderPass):
             self._u_t_depth_thresh.value = float(getattr(cfg, "ssrt_reflections_temporal_depth_threshold", 0.05))
         if self._u_t_normal_thresh is not None:
             self._u_t_normal_thresh.value = float(getattr(cfg, "ssrt_reflections_temporal_normal_threshold", 0.90))
+        if self._u_t_miss_fade is not None:
+            self._u_t_miss_fade.value = min(
+                max(float(getattr(cfg, "ssrt_reflections_temporal_miss_fade", 0.70)), 0.0), 1.0
+            )
         if self._u_t_ssr_res is not None:
             self._u_t_ssr_res.value = self._target_res_tuple
 

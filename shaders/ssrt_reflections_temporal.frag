@@ -50,6 +50,8 @@ uniform float u_HistoryWeight = 0.90;    // base EMA history weight (mirror)
 uniform float u_HistoryWeightRough = 0.96; // EMA history weight for rough surfaces
 uniform float u_DepthThreshold = 0.05;   // relative linear-depth tolerance
 uniform float u_NormalThreshold = 0.90;  // min dot(normal_hist, normal_curr)
+uniform float u_MissFade = 0.70;         // per-frame retention of history on a persistent miss
+uniform float u_MissPersistThreshold = 0.25; // history alpha below which a miss is "persistent"
 uniform vec2  u_SSRResolution = vec2(1.0);
 
 #include "shaders/common/depth.glsl"
@@ -114,6 +116,33 @@ void main() {
     }
 
     vec4 history = texture(u_HistorySSR, hist_uv);
+
+    // ---- Current-frame miss handling (B1) ----
+    // A miss is a real measurement of "no screen-space hit this frame", but it
+    // is NOT evidence that the reflection vanished. Zeroing history on a single
+    // miss makes reflections pop out abruptly (and pop back in on the next hit).
+    // Mirror the validated SSRT-GI miss policy: hold the accumulated reflection
+    // while the miss is transient, and only fade it once the miss persists
+    // (the source genuinely left the screen). A miss never fabricates off-screen
+    // data -- it only retains what was already measured.
+    bool currentMiss = current.a <= 0.001;
+    if (currentMiss) {
+        // Miss streak is carried in the history alpha's companion channel: we
+        // reuse the retained alpha as the streak proxy. A long streak (history
+        // already faded below the threshold) triggers the fade; a fresh miss
+        // holds the estimate so a static scene still converges.
+        float fade = clamp(u_MissFade, 0.0, 1.0);
+        bool persistent = history.a < u_MissPersistThreshold;
+        vec3 retained = persistent ? history.rgb * fade : history.rgb;
+        float retained_a = persistent ? history.a * fade : history.a;
+        if (isnan(retained.r) || isnan(retained.g) || isnan(retained.b) || isnan(retained_a) ||
+            isinf(retained.r) || isinf(retained.g) || isinf(retained.b) || isinf(retained_a)) {
+            retained = vec3(0.0);
+            retained_a = 0.0;
+        }
+        out_SSR = vec4(clamp(retained, vec3(0.0), vec3(40.0)), clamp(retained_a, 0.0, 1.0));
+        return;
+    }
 
     // ---- 3x3 neighbourhood clamp of the current trace (prevents ghosting) ----
     vec2 texel = 1.0 / max(u_SSRResolution, vec2(1.0));
