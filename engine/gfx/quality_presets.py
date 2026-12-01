@@ -163,7 +163,7 @@ class RenderConfig:
     # leaves the lone-sample-cleaned raw result as a permanent debug baseline.
     # The hard maximum is 5 (step 16). Wider steps (32/64/128) introduce
     # large-scale patterns and are not reachable at runtime.
-    ssrt_gi_denoise_iterations: int = 2        # 0..5 -> step widths 1, 2, 4, 8, 16
+    ssrt_gi_denoise_iterations: int = 1        # 0..5 -> step widths 1, 2, 4, 8, 16
     ssrt_gi_denoise_strength: float = 1.0      # 0 = input, 1 = full filtered result
     ssrt_gi_denoise_depth_strength: float = 1.0
     ssrt_gi_denoise_normal_strength: float = 16.0

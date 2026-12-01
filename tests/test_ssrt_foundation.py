@@ -879,7 +879,7 @@ class TestStage81TemporalToggleAndDenoiseHook:
         cfg = RenderConfig()
         assert cfg.ssrt_gi_temporal_enabled is True
         # Stage 9 replaced the boolean denoiser toggle with an iteration count.
-        assert cfg.ssrt_gi_denoise_iterations == 2
+        assert cfg.ssrt_gi_denoise_iterations == 1
 
     def test_shader_has_temporal_uniform(self):
         src = load_shader("ssrt_gi_reconstruct.comp")
@@ -1134,7 +1134,7 @@ class TestStage9ProductionDenoiser:
     def test_config_defaults(self):
         from engine.gfx.quality_presets import RenderConfig
         cfg = RenderConfig()
-        assert cfg.ssrt_gi_denoise_iterations == 2
+        assert cfg.ssrt_gi_denoise_iterations == 1
         assert cfg.ssrt_gi_denoise_strength == 1.0
         assert cfg.ssrt_gi_denoise_depth_strength == 1.0
         assert cfg.ssrt_gi_denoise_normal_strength == 16.0
