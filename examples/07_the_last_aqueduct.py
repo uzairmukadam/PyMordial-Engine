@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 from pathlib import Path
 from typing import Any
 
-from _common import CapsulePlayerControls, add_box, create_app, create_parser
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
-from engine.core import WaterProperties
-from engine.core.math_utils import quat_from_euler
+from examples._common import CapsulePlayerControls, add_box, create_app, create_parser  # noqa: E402
+
+from engine.core import WaterProperties  # noqa: E402
+from engine.core.math_utils import quat_from_euler  # noqa: E402
 
 # LEVEL_PATH = Path(__file__).with_name("last_aqueduct_level.json")
 LEVEL_PATH = Path(__file__).with_name("quick_fort.json")

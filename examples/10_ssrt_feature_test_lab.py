@@ -51,13 +51,20 @@ Debug views of interest (F2 -> G-Buffer Debug):
 from __future__ import annotations
 
 import math
+import sys
+from pathlib import Path
 
 import pygame
-from _common import FlyCameraControls, create_app, create_parser
 
-from engine.app.module import ProjectModule
-from engine.camera import FreeFlyCamera
-from engine.ui import UILabel, UIPanel, UIScreen
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from examples._common import FlyCameraControls, create_app, create_parser  # noqa: E402
+
+from engine.app.module import ProjectModule  # noqa: E402
+from engine.camera import FreeFlyCamera  # noqa: E402
+from engine.ui import UILabel, UIPanel, UIScreen  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Materials (simple parameter sets; no textures)

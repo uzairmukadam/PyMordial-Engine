@@ -46,9 +46,6 @@ def cmd_validate(args: argparse.Namespace) -> int:
     # Try importing config.py if it exists
     config_py = project_dir / "config.py"
     if config_py.exists():
-        added_paths = [str(engine_root), str(project_dir.parent)]
-        for entry in added_paths:
-            sys.path.insert(0, entry)
         try:
             import importlib.util
 
@@ -68,12 +65,6 @@ def cmd_validate(args: argparse.Namespace) -> int:
         except Exception as e:
             print(f"  [ERROR] Failed to load config.py: {e}")
             return 1
-        finally:
-            for entry in added_paths:
-                try:
-                    sys.path.remove(entry)
-                except ValueError:
-                    pass
 
     print("[SUCCESS] Project passed all validation checks.")
     return 0

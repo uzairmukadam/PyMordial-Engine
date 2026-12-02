@@ -8,6 +8,7 @@ works without editing engine source.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -19,11 +20,14 @@ PROJECT_DIR = REPO_ROOT / "projects" / "playground"
 
 
 def _run(*args: str) -> subprocess.CompletedProcess[str]:
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(REPO_ROOT)
     return subprocess.run(
         [sys.executable, *args],
         cwd=str(REPO_ROOT),
         capture_output=True,
         text=True,
+        env=env,
     )
 
 
