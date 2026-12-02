@@ -1,4 +1,4 @@
-﻿"""Tier 2 Debug Subsystem: Engine Graphics, G-Buffer & Pipeline Tweaks.
+"""Tier 2 Debug Subsystem: Engine Graphics, G-Buffer & Pipeline Tweaks.
 
 Provides standardized controls for runtime quality presets, tonemapping operators,
 G-Buffer inspection modes, visual 3D wireframes, and shadow parameters.
@@ -13,138 +13,6 @@ from typing import Any, Callable
 
 from engine.gfx.quality_presets import GraphicsQuality, migrate_legacy_gi_ao_config
 from engine.logging import log_error
-
-
-# Built-in atmosphere presets (self-contained; no dependency on optional modules).
-# Each preset is a dict of AtmosphereConfig-compatible fields.
-ATMOSPHERE_PRESETS: dict[str, dict[str, Any]] = {
-    "EARTH_DAY": {
-        "sky_mode": "ATMOSPHERE",
-        "day_speed": 0.0,
-        "azimuth_deg": 45.0,
-        "latitude_deg": 35.0,
-        "declination_deg": 0.0,
-        "moon_orbit_offset_hours": 12.0,
-        "rayleigh_beta": (5.802e-6, 13.558e-6, 33.100e-6),
-        "mie_beta": 3.996e-6,
-        "mie_asymmetry": 0.80,
-        "ozone_beta": (0.650e-6, 1.881e-6, 0.085e-6),
-        "turbidity": 1.0,
-        "planet_radius": 6360000.0,
-        "atmosphere_radius": 6460000.0,
-        "h_r": 8000.0,
-        "h_m": 1200.0,
-        "ozone_center": 25000.0,
-        "ozone_width": 15000.0,
-        "sun_intensity": 4.0,
-        "sun_color": (1.0, 0.98, 0.92),
-        "sun_disc_size": 0.00465,
-        "moon_intensity": 0.40,
-        "moon_color": (0.70, 0.82, 1.0),
-        "moon_disc_size": 0.00450,
-        "ground_color": (0.15, 0.15, 0.15),
-        "night_zenith": (0.012, 0.025, 0.050),
-        "night_horizon": (0.035, 0.055, 0.090),
-        "star_intensity": 1.0,
-        "star_density": 1.0,
-        "space_zenith": (0.0015, 0.0020, 0.0060),
-        "nebula_color": (0.16, 0.055, 0.28),
-        "nebula_intensity": 0.35,
-        "sky_exposure": 1.0,
-        "sky_saturation": 1.0,
-        "cloud_enabled": True,
-        "cloud_coverage": 0.46,
-        "cloud_opacity": 0.88,
-        "cloud_altitude": 1800.0,
-        "cloud_scale": 18000.0,
-        "cloud_layer_separation": 6500.0,
-        "cloud_secondary_opacity": 0.22,
-        "cloud_wind": (8.0, 2.0),
-        "preset_name": "EARTH_DAY",
-    },
-    "EARTH_SUNSET": {
-        "sky_mode": "ATMOSPHERE",
-        "time_of_day": 18.0,
-        "rayleigh_beta": (5.802e-6, 13.558e-6, 33.100e-6),
-        "mie_beta": 9.0e-6,
-        "mie_asymmetry": 0.80,
-        "turbidity": 1.0,
-        "sun_intensity": 3.5,
-        "sun_color": (1.0, 0.70, 0.40),
-        "ground_color": (0.15, 0.12, 0.10),
-        "night_zenith": (0.015, 0.02, 0.04),
-        "night_horizon": (0.06, 0.04, 0.03),
-        "star_intensity": 1.0,
-        "cloud_enabled": True,
-        "cloud_coverage": 0.55,
-        "preset_name": "EARTH_SUNSET",
-    },
-    "EARTH_NIGHT": {
-        "sky_mode": "ATMOSPHERE",
-        "time_of_day": 0.0,
-        "rayleigh_beta": (5.802e-6, 13.558e-6, 33.100e-6),
-        "mie_beta": 3.996e-6,
-        "mie_asymmetry": 0.80,
-        "turbidity": 1.0,
-        "sun_intensity": 0.0,
-        "sun_color": (0.70, 0.82, 1.0),
-        "ground_color": (0.05, 0.06, 0.08),
-        "night_zenith": (0.008, 0.018, 0.040),
-        "night_horizon": (0.025, 0.040, 0.070),
-        "star_intensity": 1.5,
-        "cloud_enabled": True,
-        "cloud_coverage": 0.30,
-        "cloud_opacity": 0.55,
-        "preset_name": "EARTH_NIGHT",
-    },
-    "ALIEN_CYAN_PURPLE": {
-        "sky_mode": "ATMOSPHERE",
-        "time_of_day": 13.5,
-        "rayleigh_beta": (32.0e-6, 8.0e-6, 22.0e-6),
-        "mie_beta": 28.0e-6,
-        "mie_asymmetry": 0.80,
-        "turbidity": 2.5,
-        "sun_intensity": 4.5,
-        "sun_color": (0.90, 1.0, 0.95),
-        "ground_color": (0.12, 0.18, 0.22),
-        "night_zenith": (0.04, 0.015, 0.06),
-        "night_horizon": (0.02, 0.06, 0.08),
-        "star_intensity": 1.2,
-        "cloud_enabled": True,
-        "cloud_coverage": 0.50,
-        "space_zenith": (0.002, 0.001, 0.006),
-        "nebula_color": (0.10, 0.03, 0.24),
-        "preset_name": "ALIEN_CYAN_PURPLE",
-    },
-    "ALIEN_CRIMSON_MARS": {
-        "sky_mode": "ATMOSPHERE",
-        "time_of_day": 14.0,
-        "rayleigh_beta": (4.0e-6, 14.0e-6, 26.0e-6),
-        "mie_beta": 60.0e-6,
-        "mie_asymmetry": 0.85,
-        "turbidity": 4.5,
-        "sun_intensity": 3.2,
-        "sun_color": (1.0, 0.80, 0.60),
-        "ground_color": (0.28, 0.14, 0.08),
-        "night_zenith": (0.03, 0.01, 0.015),
-        "night_horizon": (0.06, 0.02, 0.02),
-        "star_intensity": 0.8,
-        "cloud_enabled": False,
-        "preset_name": "ALIEN_CRIMSON_MARS",
-    },
-    "SPACE": {
-        "sky_mode": "SPACE",
-        "time_of_day": 12.0,
-        "sun_intensity": 4.0,
-        "star_intensity": 1.4,
-        "star_density": 1.6,
-        "cloud_enabled": False,
-        "space_zenith": (0.0015, 0.0020, 0.0060),
-        "nebula_color": (0.16, 0.055, 0.28),
-        "nebula_intensity": 0.55,
-        "preset_name": "SPACE",
-    },
-}
 
 
 class GBufferDebugMode(IntEnum):
@@ -324,52 +192,6 @@ class EngineTweaks:
         "fog_distance",
         "fog_ambient",
         "fog_debug_mode",
-        "time_of_day",
-        "day_speed",
-        "azimuth_deg",
-        "latitude_deg",
-        "declination_deg",
-        "moon_orbit_offset_hours",
-        "moon_declination_deg",
-        "moon_azimuth_offset_deg",
-        "sky_exposure",
-        "sky_saturation",
-        "atmo_preset",
-        "sky_mode",
-        "rayleigh_r",
-        "rayleigh_g",
-        "rayleigh_b",
-        "mie_coeff",
-        "mie_asymmetry",
-        "turbidity",
-        "star_intensity",
-        "star_density",
-        "cloud_enabled",
-        "cloud_coverage",
-        "cloud_opacity",
-        "cloud_altitude",
-        "cloud_scale",
-        "cloud_layer_separation",
-        "cloud_secondary_opacity",
-        "cloud_wind_x",
-        "cloud_wind_z",
-        "space_zenith",
-        "nebula_color",
-        "nebula_intensity",
-        "sun_color",
-        "moon_color",
-        "moon_intensity",
-        "ground_color",
-        "night_zenith",
-        "night_horizon",
-        "sun_disc_size",
-        "moon_disc_size",
-        "planet_radius",
-        "atmosphere_radius",
-        "h_r",
-        "h_m",
-        "ozone_center",
-        "ozone_width",
         "particles_enabled",
         "particle_count",
         "particle_mode",
@@ -582,54 +404,6 @@ class EngineTweaks:
         self.fog_ambient = 0.35
         self.fog_debug_mode = 0
 
-        # Physical Atmosphere & Day-Night Cycle
-        self.time_of_day = 12.0
-        self.day_speed = 0.0  # 0.0 = manual / paused
-        self.azimuth_deg = 45.0
-        self.latitude_deg = 35.0
-        self.declination_deg = 0.0
-        self.moon_orbit_offset_hours = 12.0
-        self.moon_declination_deg = 0.0
-        self.moon_azimuth_offset_deg = 0.0
-        self.sky_exposure = 1.0
-        self.sky_saturation = 1.0
-        self.atmo_preset = "EARTH_DAY"
-        self.rayleigh_r = 5.802  # m^-1 * 1e6
-        self.rayleigh_g = 13.558
-        self.rayleigh_b = 33.100
-        self.mie_coeff = 3.996  # m^-1 * 1e6
-        self.mie_asymmetry = 0.80
-        self.turbidity = 1.0
-        self.star_intensity = 1.0
-        self.star_density = 1.0
-        self.sky_mode = "ATMOSPHERE"
-        self.cloud_enabled = True
-        self.cloud_coverage = 0.46
-        self.cloud_opacity = 0.88
-        self.cloud_altitude = 1800.0
-        self.cloud_scale = 18000.0
-        self.cloud_layer_separation = 6500.0
-        self.cloud_secondary_opacity = 0.22
-        self.cloud_wind_x = 8.0
-        self.cloud_wind_z = 2.0
-        self.space_zenith = (0.0015, 0.0020, 0.0060)
-        self.nebula_color = (0.16, 0.055, 0.28)
-        self.nebula_intensity = 0.35
-        self.sun_color = (1.0, 0.98, 0.92)
-        self.moon_color = (0.70, 0.82, 1.0)
-        self.moon_intensity = 0.40
-        self.ground_color = (0.15, 0.15, 0.15)
-        self.night_zenith = (0.012, 0.025, 0.050)
-        self.night_horizon = (0.035, 0.055, 0.090)
-        self.sun_disc_size = 0.00465
-        self.moon_disc_size = 0.00450
-        self.planet_radius = 6360000.0
-        self.atmosphere_radius = 6460000.0
-        self.h_r = 8000.0
-        self.h_m = 1200.0
-        self.ozone_center = 25000.0
-        self.ozone_width = 15000.0
-
         # Phase 2: Volumetric Particles & Dust Motes (Scene-specific)
         self.particles_enabled = False
         self.particle_count = 16384
@@ -683,67 +457,6 @@ class EngineTweaks:
         self.uncapped_fps = True
         self._on_quality_changed: list[Callable[[GraphicsQuality], None]] = []
         self._on_vsync_changed: list[Callable[[bool], None]] = []
-
-    def apply_atmo_preset(self, preset_name: str) -> None:
-        """Applies a named planet atmosphere preset to tweak fields."""
-        preset = ATMOSPHERE_PRESETS.get(preset_name.upper())
-        if preset is not None:
-            self.atmo_preset = preset_name.upper()
-            for name in (
-                "sky_mode",
-                "time_of_day",
-                "day_speed",
-                "azimuth_deg",
-                "latitude_deg",
-                "declination_deg",
-                "moon_orbit_offset_hours",
-                "moon_declination_deg",
-                "moon_azimuth_offset_deg",
-                "sky_exposure",
-                "sky_saturation",
-                "sun_intensity",
-                "mie_asymmetry",
-                "star_intensity",
-                "star_density",
-                "cloud_enabled",
-                "cloud_coverage",
-                "cloud_opacity",
-                "cloud_altitude",
-                "cloud_scale",
-                "cloud_layer_separation",
-                "cloud_secondary_opacity",
-                "space_zenith",
-                "nebula_color",
-                "nebula_intensity",
-                "sun_color",
-                "moon_color",
-                "moon_intensity",
-                "ground_color",
-                "night_zenith",
-                "night_horizon",
-                "sun_disc_size",
-                "moon_disc_size",
-                "planet_radius",
-                "atmosphere_radius",
-                "h_r",
-                "h_m",
-                "ozone_center",
-                "ozone_width",
-            ):
-                if name in preset:
-                    value = preset[name]
-                    setattr(self, "sun_lux" if name == "sun_intensity" else name, value)
-            if "cloud_wind" in preset:
-                self.cloud_wind_x, self.cloud_wind_z = preset["cloud_wind"]
-            if "rayleigh_beta" in preset:
-                rb = preset["rayleigh_beta"]
-                self.rayleigh_r = float(rb[0] * 1e6)
-                self.rayleigh_g = float(rb[1] * 1e6)
-                self.rayleigh_b = float(rb[2] * 1e6)
-            if "mie_beta" in preset:
-                self.mie_coeff = float(preset["mie_beta"] * 1e6)
-            if "turbidity" in preset:
-                self.turbidity = float(preset["turbidity"])
 
     def set_quality_preset(self, preset: GraphicsQuality, preserve_creative_optics: bool = True) -> None:
         """Updates the graphics preset and triggers registered reconfigure listeners.
@@ -1081,66 +794,6 @@ class EngineTweaks:
             if hasattr(pipeline, "post_process") and pipeline.post_process is not None:
                 pipeline.post_process.config = p_cfg
 
-        # 11. Environment Provider (atmosphere module)
-        # The pipeline exposes the provider as `environment`; `atmosphere` is a
-        # compatibility alias for the same object. Tweaks write through the
-        # provider's public config.
-        env = getattr(pipeline, "atmosphere", None) or getattr(pipeline, "environment", None)
-        if env is not None:
-            atmo = env
-            if hasattr(atmo, "config") and atmo.config is not None:
-                atmo.config.day_speed = float(self.day_speed)
-                atmo.config.azimuth_deg = float(self.azimuth_deg)
-                atmo.config.latitude_deg = float(self.latitude_deg)
-                atmo.config.declination_deg = float(self.declination_deg)
-                atmo.config.moon_orbit_offset_hours = float(self.moon_orbit_offset_hours)
-                atmo.config.moon_declination_deg = float(self.moon_declination_deg)
-                atmo.config.moon_azimuth_offset_deg = float(self.moon_azimuth_offset_deg)
-                atmo.config.sky_exposure = float(self.sky_exposure)
-                atmo.config.sky_saturation = float(self.sky_saturation)
-                if self.day_speed > 0.0:
-                    self.time_of_day = float(atmo.config.time_of_day)
-                else:
-                    atmo.config.time_of_day = float(self.time_of_day)
-                atmo.config.preset_name = str(self.atmo_preset)
-                atmo.config.rayleigh_beta = (
-                    float(self.rayleigh_r * 1e-6),
-                    float(self.rayleigh_g * 1e-6),
-                    float(self.rayleigh_b * 1e-6),
-                )
-                atmo.config.mie_beta = float(self.mie_coeff * 1e-6)
-                atmo.config.mie_asymmetry = float(self.mie_asymmetry)
-                atmo.config.turbidity = float(self.turbidity)
-                atmo.config.star_intensity = float(self.star_intensity)
-                atmo.config.star_density = float(self.star_density)
-                atmo.config.sun_intensity = float(self.sun_lux)
-                atmo.config.sky_mode = str(self.sky_mode)
-                atmo.config.cloud_enabled = bool(self.cloud_enabled)
-                atmo.config.cloud_coverage = float(self.cloud_coverage)
-                atmo.config.cloud_opacity = float(self.cloud_opacity)
-                atmo.config.cloud_altitude = float(self.cloud_altitude)
-                atmo.config.cloud_scale = float(self.cloud_scale)
-                atmo.config.cloud_layer_separation = float(self.cloud_layer_separation)
-                atmo.config.cloud_secondary_opacity = float(self.cloud_secondary_opacity)
-                atmo.config.cloud_wind = (float(self.cloud_wind_x), float(self.cloud_wind_z))
-                atmo.config.space_zenith = tuple(self.space_zenith)
-                atmo.config.nebula_color = tuple(self.nebula_color)
-                atmo.config.nebula_intensity = float(self.nebula_intensity)
-                atmo.config.sun_color = tuple(self.sun_color)
-                atmo.config.moon_color = tuple(self.moon_color)
-                atmo.config.moon_intensity = float(self.moon_intensity)
-                atmo.config.ground_color = tuple(self.ground_color)
-                atmo.config.night_zenith = tuple(self.night_zenith)
-                atmo.config.night_horizon = tuple(self.night_horizon)
-                atmo.config.sun_disc_size = float(self.sun_disc_size)
-                atmo.config.moon_disc_size = float(self.moon_disc_size)
-                atmo.config.planet_radius = float(self.planet_radius)
-                atmo.config.atmosphere_radius = float(self.atmosphere_radius)
-                atmo.config.h_r = float(self.h_r)
-                atmo.config.h_m = float(self.h_m)
-                atmo.config.ozone_center = float(self.ozone_center)
-                atmo.config.ozone_width = float(self.ozone_width)
-
         self._applied_version = self._version
 
     sync_to_pipeline = apply_to_pipeline
@@ -1340,60 +993,6 @@ class EngineTweaks:
         p_cfg = getattr(pipeline, "config", None)
         if p_cfg is not None:
             self.sync_from_config(p_cfg)
-        if hasattr(pipeline, "atmosphere") and pipeline.atmosphere is not None:
-            atmo = pipeline.atmosphere
-            if hasattr(atmo, "config") and atmo.config is not None:
-                config = atmo.config
-                self.time_of_day = float(getattr(config, "time_of_day", 12.0))
-                self.day_speed = float(getattr(config, "day_speed", 0.0))
-                self.azimuth_deg = float(getattr(config, "azimuth_deg", 45.0))
-                self.latitude_deg = float(getattr(config, "latitude_deg", 35.0))
-                self.declination_deg = float(getattr(config, "declination_deg", 0.0))
-                self.moon_orbit_offset_hours = float(getattr(config, "moon_orbit_offset_hours", 12.0))
-                self.moon_declination_deg = float(getattr(config, "moon_declination_deg", 0.0))
-                self.moon_azimuth_offset_deg = float(getattr(config, "moon_azimuth_offset_deg", 0.0))
-                self.sky_exposure = float(getattr(config, "sky_exposure", 1.0))
-                self.sky_saturation = float(getattr(config, "sky_saturation", 1.0))
-                self.atmo_preset = str(getattr(config, "preset_name", "CUSTOM"))
-                self.sky_mode = str(getattr(config, "sky_mode", "ATMOSPHERE"))
-                beta = getattr(config, "rayleigh_beta", (5.802e-6, 13.558e-6, 33.100e-6))
-                self.rayleigh_r, self.rayleigh_g, self.rayleigh_b = (float(v * 1e6) for v in beta)
-                self.mie_coeff = float(getattr(config, "mie_beta", 3.996e-6) * 1e6)
-                self.mie_asymmetry = float(getattr(config, "mie_asymmetry", 0.80))
-                self.turbidity = float(getattr(config, "turbidity", 1.0))
-                self.sun_lux = float(getattr(config, "sun_intensity", 4.0))
-                for name in (
-                    "star_intensity",
-                    "star_density",
-                    "cloud_enabled",
-                    "cloud_coverage",
-                    "cloud_opacity",
-                    "cloud_altitude",
-                    "cloud_scale",
-                    "cloud_layer_separation",
-                    "cloud_secondary_opacity",
-                    "nebula_intensity",
-                    "sun_color",
-                    "moon_color",
-                    "moon_intensity",
-                    "ground_color",
-                    "night_zenith",
-                    "night_horizon",
-                    "space_zenith",
-                    "nebula_color",
-                    "sun_disc_size",
-                    "moon_disc_size",
-                    "planet_radius",
-                    "atmosphere_radius",
-                    "h_r",
-                    "h_m",
-                    "ozone_center",
-                    "ozone_width",
-                ):
-                    if hasattr(config, name):
-                        setattr(self, name, getattr(config, name))
-                cloud_wind = getattr(config, "cloud_wind", (8.0, 2.0))
-                self.cloud_wind_x, self.cloud_wind_z = (float(v) for v in cloud_wind)
         super().__setattr__("_applied_version", self._version)
 
     def to_dict(self) -> dict[str, Any]:
@@ -1546,52 +1145,6 @@ class EngineTweaks:
             "fog_ambient": float(self.fog_ambient),
             "fog_debug_mode": int(self.fog_debug_mode),
             "sun_lux": float(self.sun_lux),
-            "time_of_day": float(self.time_of_day),
-            "day_speed": float(self.day_speed),
-            "azimuth_deg": float(self.azimuth_deg),
-            "latitude_deg": float(self.latitude_deg),
-            "declination_deg": float(self.declination_deg),
-            "moon_orbit_offset_hours": float(self.moon_orbit_offset_hours),
-            "moon_declination_deg": float(self.moon_declination_deg),
-            "moon_azimuth_offset_deg": float(self.moon_azimuth_offset_deg),
-            "sky_exposure": float(self.sky_exposure),
-            "sky_saturation": float(self.sky_saturation),
-            "atmo_preset": str(self.atmo_preset),
-            "rayleigh_r": float(self.rayleigh_r),
-            "rayleigh_g": float(self.rayleigh_g),
-            "rayleigh_b": float(self.rayleigh_b),
-            "mie_coeff": float(self.mie_coeff),
-            "mie_asymmetry": float(self.mie_asymmetry),
-            "turbidity": float(self.turbidity),
-            "star_intensity": float(self.star_intensity),
-            "star_density": float(self.star_density),
-            "sky_mode": str(self.sky_mode),
-            "cloud_enabled": bool(self.cloud_enabled),
-            "cloud_coverage": float(self.cloud_coverage),
-            "cloud_opacity": float(self.cloud_opacity),
-            "cloud_altitude": float(self.cloud_altitude),
-            "cloud_scale": float(self.cloud_scale),
-            "cloud_layer_separation": float(self.cloud_layer_separation),
-            "cloud_secondary_opacity": float(self.cloud_secondary_opacity),
-            "cloud_wind_x": float(self.cloud_wind_x),
-            "cloud_wind_z": float(self.cloud_wind_z),
-            "space_zenith": self.space_zenith,
-            "nebula_color": self.nebula_color,
-            "nebula_intensity": float(self.nebula_intensity),
-            "sun_color": self.sun_color,
-            "moon_color": self.moon_color,
-            "moon_intensity": float(self.moon_intensity),
-            "ground_color": self.ground_color,
-            "night_zenith": self.night_zenith,
-            "night_horizon": self.night_horizon,
-            "sun_disc_size": float(self.sun_disc_size),
-            "moon_disc_size": float(self.moon_disc_size),
-            "planet_radius": float(self.planet_radius),
-            "atmosphere_radius": float(self.atmosphere_radius),
-            "h_r": float(self.h_r),
-            "h_m": float(self.h_m),
-            "ozone_center": float(self.ozone_center),
-            "ozone_width": float(self.ozone_width),
             "uncapped_fps": bool(self.uncapped_fps),
             "pom_enabled": bool(self.pom_enabled),
             "pom_min_samples": int(self.pom_min_samples),

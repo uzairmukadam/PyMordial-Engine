@@ -1,4 +1,4 @@
-﻿"""INI export and import for engine and project configuration.
+"""INI export and import for engine and project configuration.
 
 The engine's debug tweaks are a flat dictionary of primitives. This module turns
 that dictionary into a human-editable ``.ini`` file and back again, so a project
@@ -26,40 +26,13 @@ from typing import Any
 # specific prefixes must come before broader ones.
 SECTION_PREFIXES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("shadows", ("shadow_", "csm_", "pcf_", "pcss_")),
-    ("lighting", ("ao_", "ssrt_", "ibl_", "spot_", "point_")),
+    ("lighting", ("ao_", "ssrt_", "ibl_", "spot_", "point_", "sun_")),
     ("antialiasing", ("aa_", "taa_", "fxaa_", "smaa_")),
     ("optics", ("dof_", "motion_blur_", "lens_flare_", "solar_flare_", "chromatic_", "vignette_", "film_grain_")),
     ("postprocess", ("bloom_", "tonemap_", "exposure")),
     ("fog", ("fog_", "volumetric_")),
     ("microgeometry", ("pom_", "ssdm_", "tess_", "disp_")),
     ("particles", ("particle_", "particles_")),
-    (
-        "atmosphere",
-        (
-            "sun_",
-            "atmo_",
-            "sky_",
-            "cloud_",
-            "rayleigh_",
-            "mie_",
-            "turbidity",
-            "star_",
-            "nebula_",
-            "moon_",
-            "space_",
-            "night_",
-            "ground_",
-            "planet_",
-            "ozone_",
-            "h_r",
-            "h_m",
-            "time_of_day",
-            "day_speed",
-            "azimuth_",
-            "latitude_",
-            "declination_",
-        ),
-    ),
 )
 
 DEFAULT_SECTION = "general"

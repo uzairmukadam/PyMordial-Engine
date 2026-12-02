@@ -480,11 +480,11 @@ def build_parser() -> argparse.ArgumentParser:
         description="Reproducible PyMordial graphical benchmark (deterministic scene + camera).",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    parser.add_argument("--config", default="BASELINE_LOW", choices=sorted(CONFIG_PRESETS),
+    parser.add_argument("--config", default="CINEMATIC", choices=sorted(CONFIG_PRESETS),
                         help="Named benchmark configuration.")
     parser.add_argument("--view", default="VIEW_TOP", choices=list(VIEWS),
                         help="Deterministic camera workload.")
-    parser.add_argument("--resolution", type=_parse_resolution, default=(1280, 720),
+    parser.add_argument("--resolution", type=_parse_resolution, default=(1920, 1080),
                         help="Render resolution as WIDTHxHEIGHT.")
     parser.add_argument("--warmup", type=int, default=60, help="Warmup frames (excluded from stats).")
     parser.add_argument("--frames", type=int, default=240, help="Measured frames.")

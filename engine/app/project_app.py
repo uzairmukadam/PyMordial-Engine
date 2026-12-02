@@ -438,7 +438,7 @@ class ProjectApp:
                 self.engine_tweaks.apply_to_pipeline(self.pipeline)
 
             # 4. Sun & lighting parameters
-            sun_dir = getattr(self.pipeline.atmosphere, "sun_direction", (0.35, -0.85, 0.40))
+            sun_dir = getattr(self.pipeline.environment, "sun_direction", (0.35, -0.85, 0.40))
             sun_lux = getattr(self.pipeline.config, "sun_intensity", 4.0)
 
             # 5. Submit frame to deferred render pipeline

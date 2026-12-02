@@ -34,10 +34,6 @@ class ProjectConfig:
     # deterministically regardless of caller CWD. None when no project root
     # has been declared (engine-only or ad-hoc usage).
     project_root: Path | str | None = None
-    # Engine module selection. Modules are enabled by default so the turnkey
-    # path keeps working; a project can disable or configure them declaratively.
-    atmosphere_enabled: bool = True
-    atmosphere_settings: dict[str, object] = field(default_factory=dict)
     custom_settings: dict[str, object] = field(default_factory=dict)
     # Optional path for user-saved settings. When set, the debug menu offers a
     # "Save Settings" action that writes the live graphics configuration to this

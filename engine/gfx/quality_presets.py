@@ -1,4 +1,4 @@
-﻿"""AAA-Style Graphics Quality Presets and Tunable Render Settings for PyMordial Engine."""
+"""AAA-Style Graphics Quality Presets and Tunable Render Settings for PyMordial Engine."""
 
 from __future__ import annotations
 
@@ -242,7 +242,7 @@ class RenderConfig:
     sun_intensity: float = 4.0  # Sun lux intensity
     ambient_factor: float = 0.04
 
-    # Post-Processing & Atmosphere
+    # Post-Processing & Exposure
     bloom_enabled: bool = True
     bloom_iterations: int = 5  # Dual-filter pyramid mip passes (3 to 6)
     bloom_threshold: float = 1.0

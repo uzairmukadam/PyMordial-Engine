@@ -28,7 +28,6 @@ def headless_app() -> ProjectApp:
         headless=True,
         enable_debug=False,
         max_entities=1000,
-        atmosphere_enabled=False,
         particles_enabled=False,
     )
     app = ProjectApp(cfg)

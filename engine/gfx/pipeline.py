@@ -1,4 +1,4 @@
-﻿"""Unified Master Render Graph Coordinator for PyMordial Engine.
+"""Unified Master Render Graph Coordinator for PyMordial Engine.
 
 Coordinates the full ModernGL 4.5 MDI geometry pass, Reversed-Z depth, Cascaded Shadow Maps,
 Image-Based Lighting (IBL), SSRT-AO, SSRT-GI, Clustered Local Lighting, SSRT-Reflections,
@@ -168,8 +168,6 @@ class RenderPipeline:
         "_screen_size_tuple",
         "_zero_jitter",
         "_prev_jitter",
-        "_mie_beta_tuple",
-        "_prev_mie_beta",
         "_csm_cascade_idx_uniform",
         "_u_shadow_bias",
         "_u_shadow_normal_bias",
@@ -246,27 +244,7 @@ class RenderPipeline:
         "_u_csm_tess_max_level",
         "_u_csm_tess_med_level",
         "_u_csm_tess_disp_scale",
-        "atmosphere",
         "environment",
-        "_u_rayleigh_beta",
-        "_u_mie_beta",
-        "_u_mie_g",
-        "_u_ozone_beta",
-        "_u_atmo_ground_col",
-        "_u_night_zenith",
-        "_u_night_horizon",
-        "_u_sky_mode",
-        "_u_space_zenith",
-        "_u_nebula_color",
-        "_u_nebula_intensity",
-        "_u_sun_disc_size",
-        "_u_moon_disc_size",
-        "_u_moon_color",
-        "_u_moon_intensity",
-        "_u_star_intensity",
-        "_u_star_density",
-        "_u_atmo_turbidity",
-        "_u_atmo_sun_dir",
         "particle_pass",
         "camera_optics_pass",
         "solar_flare_pass",
@@ -426,8 +404,6 @@ class RenderPipeline:
         self._screen_size_tuple = (float(w), float(h))
         self._zero_jitter = (0.0, 0.0)
         self._prev_jitter = (0.0, 0.0)
-        self._mie_beta_tuple = (0.0, 0.0, 0.0)
-        self._prev_mie_beta = -1.0
 
         # 7. Compile Core Programs
         quad_vert = _load_shader("fullscreen_quad.vert")
@@ -613,31 +589,8 @@ class RenderPipeline:
         self._u_csm_tess_med_level = self.csm_tess_prog.get("u_TessMedLevel", None)
         self._u_csm_tess_disp_scale = self.csm_tess_prog.get("u_TessDisplacementScale", None)
 
-        # 8. Environment Provider (sky, atmosphere, clouds)
-        # The pipeline consumes the EnvironmentProvider contract and never owns a
-        # specific atmosphere implementation. The default provider is resolved
-        # lazily so a disabled module is never imported.
+        # 8. Environment Provider (generic sky/lighting contract)
         self.environment = create_default_environment(self.ctx, self.config)
-        self.atmosphere = self.environment
-        self._u_rayleigh_beta = self.resolve_prog.get("u_RayleighBeta", None)
-        self._u_mie_beta = self.resolve_prog.get("u_MieBeta", None)
-        self._u_mie_g = self.resolve_prog.get("u_MieG", None)
-        self._u_ozone_beta = self.resolve_prog.get("u_OzoneBeta", None)
-        self._u_atmo_ground_col = self.resolve_prog.get("u_AtmosphereGroundColor", None)
-        self._u_night_zenith = self.resolve_prog.get("u_NightZenithColor", None)
-        self._u_night_horizon = self.resolve_prog.get("u_NightHorizonColor", None)
-        self._u_sky_mode = self.resolve_prog.get("u_SkyMode", None)
-        self._u_space_zenith = self.resolve_prog.get("u_SpaceZenithColor", None)
-        self._u_nebula_color = self.resolve_prog.get("u_NebulaColor", None)
-        self._u_nebula_intensity = self.resolve_prog.get("u_NebulaIntensity", None)
-        self._u_sun_disc_size = self.resolve_prog.get("u_SunDiscSize", None)
-        self._u_moon_disc_size = self.resolve_prog.get("u_MoonDiscSize", None)
-        self._u_moon_color = self.resolve_prog.get("u_MoonColor", None)
-        self._u_moon_intensity = self.resolve_prog.get("u_MoonIntensity", None)
-        self._u_star_intensity = self.resolve_prog.get("u_StarIntensity", None)
-        self._u_star_density = self.resolve_prog.get("u_StarDensity", None)
-        self._u_atmo_turbidity = self.resolve_prog.get("u_AtmosphereTurbidity", None)
-        self._u_atmo_sun_dir = self.resolve_prog.get("u_AtmosphereSunDir", None)
 
         # 8.5. GPU Compute Particle System & Volumetric VFX (Phase 2)
         part_enabled = getattr(self.config, "particles_enabled", True)
@@ -758,7 +711,7 @@ class RenderPipeline:
             _BuiltinPass("GlobalIllumination", inputs=("g_buffer", "base_hdr"), outputs=("ssrt_gi_texture",)),
             _BuiltinPass("IBL", outputs=("ibl_lut", "ibl_env_map", "ibl_irradiance")),
             _BuiltinPass("SSRTReflections", inputs=("g_buffer", "base_hdr"), outputs=("ssrt_reflections_texture",)),
-            _BuiltinPass("SkyAtmosphere", outputs=("sky_view_lut", "transmittance_lut", "multiscattering_lut")),
+            _BuiltinPass("EnvironmentSky", outputs=("sky_view_lut", "transmittance_lut", "multiscattering_lut")),
             _BuiltinPass(
                 "DeferredResolve",
                 inputs=(
@@ -2261,7 +2214,7 @@ class RenderPipeline:
             },
             "environment": {
                 "provider": type(self.environment).__name__,
-                "atmosphere_enabled": bool(getattr(self.environment, "enabled", False)),
+                "enabled": bool(getattr(self.environment, "enabled", False)),
             },
             "ssrt": self._ssrt_state(),
         }
