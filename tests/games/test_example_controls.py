@@ -97,7 +97,7 @@ def test_flycam_supports_gamepad_movement_look_and_vertical_flight() -> None:
 
 
 def test_menu_example_buttons_open_and_start_level() -> None:
-    examples_dir = Path(__file__).parent.parent / "examples"
+    examples_dir = Path(__file__).parent.parent.parent / "examples"
     sys.path.insert(0, str(examples_dir))
     menu_example = importlib.import_module("05_menu_system")
     ui = UIManager(ctx=None)
@@ -119,7 +119,7 @@ def test_menu_example_buttons_open_and_start_level() -> None:
 
 
 def test_menu_example_gamepad_moves_cursor_and_activates_button() -> None:
-    examples_dir = Path(__file__).parent.parent / "examples"
+    examples_dir = Path(__file__).parent.parent.parent / "examples"
     sys.path.insert(0, str(examples_dir))
     menu_example = importlib.import_module("05_menu_system")
 
@@ -193,7 +193,7 @@ def test_capsule_player_reads_gamepad_axes_and_actions() -> None:
 
 
 def test_platformer_level_is_data_driven_and_detailed() -> None:
-    level_path = Path(__file__).parent.parent / "examples" / "platformer_level.json"
+    level_path = Path(__file__).parent.parent.parent / "examples" / "platformer_level.json"
     level = json.loads(level_path.read_text(encoding="utf-8"))
     assert len(level["platforms"]) >= 18
     assert len(level["decorations"]) >= 4
@@ -203,7 +203,7 @@ def test_platformer_level_is_data_driven_and_detailed() -> None:
 
 
 def test_last_aqueduct_demo_has_detailed_traversal_and_art_direction() -> None:
-    level_path = Path(__file__).parent.parent / "examples" / "last_aqueduct_level.json"
+    level_path = Path(__file__).parent.parent.parent / "examples" / "last_aqueduct_level.json"
     level = json.loads(level_path.read_text(encoding="utf-8"))
 
     assert level["name"] == "The Last Aqueduct"
@@ -223,11 +223,11 @@ def test_last_aqueduct_demo_has_detailed_traversal_and_art_direction() -> None:
 
 
 def test_last_aqueduct_solids_have_physics_colliders() -> None:
-    examples_dir = Path(__file__).parent.parent / "examples"
+    examples_dir = Path(__file__).parent.parent.parent / "examples"
     sys.path.insert(0, str(examples_dir))
     aqueduct = importlib.import_module("07_the_last_aqueduct")
 
-    level_path = Path(__file__).parent.parent / "examples" / "last_aqueduct_level.json"
+    level_path = Path(__file__).parent.parent.parent / "examples" / "last_aqueduct_level.json"
     level = json.loads(level_path.read_text(encoding="utf-8"))
     create_entity = Mock(side_effect=range(1, 1000))
     pipeline = SimpleNamespace(

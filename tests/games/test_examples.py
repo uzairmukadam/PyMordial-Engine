@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-EXAMPLES_DIR = Path(__file__).parent.parent / "examples"
+EXAMPLES_DIR = Path(__file__).parent.parent.parent / "examples"
 
 
 @pytest.mark.parametrize(

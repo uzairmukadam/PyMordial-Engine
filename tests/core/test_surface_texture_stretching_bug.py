@@ -177,7 +177,7 @@ def test_gbuffer_shader_no_horizontal_banding():
     """Verifies that shaders/gbuffer.frag has no unbandlimited micro_grain and uses geometric UV derivatives."""
     from pathlib import Path
 
-    shader_path = Path(__file__).resolve().parent.parent / "shaders" / "gbuffer.frag"
+    shader_path = Path(__file__).resolve().parent.parent.parent / "shaders" / "gbuffer.frag"
     code = shader_path.read_text(encoding="utf-8")
 
     assert "micro_grain" not in code, "Unbandlimited procedural micro_grain causes severe horizontal Moiré banding"

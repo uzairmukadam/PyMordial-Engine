@@ -19,7 +19,7 @@ from engine.gfx.context import RenderContext
 from engine.gfx.quality_presets import GraphicsQuality, RenderConfig, get_quality_preset
 from engine.gfx.shadow_csm import MAX_CASTER_REACH, MAX_SPAN_RATIO, CascadedShadowMap
 
-SHADER_DIR = Path(__file__).resolve().parent.parent / "shaders"
+SHADER_DIR = Path(__file__).resolve().parent.parent.parent / "shaders"
 RESOLVE_SHADER = SHADER_DIR / "deferred_resolve.frag"
 SHADOWS_INCLUDE = SHADER_DIR / "common" / "shadows.glsl"
 VOLUMETRICS_INCLUDE = SHADER_DIR / "common" / "volumetrics.glsl"
@@ -616,14 +616,14 @@ class TestCascadeFitting:
     """Fitting must be stable under camera motion and bounded in depth."""
 
     def test_texel_snapping_is_always_applied(self) -> None:
-        source = (Path(__file__).resolve().parent.parent / "engine" / "gfx" / "shadow_csm.py").read_text(
+        source = (Path(__file__).resolve().parent.parent.parent / "engine" / "gfx" / "shadow_csm.py").read_text(
             encoding="utf-8"
         )
         assert "math.floor(center_x / texel_world + 0.5)" in source
         assert "math.floor(center_y / texel_world + 0.5)" in source
 
     def test_slab_origin_is_quantised(self) -> None:
-        source = (Path(__file__).resolve().parent.parent / "engine" / "gfx" / "shadow_csm.py").read_text(
+        source = (Path(__file__).resolve().parent.parent.parent / "engine" / "gfx" / "shadow_csm.py").read_text(
             encoding="utf-8"
         )
         assert "depth_quantum" in source

@@ -19,7 +19,7 @@ from engine.physics.rapier_world import PhysicsManager
 
 class TestCharacterController:
     def test_aqueduct_platforms_bridges_and_ramps_support_the_player(self):
-        level_path = Path(__file__).parent.parent / "examples" / "last_aqueduct_level.json"
+        level_path = Path(__file__).parent.parent.parent / "examples" / "last_aqueduct_level.json"
         level = json.loads(level_path.read_text(encoding="utf-8"))
 
         for group in ("platforms", "bridges", "ramps"):

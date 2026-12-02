@@ -19,7 +19,7 @@ from engine.gfx.passes.motion_blur_pass import MotionBlurPass
 from engine.gfx.quality_presets import RenderConfig
 from engine.gfx.render_graph import RenderGraphContext
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
+ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 
 
 @pytest.fixture(scope="module")

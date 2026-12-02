@@ -24,7 +24,7 @@ from engine.gfx.pipeline import RenderPipeline
 from engine.gfx.post_process import PostProcessPipeline
 from engine.gfx.quality_presets import GraphicsQuality, RenderConfig, get_quality_preset
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
+ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 
 
 @pytest.fixture(scope="module")

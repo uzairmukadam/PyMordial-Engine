@@ -18,7 +18,7 @@ from engine.gfx.context import RenderContext
 from engine.gfx.post_process import PostProcessPipeline
 from engine.gfx.quality_presets import RenderConfig
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
+ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 
 # ---------------------------------------------------------------------------
 #  CPU mirrors of shaders/common/tonemap.glsl

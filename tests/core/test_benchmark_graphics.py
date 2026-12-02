@@ -16,7 +16,7 @@ import pytest
 
 from engine.gfx.quality_presets import RenderConfig
 
-SCRIPTS_DIR = Path(__file__).parent.parent / "scripts"
+SCRIPTS_DIR = Path(__file__).parent.parent.parent / "scripts"
 
 
 @pytest.fixture(scope="module")

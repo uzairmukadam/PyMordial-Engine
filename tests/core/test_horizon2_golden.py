@@ -21,7 +21,7 @@ import pytest
 
 from tests.golden import CAPTURE_VARIANTS
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 
 def _run_capture(*args: str) -> subprocess.CompletedProcess[str]:
