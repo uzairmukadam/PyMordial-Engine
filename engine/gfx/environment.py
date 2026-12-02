@@ -212,32 +212,25 @@ class FlatEnvironment:
 def create_default_environment(ctx: moderngl.Context, config: Any = None) -> EnvironmentProvider:
     """Resolves the configured environment provider.
 
-    The atmosphere module is imported lazily so that a project which disables it
-    never pays its import or GPU cost. If the module is unavailable or disabled,
-    a ``FlatEnvironment`` is returned.
+    The atmosphere module has been retired as a legacy production module.
+    Projects that previously enabled it now receive a FlatEnvironment fallback.
     """
     enabled = True
-    settings: dict[str, Any] = {}
     if config is not None:
         enabled = bool(getattr(config, "atmosphere_enabled", True))
-        settings = dict(getattr(config, "atmosphere_settings", {}) or {})
 
     if not enabled:
         return FlatEnvironment(ctx)
 
-    try:
-        from engine.modules.atmosphere import create_atmosphere_environment
-    except Exception as exc:  # noqa: BLE001 - degrade to flat sky, but say so
-        import logging
+    # The atmosphere module is no longer part of the engine. Return the flat
+    # fallback so rendering continues to work without optional module code.
+    import logging
 
-        logging.getLogger("PyMordial").warning(
-            "Atmosphere module unavailable (%s); falling back to FlatEnvironment. "
-            "Sky lighting will be flat and unlit.",
-            exc,
-        )
-        return FlatEnvironment(ctx)
-
-    return create_atmosphere_environment(ctx, settings)
+    logging.getLogger("PyMordial").warning(
+        "Atmosphere module is no longer part of the engine; falling back to "
+        "FlatEnvironment. Sky lighting will be flat and unlit."
+    )
+    return FlatEnvironment(ctx)
 
 
 __all__ = [
