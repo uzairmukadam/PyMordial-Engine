@@ -9,14 +9,12 @@ from engine.core.ecs import ENTITY_SHAPES, EntityManager, TransformProxy
 from engine.core.entity_pool import EntityPool
 from engine.core.loop import EngineLoop
 from engine.core.state import GameState, GameStateManager
-from engine.core.water import WaterProperties
 from engine.input import InputManager
 
 __all__ = [
     "EntityPool",
     "EntityManager",
     "TransformProxy",
-    "WaterProperties",
     "ENTITY_SHAPES",
     "EngineLoop",
     "BackgroundAssetLoader",

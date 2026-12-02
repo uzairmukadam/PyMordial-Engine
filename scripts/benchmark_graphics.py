@@ -36,7 +36,7 @@ import numpy as np
 
 from engine.app.config import ProjectConfig
 from engine.app.project_app import ProjectApp
-from engine.camera import FreeFlyCamera
+from engine.camera import VirtualCamera
 from engine.debug.monitor import SystemMonitor
 from engine.gfx.quality_presets import GraphicsQuality, RenderConfig, get_quality_preset
 
@@ -313,7 +313,6 @@ def run_benchmark(
         quality_preset=cfg_quality_name(config_name),
         enable_debug=False,
         headless=not windowed,
-        particles_enabled=False,
         max_entities=4096,
         vsync=False,
     )
@@ -323,7 +322,7 @@ def run_benchmark(
 
     scene_meta = build_scene(app)
 
-    camera = FreeFlyCamera(position=(0.0, 34.0, 34.0), yaw_deg=0.0, pitch_deg=0.0, fov=60.0)
+    camera = VirtualCamera(position=(0.0, 34.0, 34.0), target=(0.0, 0.0, 0.0), fov=60.0)
     app.camera_manager.register_camera("bench", camera, make_active=True)
 
     # Asynchronous total-GPU frame timer (existing SystemMonitor query ring).

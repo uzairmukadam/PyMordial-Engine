@@ -6,15 +6,12 @@ physics state, and material parameters, mirroring directly into OpenGL SSBOs.
 
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import Any
 
 import numpy as np
 
 from engine.core.entity_pool import EntityPool
 from engine.core.materials import (
-    MAT_FLAG_VEHICLE_CHASSIS,
-    MAT_FLAG_VEHICLE_WHEEL,
     DisplacementMode,
     MaterialRegistry,
     decode_mat_flags,
@@ -24,7 +21,6 @@ from engine.core.math_utils import (
     batch_nlerp_and_compose_mat4,
     trs_to_mat4,
 )
-from engine.core.water import WaterProperties
 
 ENTITY_SHAPES = (
     "cube",
@@ -33,7 +29,6 @@ ENTITY_SHAPES = (
     "capsule",
     "cylinder",
     "cone",
-    "water",
     "ramp",
     "stairs",
     "pyramid",
@@ -50,7 +45,6 @@ _SHAPE_HALF_EXTENTS = np.asarray(
         (0.4, 0.9, 0.4),
         (1.0, 0.5, 1.0),
         (0.5, 0.5, 0.5),
-        (0.5, 0.0, 0.5),
         (0.5, 0.5, 0.5),
         (0.5, 0.5, 0.5),
         (0.5, 0.5, 0.5),
@@ -229,18 +223,6 @@ class TransformProxy:
             ao=ao,
         )
 
-    @property
-    def water(self) -> WaterProperties:
-        """Per-entity water rendering properties; only valid for water shapes."""
-        properties = self._mgr.water_properties[self.dense_index]
-        if properties is None:
-            raise TypeError(f"Entity {self._entity_id} is not a water surface.")
-        return properties
-
-    @water.setter
-    def water(self, properties: WaterProperties) -> None:
-        self._mgr.set_entity_water_properties(self._entity_id, properties)
-
 
 class EntityManager:
     """Manages flat memory tables and entities for the engine."""
@@ -255,7 +237,6 @@ class EntityManager:
         "local_half_extents",
         "shape_ids",
         "shape_explicit",
-        "water_properties",
         "_mesh_draw_batches",
         "_explicit_mesh_draw_batches",
         "material_registry",
@@ -306,7 +287,6 @@ class EntityManager:
 
         self.shape_ids = np.zeros(max_entities, dtype=np.uint8)
         self.shape_explicit = np.zeros(max_entities, dtype=bool)
-        self.water_properties: list[WaterProperties | None] = [None] * max_entities
         self._mesh_draw_batches: list[tuple[str, int, int, bool, bool]] = []
         self._explicit_mesh_draw_batches: list[tuple[str, int, int, bool, bool]] = []
 
@@ -350,7 +330,7 @@ class EntityManager:
 
     @property
     def mesh_draw_batches(self) -> list[tuple[str, int, int, bool, bool]]:
-        """Cached contiguous primitive batches; water entities are rendered by WaterPass."""
+        """Cached contiguous primitive batches for opaque primitive rendering."""
         return self._mesh_draw_batches
 
     @property
@@ -375,18 +355,13 @@ class EntityManager:
         disp_mode: DisplacementMode | int | None = None,
         emissive_intensity: float = 0.0,
         is_static: bool = False,
-        is_vehicle_chassis: bool = False,
-        is_vehicle_wheel: bool = False,
         is_transmissive: bool = False,
-        water: WaterProperties | None = None,
     ) -> int:
         """Creates an entity with a built-in shape, transform, dimensions, and material."""
         shape_name = "cube" if shape is None else shape
         shape_index = self._shape_to_index.get(shape_name)
         if shape_index is None:
             raise ValueError(f"Unsupported entity shape {shape_name!r}; expected one of {tuple(self._shape_names)}.")
-        if water is not None and (shape_name != "water" or not isinstance(water, WaterProperties)):
-            raise ValueError("water must be a WaterProperties instance and requires shape='water'.")
         if dimensions is not None:
             dimensions_array = np.asarray(dimensions, dtype=np.float32)
             if (
@@ -400,9 +375,6 @@ class EntityManager:
         dense_idx = self.pool.get_dense_index(entity_id)
         self.shape_ids[dense_idx] = shape_index
         self.shape_explicit[dense_idx] = shape is not None
-        self.water_properties[dense_idx] = (
-            (WaterProperties() if water is None else water) if shape_name == "water" else None
-        )
 
         # Static / dynamic classification
         self.is_static[dense_idx] = bool(is_static)
@@ -498,13 +470,9 @@ class EntityManager:
         else:
             resolved_disp = DisplacementMode.NONE
 
-        chassis_flag = is_vehicle_chassis or (mat_def.is_vehicle_chassis if mat_def else False)
-        wheel_flag = is_vehicle_wheel or (mat_def.is_vehicle_wheel if mat_def else False)
-
         self.material_data[dense_idx, 6] = float(resolved_layer)
         self.material_data[dense_idx, 7] = encode_mat_flags(
-            has_tex, resolved_disp, is_vehicle_chassis=chassis_flag,
-            is_vehicle_wheel=wheel_flag, is_transmissive=is_transmissive,
+            has_tex, resolved_disp, is_transmissive=is_transmissive,
         )
 
         self.recompute_matrix(dense_idx)
@@ -526,7 +494,6 @@ class EntityManager:
             return
         previous_dimensions = self.local_half_extents[dense_idx] * (2.0 * np.abs(self.scales[dense_idx]))
         self.shape_ids[dense_idx] = shape_index
-        self.water_properties[dense_idx] = WaterProperties() if shape == "water" else None
         self.shape_explicit[dense_idx] = True
         self.local_half_extents[dense_idx] = self._shape_half_extents[shape_index]
         base_dimensions = self.local_half_extents[dense_idx] * 2.0
@@ -534,17 +501,6 @@ class EntityManager:
         self.scales[dense_idx, scalable_axes] = previous_dimensions[scalable_axes] / base_dimensions[scalable_axes]
         self.recompute_matrix(dense_idx)
         self._rebuild_mesh_draw_batches()
-
-    def set_entity_water_properties(self, entity_id: int, properties: WaterProperties) -> None:
-        """Replaces the water rendering properties on an active water entity."""
-        dense_idx = self.pool.get_dense_index(entity_id)
-        if dense_idx < 0:
-            raise KeyError(f"Invalid or inactive entity ID: {entity_id}")
-        if int(self.shape_ids[dense_idx]) != _SHAPE_TO_INDEX["water"]:
-            raise TypeError(f"Entity {entity_id} is not a water surface.")
-        if not isinstance(properties, WaterProperties):
-            raise TypeError("Water properties must be a WaterProperties instance.")
-        self.water_properties[dense_idx] = properties
 
     def set_entity_dimensions(
         self,
@@ -574,7 +530,7 @@ class EntityManager:
             shape_index = int(self.shape_ids[dense_idx]) if dense_idx < active_count else -1
             if shape_index == batch_shape:
                 continue
-            if batch_shape >= 0 and batch_shape != _SHAPE_TO_INDEX["water"]:
+            if batch_shape >= 0:
                 batches.append((self._shape_names[batch_shape], dense_idx - batch_start, batch_start, False, True))
             batch_shape = shape_index
             batch_start = dense_idx
@@ -589,7 +545,7 @@ class EntityManager:
             is_explicit = bool(self.shape_explicit[dense_idx]) if dense_idx < active_count else False
             if shape_index == batch_shape and is_explicit == batch_explicit:
                 continue
-            if batch_explicit and batch_shape >= 0 and batch_shape != _SHAPE_TO_INDEX["water"]:
+            if batch_explicit and batch_shape >= 0:
                 explicit_batches.append((self._shape_names[batch_shape], dense_idx - batch_start, batch_start, False, True))
             batch_shape = shape_index
             batch_start = dense_idx
@@ -599,8 +555,6 @@ class EntityManager:
         """Adds a newly allocated entity to cached contiguous primitive batches in O(1)."""
         shape_index = int(self.shape_ids[dense_idx])
         shape_name = self._shape_names[shape_index]
-        if shape_name == "water":
-            return
 
         batches = self._mesh_draw_batches
         if batches and batches[-1][0] == shape_name and batches[-1][1] + batches[-1][2] == dense_idx:
@@ -633,8 +587,6 @@ class EntityManager:
         metallic: float | None = None,
         ao: float | None = None,
         emissive_intensity: float | None = None,
-        is_vehicle_chassis: bool | None = None,
-        is_vehicle_wheel: bool | None = None,
     ) -> None:
         """Applies a registered material or parameter overrides to an active entity."""
         dense_idx = self.pool.get_dense_index(entity_id)
@@ -707,25 +659,8 @@ class EntityManager:
         else:
             _, resolved_disp = decode_mat_flags(curr_raw)
 
-        # 7. Vehicle Tag Flags
-        if is_vehicle_chassis is not None:
-            chassis_flag = is_vehicle_chassis
-        elif mat_def is not None:
-            chassis_flag = mat_def.is_vehicle_chassis
-        else:
-            chassis_flag = bool(curr_raw & MAT_FLAG_VEHICLE_CHASSIS)
-
-        if is_vehicle_wheel is not None:
-            wheel_flag = is_vehicle_wheel
-        elif mat_def is not None:
-            wheel_flag = mat_def.is_vehicle_wheel
-        else:
-            wheel_flag = bool(curr_raw & MAT_FLAG_VEHICLE_WHEEL)
-
         self.material_data[dense_idx, 6] = float(resolved_layer)
-        self.material_data[dense_idx, 7] = encode_mat_flags(
-            has_tex, resolved_disp, is_vehicle_chassis=chassis_flag, is_vehicle_wheel=wheel_flag
-        )
+        self.material_data[dense_idx, 7] = encode_mat_flags(has_tex, resolved_disp)
 
     def get_entity_material(self, entity_id: int) -> dict[str, Any]:
         """Returns the material parameters for an active entity."""
@@ -734,7 +669,6 @@ class EntityManager:
             raise KeyError(f"Invalid or inactive entity ID: {entity_id}")
         data = self.material_data[dense_idx]
         has_tex, disp_mode = decode_mat_flags(data[7])
-        raw_flags = int(data[7])
         return {
             "color": (float(data[0]), float(data[1]), float(data[2])),
             "roughness": float(data[3]),
@@ -743,8 +677,6 @@ class EntityManager:
             "layer_idx": int(data[6]),
             "has_texture": has_tex,
             "disp_mode": disp_mode,
-            "is_vehicle_chassis": bool(raw_flags & MAT_FLAG_VEHICLE_CHASSIS),
-            "is_vehicle_wheel": bool(raw_flags & MAT_FLAG_VEHICLE_WHEEL),
         }
 
     def destroy_entity(self, entity_id: int) -> bool:
@@ -763,7 +695,6 @@ class EntityManager:
             self.local_half_extents[dense_idx] = self.local_half_extents[last_dense_idx]
             self.shape_ids[dense_idx] = self.shape_ids[last_dense_idx]
             self.shape_explicit[dense_idx] = self.shape_explicit[last_dense_idx]
-            self.water_properties[dense_idx] = self.water_properties[last_dense_idx]
             self.aabbs[dense_idx] = self.aabbs[last_dense_idx]
             self.is_static[dense_idx] = self.is_static[last_dense_idx]
 
@@ -776,7 +707,6 @@ class EntityManager:
         self.local_half_extents[last_dense_idx].fill(0.5)
         self.shape_ids[last_dense_idx] = _SHAPE_TO_INDEX["cube"]
         self.shape_explicit[last_dense_idx] = False
-        self.water_properties[last_dense_idx] = None
         self.aabbs[last_dense_idx].fill(0.0)
         self.is_static[last_dense_idx] = False
 
@@ -949,9 +879,6 @@ class EntityManager:
             "local_half_extents": self.local_half_extents.copy(),
             "shape_ids": self.shape_ids.copy(),
             "shape_explicit": self.shape_explicit.copy(),
-            "water_properties": [
-                None if properties is None else replace(properties) for properties in self.water_properties
-            ],
             "aabbs": self.aabbs.copy(),
             "is_static": self.is_static.copy(),
             "static_count": self.static_count,
@@ -979,14 +906,6 @@ class EntityManager:
             self.shape_explicit[:] = snapshot["shape_explicit"]
         else:
             self.shape_explicit.fill(False)
-        if "water_properties" in snapshot:
-            self.water_properties[:] = snapshot["water_properties"]
-        else:
-            self.water_properties[:] = [None] * self.max_entities
-            water_shape = _SHAPE_TO_INDEX["water"]
-            for dense_idx in range(self.pool.active_count):
-                if int(self.shape_ids[dense_idx]) == water_shape:
-                    self.water_properties[dense_idx] = WaterProperties()
         if "aabbs" in snapshot:
             self.aabbs[:] = snapshot["aabbs"]
         if "is_static" in snapshot:

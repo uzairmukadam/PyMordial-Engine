@@ -163,7 +163,7 @@ Every project and example must survive a headless run. This is the cheapest end-
 The validation harness is the heaviest smoke test and exercises nearly every pass:
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\run_validation.py --headless --frames 5 --benchmark
+.\.venv\Scripts\python.exe -m engine.tools.project run --project smoke --headless --frames 5
 ```
 
 ---

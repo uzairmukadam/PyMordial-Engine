@@ -117,48 +117,6 @@ class MapManager:
         """Delivers a named signal to all scripts attached to a target entity."""
         return self.script_runner.signal_entity(target_id, signal, payload)
 
-    def trigger_interaction(self, origin: tuple[float, float, float], radius: float = 3.5) -> int:
-        """Performs proximity-based interaction, triggering on_interact for nearby entities.
-
-        Returns:
-            Number of entities triggered.
-        """
-        ox, oy, oz = origin
-        r_sq = radius * radius
-        triggered = 0
-
-        for sector in self.active_sectors.values():
-            if not sector.is_active:
-                continue
-            for node in sector.root_nodes:
-                triggered += self._interact_node_recursive(node, ox, oy, oz, r_sq)
-
-        return triggered
-
-    def _interact_node_recursive(
-        self,
-        node: MapEntityNode,
-        ox: float,
-        oy: float,
-        oz: float,
-        r_sq: float,
-    ) -> int:
-        count = 0
-        px, py, pz = node.world_transform.position
-        dx = px - ox
-        dy = py - oy
-        dz = pz - oz
-        if (dx * dx + dy * dy + dz * dz) <= r_sq:
-            for script in node.scripts:
-                if script.is_active:
-                    script.on_interact()
-                    count += 1
-
-        for child in node.children:
-            count += self._interact_node_recursive(child, ox, oy, oz, r_sq)
-
-        return count
-
     def on_fixed_update(self, dt: float) -> None:
         """Fixed simulation step: updates kinematic scripts, triggers, and streaming."""
         # 1. Update attached kinematic and behavioral scripts

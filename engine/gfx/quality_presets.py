@@ -332,13 +332,6 @@ class RenderConfig:
     tess_med_level: float = 8.0  # Medium quality tessellation level (mid radius)
     tess_displacement_scale: float = 1.0  # Multiplier for per-material tessellation displacement depth
 
-    # Phase 2: Optional legacy camera-centered particle field; local effects use app.particles emitters.
-    particles_enabled: bool = False
-    particle_count: int = 0  # Legacy camera-centered field; local emitters allocate on demand
-    particle_mode: str = "OFF"  # "DUST_MOTES", "EMBERS", "FIREFLIES", "OFF"
-    particle_size: float = 1.0  # Multiplier for particle radius
-    particle_turbulence: float = 0.85  # Curl noise turbulence strength
-
     # Phase 3: Cinematic Camera Optics & Lens Effects
     # Bokeh Depth of Field
     dof_enabled: bool = False
@@ -421,9 +414,6 @@ QUALITY_PRESETS: dict[GraphicsQuality, RenderConfig] = {
         pom_self_shadow=False,
         ssdm_enabled=False,
         tess_enabled=False,
-        particles_enabled=False,
-        particle_count=0,
-        particle_mode="OFF",
         dof_enabled=False,
         motion_blur_enabled=False,
         lens_flare_enabled=False,
@@ -473,9 +463,6 @@ QUALITY_PRESETS: dict[GraphicsQuality, RenderConfig] = {
         pom_self_shadow=False,
         ssdm_enabled=False,
         tess_enabled=False,
-        particles_enabled=False,
-        particle_count=0,
-        particle_mode="OFF",
         dof_enabled=False,
         motion_blur_enabled=False,
         motion_blur_samples=6,
@@ -538,9 +525,6 @@ QUALITY_PRESETS: dict[GraphicsQuality, RenderConfig] = {
         tess_enabled=True,
         tess_max_level=16.0,
         tess_displacement_scale=0.10,
-        particles_enabled=False,
-        particle_count=0,
-        particle_mode="OFF",
         dof_enabled=False,
         dof_bokeh_shape="CIRCULAR",
         motion_blur_enabled=False,
@@ -604,9 +588,6 @@ QUALITY_PRESETS: dict[GraphicsQuality, RenderConfig] = {
         tess_enabled=True,
         tess_max_level=24.0,
         tess_displacement_scale=0.10,
-        particles_enabled=False,
-        particle_count=0,
-        particle_mode="OFF",
         dof_enabled=False,
         dof_bokeh_shape="HEXAGONAL",
         motion_blur_enabled=False,
@@ -670,9 +651,6 @@ QUALITY_PRESETS: dict[GraphicsQuality, RenderConfig] = {
         tess_enabled=True,
         tess_max_level=32.0,
         tess_displacement_scale=0.12,
-        particles_enabled=False,
-        particle_count=0,
-        particle_mode="OFF",
         dof_enabled=False,
         dof_bokeh_shape="ANAMORPHIC",
         dof_anamorphic_ratio=2.0,

@@ -87,24 +87,6 @@ class AudioEngine:
             self.register_cue(
                 SoundCue("impact", impact_snd, bus_name="SFX", is_3d=True, min_distance=1.5, max_distance=40.0)
             )
-
-            water_splash_snd = ProceduralSoundSynthesizer.create_water_splash()
-            self.register_cue(
-                SoundCue(
-                    "water_splash", water_splash_snd, bus_name="SFX", is_3d=True, min_distance=1.5, max_distance=45.0
-                )
-            )
-            self.register_cue(
-                SoundCue(
-                    "footstep_water",
-                    water_splash_snd,
-                    bus_name="SFX",
-                    is_3d=True,
-                    min_distance=1.0,
-                    max_distance=30.0,
-                    base_volume=0.7,
-                )
-            )
         except Exception as e:
             log_warn(LogChannel.AUDIO, f"Failed to register procedural cues: {e}")
 

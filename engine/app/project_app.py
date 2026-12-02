@@ -45,7 +45,6 @@ class ProjectApp:
         "render_ctx",
         "pipeline",
         "ecs",
-        "particles",
         "physics",
         "audio",
         "input_manager",
@@ -86,9 +85,6 @@ class ProjectApp:
         quality_cfg = get_quality_preset(preset_enum)
         # Size GPU-side entity storage to the project's declared capacity.
         quality_cfg.max_entities = int(getattr(self.config, "max_entities", 50_000))
-        if hasattr(self.config, "particles_enabled") and not self.config.particles_enabled:
-            quality_cfg.particles_enabled = False
-            quality_cfg.particle_mode = "OFF"
 
         self.render_ctx = RenderContext(
             width=self.config.width,
@@ -108,9 +104,6 @@ class ProjectApp:
         max_ent = getattr(self.config, "max_entities", 50_000)
         self.ecs = EntityManager(max_entities=max_ent)
         self.ecs.set_material_registry(self.pipeline.material_registry)
-        self.particles = self.pipeline.particle_pass
-        if self.particles is not None:
-            self.particles.entity_manager = self.ecs
         gx, gy, gz = self.config.gravity
         self.physics = PhysicsManager(gravity_x=gx, gravity_y=gy, gravity_z=gz)
 
@@ -130,10 +123,8 @@ class ProjectApp:
         self.ui.attach_app(self)
         self.state_manager: GameStateManager = GameStateManager(app=self)
 
-        from engine.physics.props import InteractivePropManager
         from engine.world.mapping.map_manager import MapManager
 
-        self.props: InteractivePropManager = InteractivePropManager(self.physics, self.ecs, getattr(self, "audio", None))
         self.map_manager: MapManager = MapManager(self)
 
         # 6. Central Sacred Debug Subsystem (F1, F2, F3)
@@ -291,11 +282,6 @@ class ProjectApp:
         if hasattr(builder, "sector_instance") and builder.sector_instance is not None:
             self.map_manager.register_sector(builder.sector_instance)
 
-    @property
-    def waypoint_graph(self) -> Any:
-        """Retrieves the navigation waypoint graph from the active world builder, if present."""
-        return getattr(self.world_builder, "waypoint_graph", None)
-
     def register_draw_batch(
         self,
         alloc: MeshAllocation,
@@ -336,7 +322,6 @@ class ProjectApp:
 
             # 0. Update MapManager (kinematic platforms, levers, trigger evaluation, streaming)
             self.map_manager.on_fixed_update(dt)
-            self.props.update(dt)
 
             # 1. Update active modules on fixed simulation tick
             for m in self._modules:

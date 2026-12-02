@@ -1,8 +1,8 @@
-"""Shared volumetric medium tuning for fog, particles and clouds.
+"""Shared volumetric medium tuning for fog and clouds.
 
 The GPU side of volumetric scattering lives in ``shaders/common/volumetrics.glsl``.
 This module is the CPU-side counterpart: a single small settings surface so that
-fog, particle and cloud shading read the same tuning defaults instead of each
+fog and cloud shading read the same tuning defaults instead of each
 pass inventing its own.
 
 Nothing here changes rendering behaviour on its own; it is a convenience surface

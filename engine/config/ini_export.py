@@ -32,7 +32,6 @@ SECTION_PREFIXES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("postprocess", ("bloom_", "tonemap_", "exposure")),
     ("fog", ("fog_", "volumetric_")),
     ("microgeometry", ("pom_", "ssdm_", "tess_", "disp_")),
-    ("particles", ("particle_", "particles_")),
 )
 
 DEFAULT_SECTION = "general"

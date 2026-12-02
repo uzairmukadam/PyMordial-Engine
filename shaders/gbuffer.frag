@@ -64,14 +64,6 @@ uniform float u_DispNearRadius = 120.0;
 uniform float u_DispMidRadius = 300.0;
 uniform float u_MaterialDispDepth[32];
 uniform float u_POMScaleMultiplier = 1.0;
-uniform float u_CarPaintLayer = 2.0;
-uniform float u_CarGlassLayer = 8.0;
-uniform float u_CarRimLayer = 1.0;
-uniform float u_CarTireLayer = 7.0;
-uniform float u_CarChromeLayer = 3.0;
-uniform float u_CarTaillightLayer = 6.0;
-uniform float u_CarIndicatorLayer = 4.0;
-uniform float u_CarInteriorLayer = 5.0;
 uniform float u_BrickWallLayer = 0.0;
 uniform float u_ConcreteFloorLayer = 0.0;
 
@@ -245,63 +237,11 @@ void main() {
             }
         }
 
-        bool is_chassis_entity = (mat_flags & 8u) != 0u;
-        bool is_wheel_entity = (mat_flags & 16u) != 0u;
-        bool is_paintable = is_chassis_entity && (v_UV.x < 0.0);
+        sample_uv = final_uv;
 
-        vec3 Nm = abs(normalize(v_ModelNormal));
-
-        if (is_paintable && u_CarPaintLayer > 0.0) {
-            layer_idx = u_CarPaintLayer;
-            vec3 p = v_ModelPos;
-            sample_uv = (Nm.y > 0.55) ? p.xz * 0.7 : ((Nm.x > 0.55) ? p.zy * 0.7 : p.xy * 0.7);
-        } else if (is_wheel_entity) {
-            vec3 p = v_ModelPos;
-            if (v_UV.x < 0.70) {
-                layer_idx = u_CarRimLayer;
-            } else {
-                layer_idx = u_CarTireLayer;
-            }
-            sample_uv = p.yz * 1.8 + 0.5;
-        } else if (is_chassis_entity) {
-            vec2 uv_r = v_UV;
-            vec3 p = v_ModelPos;
-            bool is_glass = (uv_r.x >= 0.70 && uv_r.x <= 0.74 && uv_r.y >= 0.13 && uv_r.y <= 0.17)
-                         || (uv_r.x >= 0.44 && uv_r.x <= 0.48 && uv_r.y >= 0.47 && uv_r.y <= 0.51)
-                         || (uv_r.x >= 0.61 && uv_r.x <= 0.64 && uv_r.y >= 0.09 && uv_r.y <= 0.12 && p.y > 0.35)
-                         || (uv_r.x >= 0.08 && uv_r.x <= 0.11 && uv_r.y >= 0.88 && uv_r.y <= 0.92 && p.y > 0.35)
-                         || (uv_r.x >= 0.23 && uv_r.x <= 0.26 && uv_r.y >= 0.95 && uv_r.y <= 0.99 && p.y > 0.18)
-                         || (uv_r.x >= 0.30 && uv_r.x <= 0.34 && uv_r.y >= 0.08 && uv_r.y <= 0.12 && p.y > 0.30)
-                         || (p.y > 0.38 && abs(p.z) < 1.4 && abs(p.x) < 0.85 && (Nm.z > 0.35 || Nm.x > 0.85));
-
-            bool is_tail = (p.z > 1.8 && (uv_r.x <= 0.15 || uv_r.y >= 0.80));
-            bool is_ind = (p.z < -1.8 && (uv_r.x <= 0.35 || uv_r.x >= 0.85));
-            bool is_chrome = (uv_r.x >= 0.63 && uv_r.x <= 0.86 && uv_r.y <= 0.13);
-
-            if (is_glass) {
-                layer_idx = u_CarGlassLayer;
-                sample_uv = (Nm.z > 0.55) ? p.xy * 1.0 : p.zy * 1.0;
-            } else if (is_tail) {
-                layer_idx = u_CarTaillightLayer;
-                sample_uv = p.xy * 2.0 + 0.5;
-            } else if (is_ind) {
-                layer_idx = u_CarIndicatorLayer;
-                sample_uv = p.xy * 2.0 + 0.5;
-            } else if (is_chrome) {
-                layer_idx = u_CarChromeLayer;
-                sample_uv = (Nm.y > 0.55) ? p.xz * 1.2 : ((Nm.x > 0.55) ? p.zy * 1.2 : p.xy * 1.2);
-            } else {
-                layer_idx = u_CarInteriorLayer;
-                sample_uv = (Nm.y > 0.55) ? p.xz * 1.0 : p.zy * 1.0;
-            }
-        } else {
-            sample_uv = final_uv;
-        }
-
-        // Use geometric UV derivatives for mesh textures to prevent POM height-step derivative spikes,
-        // while using model-space derivatives for procedural vehicle chassis/wheel triplanar projections.
-        vec2 d_uv_dx = (is_chassis_entity || is_wheel_entity) ? dFdx(sample_uv) : dFdx(geometric_uv);
-        vec2 d_uv_dy = (is_chassis_entity || is_wheel_entity) ? dFdy(sample_uv) : dFdy(geometric_uv);
+        // Use geometric UV derivatives for mesh textures to prevent POM height-step derivative spikes.
+        vec2 d_uv_dx = dFdx(geometric_uv);
+        vec2 d_uv_dy = dFdy(geometric_uv);
 
         // Sample PBR texture arrays at sample_uv with smooth derivatives to prevent mipmap banding at grazing angles
         vec4 diffuse_sample = textureGrad(u_DiffuseArray, vec3(sample_uv, layer_idx), d_uv_dx, d_uv_dy);
@@ -309,15 +249,9 @@ void main() {
         ao = arm_sample.r;
 
         // Use diffuse and ARM textures from the active texture layer
-        if (is_paintable) {
-            albedo = mat0.rgb;
-            roughness = clamp(mat0.a, 0.04, 1.0);
-            metallic = clamp(mat1.r, 0.0, 1.0);
-        } else {
-            albedo = diffuse_sample.rgb;
-            roughness = clamp(arm_sample.g, 0.04, 1.0);
-            metallic = clamp(arm_sample.b, 0.0, 1.0);
-        }
+        albedo = diffuse_sample.rgb;
+        roughness = clamp(arm_sample.g, 0.04, 1.0);
+        metallic = clamp(arm_sample.b, 0.0, 1.0);
 
         // Normal mapping via TBN
         vec3 normal_sample = textureGrad(u_NormalArray, vec3(sample_uv, layer_idx), d_uv_dx, d_uv_dy).rgb;
@@ -353,7 +287,7 @@ void main() {
     out_AlbedoRoughness = vec4(albedo, roughness);
     out_NormalMetallic = vec4(OctahedralEncode(N), metallic, ao);
     // Opaque geometry is fully reliable: reactive mask 0 means "accumulate
-    // history normally". Transparent passes (particles, water, decals) write a
+    // history normally". Transparent passes (decals) write a
     // non-zero mask into this channel afterwards.
     out_Velocity = vec4(velocity, 0.0, 1.0);
     out_DispInfo = vec4(sample_uv, tex_layer, float(disp_mode));

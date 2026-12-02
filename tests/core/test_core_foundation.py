@@ -49,7 +49,6 @@ def test_project_root_deterministic_resolution(tmp_path: Path) -> None:
             headless=True,
             enable_debug=False,
             max_entities=64,
-            particles_enabled=False,
             project_root=proj_root,
         )
     )
@@ -66,7 +65,6 @@ def test_project_root_undeclared_raises() -> None:
             headless=True,
             enable_debug=False,
             max_entities=64,
-            particles_enabled=False,
             project_root=None,
         )
     )
@@ -90,7 +88,6 @@ def test_project_root_cwd_independence(
             headless=True,
             enable_debug=False,
             max_entities=64,
-            particles_enabled=False,
             project_root=proj_root,
         )
     )
@@ -115,7 +112,6 @@ def test_cross_project_resource_isolation(tmp_path: Path) -> None:
             headless=True,
             enable_debug=False,
             max_entities=64,
-            particles_enabled=False,
             project_root=root_a,
         )
     )
@@ -124,7 +120,6 @@ def test_cross_project_resource_isolation(tmp_path: Path) -> None:
             headless=True,
             enable_debug=False,
             max_entities=64,
-            particles_enabled=False,
             project_root=root_b,
         )
     )

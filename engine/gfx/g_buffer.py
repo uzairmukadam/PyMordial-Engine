@@ -76,7 +76,7 @@ class GBuffer:
 
         # RT2: Velocity Vectors (RG) + Reactive Mask (B) (RGBA16F)
         # The reactive mask marks pixels whose history must not accumulate
-        # (particles, water, decals, disocclusion). TAA reads it to drop the
+        # (decals, disocclusion). TAA reads it to drop the
         # temporal feedback to zero there instead of smearing stale colour.
         self.rt_velocity = self.ctx.texture((self.width, self.height), 4, dtype="f2")
         self.rt_velocity.filter = (moderngl.NEAREST, moderngl.NEAREST)

@@ -203,7 +203,6 @@ class CaptureSession:
             quality_preset="high",
             enable_debug=False,
             headless=True,
-            particles_enabled=False,
             max_entities=4096,
             vsync=False,
         )

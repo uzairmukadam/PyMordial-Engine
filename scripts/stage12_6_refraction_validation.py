@@ -49,7 +49,6 @@ def _cfg(refraction: bool) -> RenderConfig:
     cfg.ssrt_ao_enabled = False
     cfg.ssrt_reflections_enabled = False
     cfg.ssrt_refraction = refraction
-    cfg.particles_enabled = True
     return cfg
 
 

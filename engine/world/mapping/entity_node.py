@@ -219,35 +219,6 @@ class MapEntityNode:
                     ang_damp = phys.angular_damping if phys is not None else 0.1
                     app.physics.set_damping(entity_id, linear=lin_damp, angular=ang_damp)
 
-                    if hasattr(app, "props") and app.props is not None:
-                        from engine.physics.props import PropInstance, PropType
-
-                        shape_lower = collision.shape.lower()
-                        if shape_lower in ("box", "cube"):
-                            ptype = PropType.CRATE
-                        elif shape_lower == "sphere":
-                            ptype = PropType.SPHERE
-                        elif shape_lower in ("cylinder", "barrel"):
-                            ptype = PropType.BARREL if "barrel" in self.entity_def.id.lower() else PropType.CYLINDER
-                        elif shape_lower == "cone":
-                            ptype = PropType.CONE
-                        else:
-                            ptype = PropType.CRATE
-
-                        destructible = bool(self.properties.get("destructible", False))
-                        health = float(self.properties.get("health", 40.0))
-
-                        prop_inst = PropInstance(
-                            entity_id=entity_id,
-                            prop_type=ptype,
-                            shape_name=collision.shape,
-                            scale=self.world_transform.scale,
-                            is_destructible=destructible,
-                            health=health,
-                            max_health=health,
-                        )
-                        app.props.register_prop(prop_inst)
-
         # 6. Instantiate attached behavioral scripts
         from engine.world.mapping.script_runner import get_script_class
 
@@ -310,8 +281,6 @@ class MapEntityNode:
         self.compound_body_ids.clear()
 
         if self.ecs_id is not None:
-            if hasattr(app, "props") and app.props is not None:
-                app.props.unregister_prop(self.ecs_id)
             if self.has_rigid_body:
                 app.physics.remove_body(self.ecs_id)
                 self.has_rigid_body = False

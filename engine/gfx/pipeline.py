@@ -39,7 +39,6 @@ from engine.gfx.passes.fxaa_pass import FXAAPass
 from engine.gfx.passes.ssrt_gi_pass import SSRTGIPass
 from engine.gfx.passes.ibl import IBLPass
 from engine.gfx.passes.motion_blur_pass import MotionBlurPass
-from engine.gfx.passes.particle_pass import ParticleSystemPass
 from engine.gfx.passes.smaa_pass import SMAAPass
 from engine.gfx.passes.solar_flare_pass import SolarFlarePass
 from engine.gfx.passes.ssdm_pass import SSDMPass
@@ -50,7 +49,6 @@ from engine.gfx.passes.ssrt_transmission_pass import SSRTTransmissionPass
 from engine.gfx.passes.ssrt_refraction_composite_pass import SSRTRefractionCompositePass
 from engine.gfx.passes.taa_pass import TAAPass
 from engine.gfx.passes.volumetric_fog_pass import VolumetricFogPass
-from engine.gfx.passes.water_pass import WaterPass
 from engine.gfx.post_process import PostProcessPipeline
 from engine.gfx.quality_presets import RenderConfig
 from engine.gfx.render_feature import RenderFeature, RenderFeatureRegistry
@@ -217,14 +215,6 @@ class RenderPipeline:
         "_u_gbuffer_pom_self_shadow",
         "_u_gbuffer_disp_near_radius",
         "_u_gbuffer_disp_mid_radius",
-        "_u_gbuffer_car_paint_layer",
-        "_u_gbuffer_car_glass_layer",
-        "_u_gbuffer_car_rim_layer",
-        "_u_gbuffer_car_tire_layer",
-        "_u_gbuffer_car_chrome_layer",
-        "_u_gbuffer_car_taillight_layer",
-        "_u_gbuffer_car_indicator_layer",
-        "_u_gbuffer_car_interior_layer",
         "_u_gbuffer_brick_wall_layer",
         "_u_gbuffer_concrete_floor_layer",
         "_u_gbuffer_tess_brick_wall_layer",
@@ -245,11 +235,9 @@ class RenderPipeline:
         "_u_csm_tess_med_level",
         "_u_csm_tess_disp_scale",
         "environment",
-        "particle_pass",
         "camera_optics_pass",
         "solar_flare_pass",
         "motion_blur_pass",
-        "water_pass",
         "_prev_time",
         "_graph_context",
         "render_graph",
@@ -559,14 +547,6 @@ class RenderPipeline:
         self._u_gbuffer_pom_self_shadow = self.gbuffer_prog.get("u_POMSelfShadow", None)
         self._u_gbuffer_disp_near_radius = self.gbuffer_prog.get("u_DispNearRadius", None)
         self._u_gbuffer_disp_mid_radius = self.gbuffer_prog.get("u_DispMidRadius", None)
-        self._u_gbuffer_car_paint_layer = self.gbuffer_prog.get("u_CarPaintLayer", None)
-        self._u_gbuffer_car_glass_layer = self.gbuffer_prog.get("u_CarGlassLayer", None)
-        self._u_gbuffer_car_rim_layer = self.gbuffer_prog.get("u_CarRimLayer", None)
-        self._u_gbuffer_car_tire_layer = self.gbuffer_prog.get("u_CarTireLayer", None)
-        self._u_gbuffer_car_chrome_layer = self.gbuffer_prog.get("u_CarChromeLayer", None)
-        self._u_gbuffer_car_taillight_layer = self.gbuffer_prog.get("u_CarTaillightLayer", None)
-        self._u_gbuffer_car_indicator_layer = self.gbuffer_prog.get("u_CarIndicatorLayer", None)
-        self._u_gbuffer_car_interior_layer = self.gbuffer_prog.get("u_CarInteriorLayer", None)
         self._u_gbuffer_brick_wall_layer = self.gbuffer_prog.get("u_BrickWallLayer", None)
         self._u_gbuffer_concrete_floor_layer = self.gbuffer_prog.get("u_ConcreteFloorLayer", None)
         self._u_gbuffer_tess_brick_wall_layer = self.gbuffer_tess_prog.get("u_BrickWallLayer", None)
@@ -592,17 +572,6 @@ class RenderPipeline:
         # 8. Environment Provider (generic sky/lighting contract)
         self.environment = create_default_environment(self.ctx, self.config)
 
-        # 8.5. GPU Compute Particle System & Volumetric VFX (Phase 2)
-        part_enabled = getattr(self.config, "particles_enabled", True)
-        part_count = getattr(self.config, "particle_count", 16384)
-        part_mode = getattr(self.config, "particle_mode", "DUST_MOTES")
-        self.particle_pass = ParticleSystemPass(
-            ctx=self.ctx,
-            max_particles=65536,
-            active_count=part_count if part_enabled else 0,
-            mode=part_mode if part_enabled else "OFF",
-        )
-
         # 8.6. Cinematic Camera Optics & Lens Effects (Phase 3)
         self.camera_optics_pass = CameraOpticsPass(
             self.ctx,
@@ -625,9 +594,6 @@ class RenderPipeline:
 
         # 8.75. GPU Auto-Exposure (histogram + temporal adaptation)
         self.exposure_pass = ExposurePass(self.ctx)
-
-        # 8.8. Dynamic Water Simulation & Screen-Space Refraction (Phase 4)
-        self.water_pass = WaterPass(self.ctx, w, h)
 
         # 9. Post-Processing & Tonemapping Pipeline
         self.post_process = PostProcessPipeline(
@@ -729,8 +695,6 @@ class RenderPipeline:
                 outputs=("hdr_color",),
             ),
             _BuiltinPass("VolumetricFog", inputs=("g_buffer", "csm", "hdr_fbo"), outputs=("fog_output",)),
-            _BuiltinPass("Water", inputs=("g_buffer", "hdr_fbo"), outputs=("water_output",)),
-            _BuiltinPass("Particles", inputs=("g_buffer", "hdr_fbo"), outputs=("particle_output",)),
             _BuiltinPass("CameraOptics", inputs=("g_buffer", "hdr_fbo"), outputs=("lens_flare_texture",)),
             _BuiltinPass("Exposure", inputs=("hdr_color",), outputs=("exposure_ev",)),
             _BuiltinPass("TAA", inputs=("hdr_color", "g_buffer"), outputs=("taa_output",)),
@@ -880,15 +844,6 @@ class RenderPipeline:
         self.ctx_wrapper.config = new_config
         self.ctx_wrapper.ctx.depth_func = ">" if new_config.reverse_z else "<"
         self._graph_context.config = new_config
-
-        part_enabled = getattr(new_config, "particles_enabled", True)
-        part_count = getattr(new_config, "particle_count", 16384)
-        part_mode = getattr(new_config, "particle_mode", "DUST_MOTES")
-        if self.particle_pass is not None:
-            self.particle_pass.set_mode(part_mode if part_enabled else "OFF")
-            self.particle_pass.set_active_count(part_count if part_enabled else 0)
-            self.particle_pass.base_size_multiplier = getattr(new_config, "particle_size", 1.0)
-            self.particle_pass.turbulence_strength = getattr(new_config, "particle_turbulence", 0.85)
 
         if self.ao_pass is not None:
             self.ao_pass.enabled = bool(getattr(new_config, "ssrt_ao_enabled", True))
@@ -1059,7 +1014,6 @@ class RenderPipeline:
         )
         self.motion_blur_pass.resize(width, height)
         self.bloom_pass.resize(width, height)
-        self.water_pass.resize(width, height)
         self.post_process.resize(width, height)
         self.gpu_profiler.resize(width, height)
 
@@ -1690,26 +1644,6 @@ class RenderPipeline:
             self._u_gbuffer_transmissive_excluded.value = (
                 1 if self._active_ssrt_plan.needs_refraction else 0
             )
-        if self._u_gbuffer_car_paint_layer is not None:
-            self._u_gbuffer_car_paint_layer.value = float(self.texture_atlas.name_to_layer.get("car_body_paint", 2))
-        if self._u_gbuffer_car_glass_layer is not None:
-            self._u_gbuffer_car_glass_layer.value = float(self.texture_atlas.name_to_layer.get("car_window_glass", 8))
-        if self._u_gbuffer_car_rim_layer is not None:
-            self._u_gbuffer_car_rim_layer.value = float(self.texture_atlas.name_to_layer.get("car_alloy_rim", 1))
-        if self._u_gbuffer_car_tire_layer is not None:
-            self._u_gbuffer_car_tire_layer.value = float(self.texture_atlas.name_to_layer.get("car_tire_rubber", 7))
-        if self._u_gbuffer_car_chrome_layer is not None:
-            self._u_gbuffer_car_chrome_layer.value = float(self.texture_atlas.name_to_layer.get("car_chrome_trim", 3))
-        if self._u_gbuffer_car_taillight_layer is not None:
-            self._u_gbuffer_car_taillight_layer.value = float(
-                self.texture_atlas.name_to_layer.get("car_taillight_red", 6)
-            )
-        if self._u_gbuffer_car_indicator_layer is not None:
-            self._u_gbuffer_car_indicator_layer.value = float(
-                self.texture_atlas.name_to_layer.get("car_indicator_amber", 4)
-            )
-        if self._u_gbuffer_car_interior_layer is not None:
-            self._u_gbuffer_car_interior_layer.value = float(self.texture_atlas.name_to_layer.get("car_interior", 5))
         if self._u_gbuffer_brick_wall_layer is not None:
             self._u_gbuffer_brick_wall_layer.value = float(self.texture_atlas.name_to_layer.get("brick_wall", 0))
         if self._u_gbuffer_concrete_floor_layer is not None:
@@ -1812,8 +1746,8 @@ class RenderPipeline:
         if ssrt_plan.needs_refraction:
             self.ssrt_transmission_pass.execute(ctx, self.mdi, self.g_buffer)
         # A G-buffer debug view replaces the resolved scene with a diagnostic
-        # image. Every post-resolve pass (reflection compose, clouds, fog, water,
-        # particles, refraction composite, optics, TAA, motion blur, bloom)
+        # image. Every post-resolve pass (reflection compose, clouds, fog,
+        # refraction composite, optics, TAA, motion blur, bloom)
         # would otherwise overwrite that image, so the user would see the lit
         # scene instead of the requested channel. When a debug view is active we
         # skip those passes and tonemap the diagnostic image directly.
@@ -1946,7 +1880,7 @@ class RenderPipeline:
         # opaque scene (hdr_texture) rather than a stale frame. It reads the
         # opaque scene and writes only its own refraction target, so there is no
         # read/write feedback and no recursive refraction of composited
-        # transparency (water/particles run later).
+        # transparency.
         if ssrt_plan.needs_refraction and not debug_view_active:
             ctx.resources["base_hdr"] = self.post_process.hdr_fbo.color_attachments[0]
             self.ssrt_refraction_pass.execute(ctx)
@@ -1984,30 +1918,9 @@ class RenderPipeline:
         if not debug_view_active:
             self.volumetric_fog_pass.execute(ctx)
 
-        # ---- PASS 7.65: Dynamic Water Simulation & Screen-Space Refraction (Phase 4) ----
-        if self.water_pass is not None and not debug_view_active:
-            self.water_pass.render_water(
-                hdr_fbo=self.post_process.hdr_fbo,
-                depth_texture=self.g_buffer.depth_texture,
-                time_elapsed=time_elapsed,
-                ecs=ecs,
-            )
-
-        # ---- PASS 7.7: GPU Compute Particles & Volumetric VFX (Phase 2) ----
-        if self.particle_pass is not None:
-            self.particle_pass.update(
-                dt=calc_dt,
-                camera_pos=(float(self._cam_pos[0]), float(self._cam_pos[1]), float(self._cam_pos[2])),
-            )
-            if not debug_view_active:
-                self.particle_pass.render(
-                    hdr_fbo=self.post_process.hdr_fbo,
-                    depth_texture=self.g_buffer.depth_texture,
-                )
-
         # ---- PASS 7.75: SSRT Refraction Composite (transmissive materials) ----
         # The real consumer of the refraction transport. Runs after Forward+
-        # transparency (water, particles) so the transmitted contribution is
+        # transparency so the transmitted contribution is
         # blended into the final HDR frame. Only transmissive pixels are touched;
         # opaque geometry and ordinary alpha particles are left byte-identical.
         #
@@ -2279,16 +2192,12 @@ class RenderPipeline:
         self.smaa_pass.destroy()
         self.volumetric_fog_pass.destroy()
         self.exposure_pass.destroy()
-        if self.particle_pass is not None:
-            self.particle_pass.destroy()
         if self.camera_optics_pass is not None:
             self.camera_optics_pass.destroy()
         if self.solar_flare_pass is not None:
             self.solar_flare_pass.destroy()
         if self.motion_blur_pass is not None:
             self.motion_blur_pass.destroy()
-        if self.water_pass is not None:
-            self.water_pass.destroy()
         self.bloom_pass.destroy()
         self.post_process.destroy()
         self.ssbo_transforms.release()

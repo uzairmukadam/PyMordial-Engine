@@ -37,11 +37,6 @@ from engine.world.mapping.script_runner import (
     get_script_class,
     register_script_type,
 )
-from engine.world.mapping.scripts import (
-    InteractiveLeverScript,
-    MovingPlatformScript,
-    SlidingGateScript,
-)
 from engine.world.mapping.sector import SectorInstance, SectorState
 from engine.world.mapping.streaming_director import StreamingDirector
 from engine.world.mapping.transform_math import (
@@ -84,9 +79,6 @@ __all__ = [
     "ScriptRunner",
     "register_script_type",
     "get_script_class",
-    "MovingPlatformScript",
-    "InteractiveLeverScript",
-    "SlidingGateScript",
     "TriggerZone",
     "TriggerZoneSystem",
     "StreamingDirector",

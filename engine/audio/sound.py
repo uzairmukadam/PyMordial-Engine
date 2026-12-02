@@ -69,7 +69,7 @@ class ProceduralSoundSynthesizer:
 
     @classmethod
     def create_jump(cls, duration: float = 0.22, volume: float = 0.5) -> pygame.mixer.Sound:
-        """Generates an energetic upward pitch sweep for character jump."""
+        """Generates an energetic upward pitch sweep for a jump."""
         num_samples = int(cls.SAMPLE_RATE * duration)
         t = np.linspace(0, duration, num_samples, endpoint=False)
 
@@ -173,24 +173,6 @@ class ProceduralSoundSynthesizer:
         envelope = np.exp(-t * 25.0)
 
         wave = (np.sin(phase) * 0.7 + noise) * envelope * volume
-        samples = (np.clip(wave, -1.0, 1.0) * 32767).astype(np.int16)
-        stereo = np.column_stack((samples, samples))
-        return pygame.mixer.Sound(buffer=stereo.tobytes())
-
-    @classmethod
-    def create_water_splash(cls, duration: float = 0.32, volume: float = 0.65) -> pygame.mixer.Sound:
-        """Generates a fluid water splash and bubbling ripple sound."""
-        num_samples = int(cls.SAMPLE_RATE * duration)
-        t = np.linspace(0, duration, num_samples, endpoint=False)
-
-        # Noise splash burst
-        noise = np.random.rand(num_samples) * 2.0 - 1.0
-        splash_env = np.exp(-t * 14.0)
-        # Bubble resonance frequencies
-        b1 = np.sin(2.0 * np.pi * 380.0 * (1.0 + 0.4 * np.exp(-t * 10.0)) * t) * np.exp(-t * 18.0)
-        b2 = np.sin(2.0 * np.pi * 540.0 * (1.0 + 0.5 * np.exp(-t * 12.0)) * t) * np.exp(-t * 22.0)
-
-        wave = (noise * 0.5 * splash_env + (b1 + b2) * 0.3) * volume
         samples = (np.clip(wave, -1.0, 1.0) * 32767).astype(np.int16)
         stereo = np.column_stack((samples, samples))
         return pygame.mixer.Sound(buffer=stereo.tobytes())

@@ -1,13 +1,10 @@
-"""Built-in Entity Scripts for PyMordial Mapping System."""
+"""Built-in Entity Scripts for PyMordial Mapping System.
+
+Gameplay-specific scripts (buttons, levers, moving platforms, gates) are
+project/module-owned and are discovered through ``ScriptRunner`` search paths
+rather than shipped in Engine Core.
+"""
 
 from __future__ import annotations
 
-from engine.world.mapping.scripts.interactive_lever import InteractiveLeverScript
-from engine.world.mapping.scripts.moving_platform import MovingPlatformScript
-from engine.world.mapping.scripts.sliding_gate import SlidingGateScript
-
-__all__ = [
-    "MovingPlatformScript",
-    "InteractiveLeverScript",
-    "SlidingGateScript",
-]
+__all__: list[str] = []

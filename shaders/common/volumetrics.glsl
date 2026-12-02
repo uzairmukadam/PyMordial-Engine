@@ -1,9 +1,9 @@
 // ============================================================================
 //  Canonical Volumetric Scattering Library
 //  Shared phase functions, procedural noise, CSM shadow sampling and froxel
-//  slice integration used by volumetric fog, particles and cloud shading.
+//  slice integration used by volumetric fog and cloud shading.
 //
-//  Consumers that do not sample cascaded shadow maps (particles, clouds) should
+//  Consumers that do not sample cascaded shadow maps (clouds) should
 //  `#define VOLUMETRICS_NO_CSM` before including this file so the CSM sampler
 //  and its uniforms are not declared.
 // ============================================================================
@@ -38,7 +38,7 @@ float DualLobeHenyeyGreenstein(float cosTheta, float g) {
 }
 
 // Cornette-Shanks phase function: energy-conserving alternative to
-// Henyey-Greenstein with a more realistic forward peak for water droplets.
+// Henyey-Greenstein with a more realistic forward peak for droplets.
 float CornetteShanksPhase(float cosTheta, float g) {
     float g2 = g * g;
     float denom = 1.0 + g2 - 2.0 * g * cosTheta;

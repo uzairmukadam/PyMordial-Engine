@@ -192,12 +192,6 @@ class EngineTweaks:
         "fog_distance",
         "fog_ambient",
         "fog_debug_mode",
-        "particles_enabled",
-        "particle_count",
-        "particle_mode",
-        "particle_size",
-        "particle_turbulence",
-        "particle_brightness",
         "bloom_enabled",
         "bloom_intensity",
         "dof_enabled",
@@ -403,14 +397,6 @@ class EngineTweaks:
         self.fog_distance = 400.0
         self.fog_ambient = 0.35
         self.fog_debug_mode = 0
-
-        # Phase 2: Volumetric Particles & Dust Motes (Scene-specific)
-        self.particles_enabled = False
-        self.particle_count = 16384
-        self.particle_mode = "OFF"
-        self.particle_size = 1.0
-        self.particle_turbulence = 0.85
-        self.particle_brightness = 2.5
 
         # Phase 3: Cinematic Camera Optics & Lens Effects
         self.bloom_enabled = True
@@ -772,19 +758,6 @@ class EngineTweaks:
             p_cfg.fog_ambient = float(self.fog_ambient)
             p_cfg.fog_debug_mode = int(self.fog_debug_mode)
 
-            # 9. GPU Particles
-            p_cfg.particles_enabled = bool(self.particles_enabled)
-            p_cfg.particle_count = int(self.particle_count)
-            p_cfg.particle_mode = str(self.particle_mode)
-            p_cfg.particle_size = float(self.particle_size)
-            p_cfg.particle_turbulence = float(self.particle_turbulence)
-            if hasattr(pipeline, "particle_pass") and pipeline.particle_pass is not None:
-                pipeline.particle_pass.set_mode(self.particle_mode if self.particles_enabled else "OFF")
-                pipeline.particle_pass.set_active_count(self.particle_count if self.particles_enabled else 0)
-                pipeline.particle_pass.base_size_multiplier = self.particle_size
-                pipeline.particle_pass.turbulence_strength = self.particle_turbulence
-                pipeline.particle_pass.sun_scatter_intensity = getattr(self, "particle_brightness", 2.5)
-
             # 10. Debug Displays & Sun
             p_cfg.wireframe = bool(self.show_wireframe)
             p_cfg.debug_gbuffer = int(self.gbuffer_debug)
@@ -963,11 +936,6 @@ class EngineTweaks:
             "fog_distance",
             "fog_ambient",
             "fog_debug_mode",
-            "particles_enabled",
-            "particle_count",
-            "particle_mode",
-            "particle_size",
-            "particle_turbulence",
         ):
             if preserve_creative_optics and prop in self.CREATIVE_OPTICS_PROPERTIES:
                 continue
@@ -1160,7 +1128,6 @@ class EngineTweaks:
             "frustum_cull_enabled": bool(self.frustum_cull_enabled),
             "ssdm_enabled": bool(self.ssdm_enabled),
             "ssdm_scale": float(self.ssdm_scale),
-            "particles_enabled": bool(self.particles_enabled),
             "show_bounds": bool(self.show_bounds),
             "show_physics_colliders": bool(self.show_physics_colliders),
             "taa_enabled": bool(self.taa_enabled),

@@ -24,7 +24,6 @@ VALID_PRIMITIVE_SHAPES = frozenset(
         "cone",
         "plane",
         "round_box",
-        "water",
         "ramp",
         "wedge",
         "stairs",
