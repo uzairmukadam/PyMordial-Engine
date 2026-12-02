@@ -29,6 +29,11 @@ class ProjectConfig:
     asset_dir: Path | str | None = None
     screenshot: Path | str | None = None
     max_entities: int = 50_000
+    # Authoritative project root. Set by a project's config.py from
+    # ``Path(__file__).resolve().parent`` so project-owned resources resolve
+    # deterministically regardless of caller CWD. None when no project root
+    # has been declared (engine-only or ad-hoc usage).
+    project_root: Path | str | None = None
     # Engine module selection. Modules are enabled by default so the turnkey
     # path keeps working; a project can disable or configure them declaratively.
     atmosphere_enabled: bool = True

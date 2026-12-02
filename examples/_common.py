@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 import pygame
 
@@ -12,6 +13,10 @@ from engine.app.project_app import ProjectApp
 from engine.camera import FollowCamera, FollowCameraConfig, FreeFlyCamera
 from engine.input.codes import GamepadButton
 from engine.physics.character_motor import CharacterMotor, CharacterMotorConfig
+
+# Authoritative examples root: example-owned resources resolve relative to this
+# directory, independent of caller CWD.
+EXAMPLES_ROOT = Path(__file__).resolve().parent
 
 
 class FlyCameraControls(ProjectModule):
@@ -286,6 +291,7 @@ def create_app(args: argparse.Namespace, title: str) -> ProjectApp:
             particles_enabled=False,
             headless=args.headless,
             max_frames=args.frames,
+            project_root=EXAMPLES_ROOT,
         )
     )
 

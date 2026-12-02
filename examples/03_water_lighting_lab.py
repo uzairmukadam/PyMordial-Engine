@@ -144,7 +144,7 @@ def _room(
 
 
 def build_scene(app) -> None:
-    app.pipeline.load_materials("assets/materials", resolution=2048)
+    app.pipeline.load_materials(app.resolve_project_path("assets/materials"), resolution=2048)
 
     config = app.pipeline.config
     config.ssrt_gi_enabled = True

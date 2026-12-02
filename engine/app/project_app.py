@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sys
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 import pygame
@@ -67,11 +68,18 @@ class ProjectApp:
         "_active_draw_batches",
         "_clock",
         "_frame_counter",
+        "_project_root",
     )
 
     def __init__(self, config: ProjectConfig | None = None) -> None:
         self.config = config if config is not None else ProjectConfig()
         validate_project_config(self.config).raise_for_errors()
+
+        # Authoritative project root: declared by the project's config.py from
+        # Path(__file__).resolve().parent, or None for engine-only usage.
+        self._project_root: Path | None = None
+        if self.config.project_root is not None:
+            self._project_root = Path(self.config.project_root).resolve()
 
         # 1. Window & ModernGL Render Context
         preset_enum = GraphicsQuality(self.config.quality_preset.lower())
@@ -228,6 +236,37 @@ class ProjectApp:
         if module in self._modules:
             module.on_detach(self)
             self._modules.remove(module)
+
+    # ---------------- Project Root ----------------
+
+    @property
+    def project_root(self) -> Path | None:
+        """Authoritative project root directory, or None when undeclared.
+
+        Set by the project's ``config.py`` via ``ProjectConfig.project_root``
+        from ``Path(__file__).resolve().parent``. Project-owned resources
+        resolve relative to this directory, never caller CWD.
+        """
+        return self._project_root
+
+    def resolve_project_path(self, relative_path: str | Path) -> Path:
+        """Resolve a project-relative path against the authoritative project root.
+
+        Args:
+            relative_path: Path relative to the project root.
+
+        Returns:
+            The resolved absolute path.
+
+        Raises:
+            RuntimeError: if no project root has been declared.
+        """
+        if self._project_root is None:
+            raise RuntimeError(
+                "No project root declared. Set ProjectConfig.project_root from "
+                "the project's config.py before resolving project-relative paths."
+            )
+        return (self._project_root / relative_path).resolve()
 
     # ---------------- Render Feature Registration ----------------
 
