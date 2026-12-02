@@ -11,6 +11,7 @@ Pick the row that matches what you are doing.
 | I want to… | Read |
 |---|---|
 | **Build a game** with the engine | [guides/DEVELOPER_GUIDE.md](./guides/DEVELOPER_GUIDE.md) |
+| **Build maps, meshes & colliders** | [guides/MAPPING_AND_MESHES.md](./guides/MAPPING_AND_MESHES.md) |
 | **Write a module** (gameplay, render feature, tool) | [guides/MODULES.md](./guides/MODULES.md) |
 | Build **menus, HUDs, and pause screens** | [guides/UI_AND_STATE_MANAGEMENT.md](./guides/UI_AND_STATE_MANAGEMENT.md) |
 | **Benchmark graphics** (frame/pass timings) | [guides/BENCHMARKING.md](./guides/BENCHMARKING.md) |
@@ -30,6 +31,7 @@ docs/
 │
 ├── guides/                            Task-oriented: how to build things
 │   ├── DEVELOPER_GUIDE.md             Projects, modules, worlds, packaging
+│   ├── MAPPING_AND_MESHES.md          Built-in shapes, architectural brushes, .pm_mesh/.obj, colliders
 │   ├── MODULES.md                     Module metadata, host, render features, engine modules
 │   ├── UI_AND_STATE_MANAGEMENT.md     Native UI widgets + GameStateManager
 │   └── BENCHMARKING.md                Reproducible graphics benchmark tool

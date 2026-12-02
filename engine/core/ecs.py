@@ -26,7 +26,21 @@ from engine.core.math_utils import (
 )
 from engine.core.water import WaterProperties
 
-ENTITY_SHAPES = ("cube", "sphere", "plane", "capsule", "cylinder", "cone", "water")
+ENTITY_SHAPES = (
+    "cube",
+    "sphere",
+    "plane",
+    "capsule",
+    "cylinder",
+    "cone",
+    "water",
+    "ramp",
+    "stairs",
+    "pyramid",
+    "prism",
+    "arch",
+    "pipe",
+)
 _SHAPE_TO_INDEX = {name: index for index, name in enumerate(ENTITY_SHAPES)}
 _SHAPE_HALF_EXTENTS = np.asarray(
     (
@@ -37,6 +51,12 @@ _SHAPE_HALF_EXTENTS = np.asarray(
         (1.0, 0.5, 1.0),
         (0.5, 0.5, 0.5),
         (0.5, 0.0, 0.5),
+        (0.5, 0.5, 0.5),
+        (0.5, 0.5, 0.5),
+        (0.5, 0.5, 0.5),
+        (0.5, 0.5, 0.5),
+        (0.5, 0.5, 0.5),
+        (0.5, 0.5, 0.5),
     ),
     dtype=np.float32,
 )
@@ -243,6 +263,9 @@ class EntityManager:
         "is_static",
         "static_count",
         "_static_dirty",
+        "_shape_names",
+        "_shape_to_index",
+        "_shape_half_extents",
     )
 
     def __init__(self, max_entities: int = 100_000) -> None:
@@ -296,6 +319,27 @@ class EntityManager:
         self.static_count: int = 0
         self._static_dirty: bool = True
 
+        # 8. Dynamic Shape Registry (built-in primitives + custom loaded meshes up to 256)
+        self._shape_names: list[str] = list(ENTITY_SHAPES)
+        self._shape_to_index: dict[str, int] = dict(_SHAPE_TO_INDEX)
+        self._shape_half_extents: list[np.ndarray] = [row.copy() for row in _SHAPE_HALF_EXTENTS]
+
+    def register_shape(
+        self,
+        name: str,
+        half_extents: tuple[float, float, float] | np.ndarray = (0.5, 0.5, 0.5),
+    ) -> int:
+        """Registers a custom mesh shape name and returns its uint8 shape index."""
+        if name in self._shape_to_index:
+            return self._shape_to_index[name]
+        idx = len(self._shape_names)
+        if idx >= 256:
+            raise RuntimeError("Maximum number of registered ECS shapes (256) exceeded.")
+        self._shape_names.append(name)
+        self._shape_to_index[name] = idx
+        self._shape_half_extents.append(np.asarray(half_extents, dtype=np.float32))
+        return idx
+
     def set_material_registry(self, registry: MaterialRegistry) -> None:
         """Assigns the central material registry for resolving material names and layer indices."""
         self.material_registry = registry
@@ -338,9 +382,9 @@ class EntityManager:
     ) -> int:
         """Creates an entity with a built-in shape, transform, dimensions, and material."""
         shape_name = "cube" if shape is None else shape
-        shape_index = _SHAPE_TO_INDEX.get(shape_name)
+        shape_index = self._shape_to_index.get(shape_name)
         if shape_index is None:
-            raise ValueError(f"Unsupported entity shape {shape_name!r}; expected one of {ENTITY_SHAPES}.")
+            raise ValueError(f"Unsupported entity shape {shape_name!r}; expected one of {tuple(self._shape_names)}.")
         if water is not None and (shape_name != "water" or not isinstance(water, WaterProperties)):
             raise ValueError("water must be a WaterProperties instance and requires shape='water'.")
         if dimensions is not None:
@@ -373,7 +417,7 @@ class EntityManager:
         self.rigid_body_state[1, dense_idx, 0:3] = position
         self.rigid_body_state[1, dense_idx, 3:7] = rotation
 
-        self.local_half_extents[dense_idx] = _SHAPE_HALF_EXTENTS[shape_index]
+        self.local_half_extents[dense_idx] = self._shape_half_extents[shape_index]
         if mesh_half_extents is not None:
             self.local_half_extents[dense_idx] = mesh_half_extents
         self.scales[dense_idx] = scale
@@ -484,7 +528,7 @@ class EntityManager:
         self.shape_ids[dense_idx] = shape_index
         self.water_properties[dense_idx] = WaterProperties() if shape == "water" else None
         self.shape_explicit[dense_idx] = True
-        self.local_half_extents[dense_idx] = _SHAPE_HALF_EXTENTS[shape_index]
+        self.local_half_extents[dense_idx] = self._shape_half_extents[shape_index]
         base_dimensions = self.local_half_extents[dense_idx] * 2.0
         scalable_axes = base_dimensions > 0.0
         self.scales[dense_idx, scalable_axes] = previous_dimensions[scalable_axes] / base_dimensions[scalable_axes]
@@ -531,7 +575,7 @@ class EntityManager:
             if shape_index == batch_shape:
                 continue
             if batch_shape >= 0 and batch_shape != _SHAPE_TO_INDEX["water"]:
-                batches.append((ENTITY_SHAPES[batch_shape], dense_idx - batch_start, batch_start, False, True))
+                batches.append((self._shape_names[batch_shape], dense_idx - batch_start, batch_start, False, True))
             batch_shape = shape_index
             batch_start = dense_idx
 
@@ -546,7 +590,7 @@ class EntityManager:
             if shape_index == batch_shape and is_explicit == batch_explicit:
                 continue
             if batch_explicit and batch_shape >= 0 and batch_shape != _SHAPE_TO_INDEX["water"]:
-                explicit_batches.append((ENTITY_SHAPES[batch_shape], dense_idx - batch_start, batch_start, False, True))
+                explicit_batches.append((self._shape_names[batch_shape], dense_idx - batch_start, batch_start, False, True))
             batch_shape = shape_index
             batch_start = dense_idx
             batch_explicit = is_explicit
@@ -554,7 +598,7 @@ class EntityManager:
     def _append_entity_draw_batches(self, dense_idx: int) -> None:
         """Adds a newly allocated entity to cached contiguous primitive batches in O(1)."""
         shape_index = int(self.shape_ids[dense_idx])
-        shape_name = ENTITY_SHAPES[shape_index]
+        shape_name = self._shape_names[shape_index]
         if shape_name == "water":
             return
 

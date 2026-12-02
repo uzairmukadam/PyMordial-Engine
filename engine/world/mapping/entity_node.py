@@ -24,6 +24,7 @@ class MapEntityNode:
         "world_transform",
         "ecs_id",
         "has_rigid_body",
+        "compound_body_ids",
         "children",
         "properties",
         "scripts",
@@ -34,6 +35,7 @@ class MapEntityNode:
         self.world_transform: TransformDef = entity_def.transform
         self.ecs_id: int | None = None
         self.has_rigid_body: bool = False
+        self.compound_body_ids: list[int] = []
         self.children: list[MapEntityNode] = []
         self.properties: dict[str, Any] = dict(entity_def.properties)
         self.scripts: list[Any] = []
@@ -74,7 +76,41 @@ class MapEntityNode:
 
         # 3. Determine visual & collision requirements
         has_visual = (self.entity_def.visual is not None) and self.entity_def.visual.is_visible
+        vis = self.entity_def.visual
+        mesh_half_extents: tuple[float, float, float] | None = None
+        resolved_shape = vis.shape if (has_visual and vis is not None) else "cube"
+
+        if has_visual and vis is not None and vis.mesh_path is not None:
+            from engine.assets.mesh_registry import get_mesh_registry
+
+            mesh_key, pm_mesh = get_mesh_registry().ensure_registered(vis.mesh_path, app)
+            resolved_shape = mesh_key
+            b = pm_mesh.bounds
+            mesh_half_extents = (
+                max(abs(b.aabb_min[0]), abs(b.aabb_max[0])),
+                max(abs(b.aabb_min[1]), abs(b.aabb_max[1])),
+                max(abs(b.aabb_min[2]), abs(b.aabb_max[2])),
+            )
+
         collision = self.entity_def.resolved_collision()
+        if (
+            collision is None
+            and mesh_half_extents is not None
+            and (self.entity_def.collision is None or self.entity_def.collision.enabled)
+            and (self.entity_def.physics is None or self.entity_def.physics.role.value != "none")
+        ):
+            sx, sy, sz = self.world_transform.scale
+            collision = CollisionDef(
+                enabled=True,
+                body_type="fixed",
+                shape="box",
+                dimensions=(
+                    max(0.01, mesh_half_extents[0] * sx),
+                    max(0.01, mesh_half_extents[1] * sy),
+                    max(0.01, mesh_half_extents[2] * sz),
+                ),
+            )
+
         has_trigger = self.entity_def.trigger is not None
 
         # 4. Allocate ECS Entity if visual or collision is active
@@ -84,8 +120,7 @@ class MapEntityNode:
             rot = self.world_transform.rotation
             scale = self.world_transform.scale if has_visual else (0.0, 0.0, 0.0)
 
-            vis = self.entity_def.visual
-            shape = vis.shape if (has_visual and vis is not None) else "cube"
+            shape = resolved_shape
             color = vis.color if (has_visual and vis is not None) else (0.0, 0.0, 0.0)
             roughness = vis.roughness if (has_visual and vis is not None) else 0.5
             metallic = vis.metallic if (has_visual and vis is not None) else 0.0
@@ -99,6 +134,7 @@ class MapEntityNode:
             # Register with ECS
             entity_id = app.ecs.create_entity(
                 shape=shape,
+                mesh_half_extents=mesh_half_extents,
                 position=pos,
                 rotation=rot,
                 scale=scale,
@@ -121,26 +157,60 @@ class MapEntityNode:
                     app.ecs.scales[dense_idx] = (0.0, 0.0, 0.0)
                     app.ecs.recompute_matrix(dense_idx)
 
-            # 5. Attach Rapier physics rigid body and collider if enabled
+            # 5. Attach Rapier physics rigid body and collider(s) if enabled
             if collision is not None and collision.enabled:
-                app.physics.create_body(
-                    entity_id=entity_id,
-                    body_type=collision.body_type,
-                    position=pos,
-                    rotation=rot,
-                )
-                self.has_rigid_body = True
+                if collision.compound:
+                    unscaled_parent = TransformDef(position=pos, rotation=rot, scale=(1.0, 1.0, 1.0))
+                    for sub in collision.compound:
+                        sub_local = TransformDef(position=sub.offset, rotation=sub.rotation, scale=(1.0, 1.0, 1.0))
+                        sub_world = combine_transforms(unscaled_parent, sub_local)
+                        sub_eid = app.ecs.create_entity(
+                            shape="cube",
+                            position=sub_world.position,
+                            rotation=sub_world.rotation,
+                            scale=(0.0, 0.0, 0.0),
+                            is_static=is_static,
+                        )
+                        sub_dense = app.ecs.pool.get_dense_index(sub_eid)
+                        if sub_dense >= 0:
+                            app.ecs.local_half_extents[sub_dense] = (0.0, 0.0, 0.0)
+                            app.ecs.scales[sub_dense] = (0.0, 0.0, 0.0)
+                            app.ecs.recompute_matrix(sub_dense)
 
-                # Determine effective collider dimensions
-                dims = collision.dimensions
-                app.physics.attach_primitive_collider(
-                    entity_id=entity_id,
-                    shape_type=collision.shape,
-                    dimensions=dims,
-                    density=collision.density,
-                    friction=collision.friction,
-                    restitution=collision.restitution,
-                )
+                        app.physics.create_body(
+                            entity_id=sub_eid,
+                            body_type=collision.body_type,
+                            position=sub_world.position,
+                            rotation=sub_world.rotation,
+                        )
+                        app.physics.attach_primitive_collider(
+                            entity_id=sub_eid,
+                            shape_type=sub.shape,
+                            dimensions=sub.dimensions,
+                            density=collision.density,
+                            friction=sub.friction,
+                            restitution=sub.restitution,
+                        )
+                        self.compound_body_ids.append(sub_eid)
+                else:
+                    app.physics.create_body(
+                        entity_id=entity_id,
+                        body_type=collision.body_type,
+                        position=pos,
+                        rotation=rot,
+                    )
+                    self.has_rigid_body = True
+
+                    # Determine effective collider dimensions
+                    dims = collision.dimensions
+                    app.physics.attach_primitive_collider(
+                        entity_id=entity_id,
+                        shape_type=collision.shape,
+                        dimensions=dims,
+                        density=collision.density,
+                        friction=collision.friction,
+                        restitution=collision.restitution,
+                    )
 
                 # Configure dynamic properties and register with prop manager
                 if collision.body_type == "dynamic":
@@ -232,7 +302,13 @@ class MapEntityNode:
             script.on_despawn()
         self.scripts.clear()
 
-        # 3. Unregister dynamic prop and remove Rapier physics body
+        # 3. Unregister dynamic prop and remove Rapier physics body + compound bodies
+        for sub_eid in self.compound_body_ids:
+            app.physics.remove_body(sub_eid)
+            if app.ecs.is_alive(sub_eid):
+                app.ecs.destroy_entity(sub_eid)
+        self.compound_body_ids.clear()
+
         if self.ecs_id is not None:
             if hasattr(app, "props") and app.props is not None:
                 app.props.unregister_prop(self.ecs_id)
@@ -240,7 +316,7 @@ class MapEntityNode:
                 app.physics.remove_body(self.ecs_id)
                 self.has_rigid_body = False
 
-        # 3. Destroy ECS entity
+        # 4. Destroy ECS entity
         if self.ecs_id is not None:
             if app.ecs.is_alive(self.ecs_id):
                 app.ecs.destroy_entity(self.ecs_id)
@@ -251,6 +327,7 @@ class MapEntityNode:
         ids: list[int] = []
         if self.ecs_id is not None:
             ids.append(self.ecs_id)
+        ids.extend(self.compound_body_ids)
         for child in self.children:
             ids.extend(child.collect_all_ecs_ids())
         return ids

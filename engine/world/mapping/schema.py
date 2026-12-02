@@ -7,6 +7,7 @@ trigger zones, scripts, compound entity hierarchies, sectors, and maps.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -14,7 +15,24 @@ from typing import Any
 
 VALID_BODY_TYPES = frozenset({"fixed", "dynamic", "kinematic_position", "kinematic_velocity"})
 VALID_PRIMITIVE_SHAPES = frozenset(
-    {"box", "cube", "sphere", "capsule", "cylinder", "cone", "plane", "round_box", "water"}
+    {
+        "box",
+        "cube",
+        "sphere",
+        "capsule",
+        "cylinder",
+        "cone",
+        "plane",
+        "round_box",
+        "water",
+        "ramp",
+        "wedge",
+        "stairs",
+        "pyramid",
+        "prism",
+        "arch",
+        "pipe",
+    }
 )
 VALID_STREAMING_MODES = frozenset({"monolithic", "linear_triggers", "spatial_grid"})
 
@@ -76,6 +94,8 @@ class VisualDef:
 
     def __post_init__(self) -> None:
         shape_norm = self.shape.lower()
+        if shape_norm == "wedge":
+            shape_norm = "ramp"
         if shape_norm not in VALID_PRIMITIVE_SHAPES and self.mesh_path is None:
             raise ValueError(f"Unknown visual shape '{self.shape}'. Expected one of {sorted(VALID_PRIMITIVE_SHAPES)}")
         object.__setattr__(self, "shape", shape_norm)
@@ -127,6 +147,53 @@ class VisualDef:
 
 
 @dataclass(slots=True)
+class SubColliderDef:
+    """A single sub-collider within a compound collision hierarchy."""
+
+    shape: str = "box"
+    offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    rotation: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
+    dimensions: tuple[float, ...] = (0.5, 0.5, 0.5)
+    friction: float = 0.8
+    restitution: float = 0.0
+
+    def __post_init__(self) -> None:
+        shape_norm = self.shape.lower()
+        if shape_norm not in VALID_PRIMITIVE_SHAPES:
+            raise ValueError(f"Unknown sub-collider shape '{self.shape}'.")
+        object.__setattr__(self, "shape", shape_norm)
+        object.__setattr__(self, "offset", _to_tuple_floats(self.offset, 3, "offset"))
+        object.__setattr__(self, "rotation", _to_tuple_floats(self.rotation, 4, "rotation"))
+        dim_floats = tuple(float(x) for x in self.dimensions)
+        if not dim_floats or any(x < 0.0 for x in dim_floats):
+            raise ValueError(f"Sub-collider dimensions must be non-empty non-negative: {dim_floats}")
+        object.__setattr__(self, "dimensions", dim_floats)
+        object.__setattr__(self, "friction", float(self.friction))
+        object.__setattr__(self, "restitution", float(self.restitution))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "shape": self.shape,
+            "offset": list(self.offset),
+            "rotation": list(self.rotation),
+            "dimensions": list(self.dimensions),
+            "friction": self.friction,
+            "restitution": self.restitution,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> SubColliderDef:
+        return cls(
+            shape=data.get("shape", "box"),
+            offset=data.get("offset", (0.0, 0.0, 0.0)),
+            rotation=data.get("rotation", (0.0, 0.0, 0.0, 1.0)),
+            dimensions=data.get("dimensions", (0.5, 0.5, 0.5)),
+            friction=data.get("friction", 0.8),
+            restitution=data.get("restitution", 0.0),
+        )
+
+
+@dataclass(slots=True)
 class CollisionDef:
     """Rapier3D physics collider descriptor."""
 
@@ -138,6 +205,7 @@ class CollisionDef:
     restitution: float = 0.0
     density: float | None = None
     is_sensor: bool = False
+    compound: list[SubColliderDef] | None = None
 
     def __post_init__(self) -> None:
         body_norm = self.body_type.lower()
@@ -176,10 +244,14 @@ class CollisionDef:
         }
         if self.density is not None:
             d["density"] = self.density
+        if self.compound is not None:
+            d["compound"] = [c.to_dict() for c in self.compound]
         return d
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> CollisionDef:
+        raw_compound = data.get("compound")
+        compound = [SubColliderDef.from_dict(c) for c in raw_compound] if raw_compound is not None else None
         return cls(
             enabled=data.get("enabled", True),
             body_type=data.get("body_type", "fixed"),
@@ -189,6 +261,7 @@ class CollisionDef:
             restitution=data.get("restitution", 0.0),
             density=data.get("density"),
             is_sensor=data.get("is_sensor", False),
+            compound=compound,
         )
 
 
@@ -525,7 +598,61 @@ class EntityDef:
         if self.visual is not None and self.visual.shape in VALID_PRIMITIVE_SHAPES:
             sx, sy, sz = self.transform.scale
             v_shape = self.visual.shape.lower()
-            if v_shape in ("box", "cube"):
+            if v_shape in ("ramp", "wedge", "stairs"):
+                slope_len = math.sqrt(sy * sy + sz * sz)
+                theta = math.atan2(sy, sz)
+                half_t = min(0.12, 0.25 * sy)
+                qx = math.sin(0.5 * theta)
+                qw = math.cos(0.5 * theta)
+                # Shift along local -Y so the sloped box top surface is flush with the ramp slope
+                off_y = -half_t * math.cos(theta)
+                off_z = -half_t * math.sin(theta)
+                return CollisionDef(
+                    enabled=True,
+                    body_type="fixed",
+                    shape="box",
+                    dimensions=(sx * 0.5, half_t, slope_len * 0.5),
+                    compound=[
+                        SubColliderDef(
+                            shape="box",
+                            offset=(0.0, off_y, off_z),
+                            rotation=(qx, 0.0, 0.0, qw),
+                            dimensions=(sx * 0.5, half_t, slope_len * 0.5),
+                        )
+                    ],
+                )
+            elif v_shape == "arch":
+                return CollisionDef(
+                    enabled=True,
+                    body_type="fixed",
+                    shape="box",
+                    dimensions=(sx * 0.5, sy * 0.5, sz * 0.5),
+                    compound=[
+                        SubColliderDef(
+                            shape="box",
+                            offset=(-0.4 * sx, -0.25 * sy, 0.0),
+                            dimensions=(0.1 * sx, 0.25 * sy, 0.5 * sz),
+                        ),
+                        SubColliderDef(
+                            shape="box",
+                            offset=(0.4 * sx, -0.25 * sy, 0.0),
+                            dimensions=(0.1 * sx, 0.25 * sy, 0.5 * sz),
+                        ),
+                        SubColliderDef(
+                            shape="box",
+                            offset=(0.0, 0.375 * sy, 0.0),
+                            dimensions=(0.5 * sx, 0.125 * sy, 0.5 * sz),
+                        ),
+                    ],
+                )
+            elif v_shape in ("prism", "pipe"):
+                return CollisionDef(
+                    enabled=True,
+                    body_type="fixed",
+                    shape="cylinder",
+                    dimensions=(sy * 0.5, sx * 0.5),
+                )
+            elif v_shape in ("box", "cube"):
                 dim = (sx * 0.5, sy * 0.5, sz * 0.5)
             elif v_shape == "sphere":
                 dim = (0.5 * max(sx, sy, sz),)
@@ -543,7 +670,7 @@ class EntityDef:
             return CollisionDef(
                 enabled=True,
                 body_type="fixed",
-                shape="box" if v_shape in ("box", "cube") else v_shape,
+                shape="box" if v_shape in ("box", "cube", "pyramid") else v_shape,
                 dimensions=dim,
             )
         return None

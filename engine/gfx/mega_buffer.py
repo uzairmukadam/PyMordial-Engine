@@ -57,6 +57,13 @@ class MegaBuffer:
         self._add_capsule_primitive()
         self._add_cylinder_primitive()
         self._add_cone_primitive()
+        # Architectural procedural brushes
+        self._add_ramp_primitive()
+        self._add_stairs_primitive()
+        self._add_pyramid_primitive()
+        self._add_prism_primitive()
+        self._add_arch_primitive()
+        self._add_pipe_primitive()
         self._bake_buffers()
 
     def _add_mesh(
@@ -735,6 +742,311 @@ class MegaBuffer:
 
         verts = np.array(verts_list, dtype=np.float32).reshape(-1, 12)
         self._add_mesh("cone", verts, np.array(indices, dtype=np.uint32))
+
+    # ---------------- Architectural Brush Primitives ----------------
+
+    @staticmethod
+    def _compute_quad_tangent(
+        p0: tuple[float, float, float],
+        p1: tuple[float, float, float],
+        p2: tuple[float, float, float],
+        uv0: tuple[float, float],
+        uv1: tuple[float, float],
+        uv2: tuple[float, float],
+    ) -> tuple[float, float, float]:
+        """Computes normalized tangent vector for a face from 3 vertices and UVs."""
+        e1x, e1y, e1z = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+        e2x, e2y, e2z = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+        du1, dv1 = uv1[0] - uv0[0], uv1[1] - uv0[1]
+        du2, dv2 = uv2[0] - uv0[0], uv2[1] - uv0[1]
+        det = du1 * dv2 - du2 * dv1
+        if abs(det) < 1e-8:
+            return (1.0, 0.0, 0.0)
+        inv = 1.0 / det
+        tx = (dv2 * e1x - dv1 * e2x) * inv
+        ty = (dv2 * e1y - dv1 * e2y) * inv
+        tz = (dv2 * e1z - dv1 * e2z) * inv
+        length = math.sqrt(tx * tx + ty * ty + tz * tz)
+        if length < 1e-8:
+            return (1.0, 0.0, 0.0)
+        return (tx / length, ty / length, tz / length)
+
+    def _emit_quad(
+        self,
+        verts_list: list[float],
+        indices: list[int],
+        p0: tuple[float, float, float],
+        p1: tuple[float, float, float],
+        p2: tuple[float, float, float],
+        p3: tuple[float, float, float],
+        n: tuple[float, float, float],
+        uv0: tuple[float, float] = (0.0, 0.0),
+        uv1: tuple[float, float] = (1.0, 0.0),
+        uv2: tuple[float, float] = (1.0, 1.0),
+        uv3: tuple[float, float] = (0.0, 1.0),
+    ) -> None:
+        """Emits a CCW quad (p0, p1, p2, p3) with flat normal and tangent."""
+        t = self._compute_quad_tangent(p0, p1, p2, uv0, uv1, uv2)
+        base = len(verts_list) // 12
+        for p, uv in ((p0, uv0), (p1, uv1), (p2, uv2), (p3, uv3)):
+            verts_list.extend([p[0], p[1], p[2], n[0], n[1], n[2], uv[0], uv[1], t[0], t[1], t[2], 1.0])
+        indices.extend([base, base + 1, base + 2, base, base + 2, base + 3])
+
+    def _emit_tri(
+        self,
+        verts_list: list[float],
+        indices: list[int],
+        p0: tuple[float, float, float],
+        p1: tuple[float, float, float],
+        p2: tuple[float, float, float],
+        n: tuple[float, float, float],
+        uv0: tuple[float, float] = (0.0, 0.0),
+        uv1: tuple[float, float] = (1.0, 0.0),
+        uv2: tuple[float, float] = (0.5, 1.0),
+    ) -> None:
+        """Emits a CCW triangle (p0, p1, p2) with flat normal and tangent."""
+        t = self._compute_quad_tangent(p0, p1, p2, uv0, uv1, uv2)
+        base = len(verts_list) // 12
+        for p, uv in ((p0, uv0), (p1, uv1), (p2, uv2)):
+            verts_list.extend([p[0], p[1], p[2], n[0], n[1], n[2], uv[0], uv[1], t[0], t[1], t[2], 1.0])
+        indices.extend([base, base + 1, base + 2])
+
+    def _add_ramp_primitive(self) -> None:
+        """Generates a unit wedge/ramp rising from +Z (y=-0.5) to -Z (y=+0.5)."""
+        verts_list: list[float] = []
+        indices: list[int] = []
+        s = math.sqrt(0.5)
+
+        # Sloped top face: (+Z, -Y) -> (-Z, +Y)
+        self._emit_quad(
+            verts_list, indices,
+            (-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5),
+            (0.0, s, s),
+        )
+        # Back vertical face (Z = -0.5)
+        self._emit_quad(
+            verts_list, indices,
+            (0.5, -0.5, -0.5), (-0.5, -0.5, -0.5), (-0.5, 0.5, -0.5), (0.5, 0.5, -0.5),
+            (0.0, 0.0, -1.0),
+        )
+        # Bottom face (Y = -0.5)
+        self._emit_quad(
+            verts_list, indices,
+            (-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, -0.5, 0.5), (-0.5, -0.5, 0.5),
+            (0.0, -1.0, 0.0),
+        )
+        # Left triangle (X = -0.5)
+        self._emit_tri(
+            verts_list, indices,
+            (-0.5, -0.5, -0.5), (-0.5, -0.5, 0.5), (-0.5, 0.5, -0.5),
+            (-1.0, 0.0, 0.0), (0.0, 0.0), (1.0, 0.0), (0.0, 1.0),
+        )
+        # Right triangle (X = +0.5)
+        self._emit_tri(
+            verts_list, indices,
+            (0.5, -0.5, 0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5),
+            (1.0, 0.0, 0.0), (0.0, 0.0), (1.0, 0.0), (1.0, 1.0),
+        )
+
+        verts = np.array(verts_list, dtype=np.float32).reshape(-1, 12)
+        self._add_mesh("ramp", verts, np.array(indices, dtype=np.uint32))
+
+    def _add_stairs_primitive(self, steps: int = 8) -> None:
+        """Generates a parametric staircase ascending from +Z (y=-0.5) to -Z (y=+0.5)."""
+        verts_list: list[float] = []
+        indices: list[int] = []
+        step_d = 1.0 / steps
+        step_h = 1.0 / steps
+
+        # Bottom face (Y = -0.5)
+        self._emit_quad(
+            verts_list, indices,
+            (-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, -0.5, 0.5), (-0.5, -0.5, 0.5),
+            (0.0, -1.0, 0.0),
+        )
+        # Back face (Z = -0.5)
+        self._emit_quad(
+            verts_list, indices,
+            (0.5, -0.5, -0.5), (-0.5, -0.5, -0.5), (-0.5, 0.5, -0.5), (0.5, 0.5, -0.5),
+            (0.0, 0.0, -1.0),
+        )
+
+        for i in range(steps):
+            z_front = 0.5 - i * step_d
+            z_back = 0.5 - (i + 1) * step_d
+            y_bot = -0.5 + i * step_h
+            y_top = -0.5 + (i + 1) * step_h
+
+            # Riser (+Z face)
+            self._emit_quad(
+                verts_list, indices,
+                (-0.5, y_bot, z_front), (0.5, y_bot, z_front),
+                (0.5, y_top, z_front), (-0.5, y_top, z_front),
+                (0.0, 0.0, 1.0),
+                (0.0, 0.0), (1.0, 0.0), (1.0, step_h), (0.0, step_h),
+            )
+            # Tread (+Y face)
+            self._emit_quad(
+                verts_list, indices,
+                (-0.5, y_top, z_front), (0.5, y_top, z_front),
+                (0.5, y_top, z_back), (-0.5, y_top, z_back),
+                (0.0, 1.0, 0.0),
+                (0.0, 0.0), (1.0, 0.0), (1.0, step_d), (0.0, step_d),
+            )
+            # Left side column (-X)
+            self._emit_quad(
+                verts_list, indices,
+                (-0.5, -0.5, z_back), (-0.5, -0.5, z_front),
+                (-0.5, y_top, z_front), (-0.5, y_top, z_back),
+                (-1.0, 0.0, 0.0),
+            )
+            # Right side column (+X)
+            self._emit_quad(
+                verts_list, indices,
+                (0.5, -0.5, z_front), (0.5, -0.5, z_back),
+                (0.5, y_top, z_back), (0.5, y_top, z_front),
+                (1.0, 0.0, 0.0),
+            )
+
+        verts = np.array(verts_list, dtype=np.float32).reshape(-1, 12)
+        self._add_mesh("stairs", verts, np.array(indices, dtype=np.uint32))
+
+    def _add_pyramid_primitive(self) -> None:
+        """Generates a unit 4-sided pyramid centered at the origin."""
+        verts_list: list[float] = []
+        indices: list[int] = []
+        apex = (0.0, 0.5, 0.0)
+        fl = (-0.5, -0.5, 0.5)
+        fr = (0.5, -0.5, 0.5)
+        br = (0.5, -0.5, -0.5)
+        bl = (-0.5, -0.5, -0.5)
+
+        # Base (Y = -0.5)
+        self._emit_quad(verts_list, indices, bl, br, fr, fl, (0.0, -1.0, 0.0))
+
+        # 4 triangular sides
+        inv_len = 1.0 / math.sqrt(1.0 + 0.25)
+        ny = 0.5 * inv_len
+        ns = 1.0 * inv_len
+
+        self._emit_tri(verts_list, indices, fl, fr, apex, (0.0, ny, ns))
+        self._emit_tri(verts_list, indices, fr, br, apex, (ns, ny, 0.0))
+        self._emit_tri(verts_list, indices, br, bl, apex, (0.0, ny, -ns))
+        self._emit_tri(verts_list, indices, bl, fl, apex, (-ns, ny, 0.0))
+
+        verts = np.array(verts_list, dtype=np.float32).reshape(-1, 12)
+        self._add_mesh("pyramid", verts, np.array(indices, dtype=np.uint32))
+
+    def _add_prism_primitive(self, sides: int = 6) -> None:
+        """Generates a unit regular N-sided prism (default hexagonal) along Y."""
+        verts_list: list[float] = []
+        indices: list[int] = []
+        radius = 0.5
+
+        for i in range(sides):
+            t0 = i * 2.0 * math.pi / sides
+            t1 = (i + 1) * 2.0 * math.pi / sides
+            x0, z0 = radius * math.cos(t0), radius * math.sin(t0)
+            x1, z1 = radius * math.cos(t1), radius * math.sin(t1)
+            tm = 0.5 * (t0 + t1)
+            nx, nz = math.cos(tm), math.sin(tm)
+
+            # Side face
+            self._emit_quad(
+                verts_list, indices,
+                (x1, -0.5, z1), (x0, -0.5, z0), (x0, 0.5, z0), (x1, 0.5, z1),
+                (nx, 0.0, nz),
+            )
+            # Top cap triangle
+            self._emit_tri(
+                verts_list, indices,
+                (0.0, 0.5, 0.0), (x1, 0.5, z1), (x0, 0.5, z0),
+                (0.0, 1.0, 0.0), (0.5, 0.5), (0.5 + x1, 0.5 + z1), (0.5 + x0, 0.5 + z0),
+            )
+            # Bottom cap triangle
+            self._emit_tri(
+                verts_list, indices,
+                (0.0, -0.5, 0.0), (x0, -0.5, z0), (x1, -0.5, z1),
+                (0.0, -1.0, 0.0), (0.5, 0.5), (0.5 + x0, 0.5 + z0), (0.5 + x1, 0.5 + z1),
+            )
+
+        verts = np.array(verts_list, dtype=np.float32).reshape(-1, 12)
+        self._add_mesh("prism", verts, np.array(indices, dtype=np.uint32))
+
+    def _add_arch_primitive(self, segments: int = 12) -> None:
+        """Generates a unit architectural archway spanning X in [-0.5, 0.5], Y in [-0.5, 0.5], Z in [-0.5, 0.5]."""
+        verts_list: list[float] = []
+        indices: list[int] = []
+        r_in = 0.3
+        r_out = 0.5
+
+        def _add_box_section(x0: float, x1: float, y0: float, y1: float) -> None:
+            # Front (+Z), Back (-Z), Left (-X), Right (+X), Bottom (-Y)
+            self._emit_quad(verts_list, indices, (x0, y0, 0.5), (x1, y0, 0.5), (x1, y1, 0.5), (x0, y1, 0.5), (0, 0, 1))
+            self._emit_quad(verts_list, indices, (x1, y0, -0.5), (x0, y0, -0.5), (x0, y1, -0.5), (x1, y1, -0.5), (0, 0, -1))
+            self._emit_quad(verts_list, indices, (x0, y0, -0.5), (x0, y0, 0.5), (x0, y1, 0.5), (x0, y1, -0.5), (-1, 0, 0))
+            self._emit_quad(verts_list, indices, (x1, y0, 0.5), (x1, y0, -0.5), (x1, y1, -0.5), (x1, y1, 0.5), (1, 0, 0))
+            self._emit_quad(verts_list, indices, (x0, y0, -0.5), (x1, y0, -0.5), (x1, y0, 0.5), (x0, y0, 0.5), (0, -1, 0))
+
+        # Left & right pillars (y from -0.5 to 0.0)
+        _add_box_section(-r_out, -r_in, -0.5, 0.0)
+        _add_box_section(r_in, r_out, -0.5, 0.0)
+
+        # Semicircular arch ring (y >= 0.0, center at (0, 0))
+        for i in range(segments):
+            a0 = i * math.pi / segments
+            a1 = (i + 1) * math.pi / segments
+            c0, s0 = math.cos(a0), math.sin(a0)
+            c1, s1 = math.cos(a1), math.sin(a1)
+            am = 0.5 * (a0 + a1)
+            cm, sm = math.cos(am), math.sin(am)
+
+            ix0, iy0 = r_in * c0, r_in * s0
+            ix1, iy1 = r_in * c1, r_in * s1
+            ox0, oy0 = r_out * c0, r_out * s0
+            ox1, oy1 = r_out * c1, r_out * s1
+
+            # Front (+Z)
+            self._emit_quad(verts_list, indices, (ix1, iy1, 0.5), (ix0, iy0, 0.5), (ox0, oy0, 0.5), (ox1, oy1, 0.5), (0, 0, 1))
+            # Back (-Z)
+            self._emit_quad(verts_list, indices, (ix0, iy0, -0.5), (ix1, iy1, -0.5), (ox1, oy1, -0.5), (ox0, oy0, -0.5), (0, 0, -1))
+            # Outer rim
+            self._emit_quad(verts_list, indices, (ox0, oy0, 0.5), (ox0, oy0, -0.5), (ox1, oy1, -0.5), (ox1, oy1, 0.5), (cm, sm, 0))
+            # Inner soffit
+            self._emit_quad(verts_list, indices, (ix1, iy1, 0.5), (ix1, iy1, -0.5), (ix0, iy0, -0.5), (ix0, iy0, 0.5), (-cm, -sm, 0))
+
+        verts = np.array(verts_list, dtype=np.float32).reshape(-1, 12)
+        self._add_mesh("arch", verts, np.array(indices, dtype=np.uint32))
+
+    def _add_pipe_primitive(self, sectors: int = 16, r_in: float = 0.36, r_out: float = 0.5) -> None:
+        """Generates a unit hollow pipe/conduit along Y."""
+        verts_list: list[float] = []
+        indices: list[int] = []
+
+        for i in range(sectors):
+            t0 = i * 2.0 * math.pi / sectors
+            t1 = (i + 1) * 2.0 * math.pi / sectors
+            c0, s0 = math.cos(t0), math.sin(t0)
+            c1, s1 = math.cos(t1), math.sin(t1)
+            tm = 0.5 * (t0 + t1)
+            cm, sm = math.cos(tm), math.sin(tm)
+
+            ox0, oz0 = r_out * c0, r_out * s0
+            ox1, oz1 = r_out * c1, r_out * s1
+            ix0, iz0 = r_in * c0, r_in * s0
+            ix1, iz1 = r_in * c1, r_in * s1
+
+            # Outer wall
+            self._emit_quad(verts_list, indices, (ox1, -0.5, oz1), (ox0, -0.5, oz0), (ox0, 0.5, oz0), (ox1, 0.5, oz1), (cm, 0.0, sm))
+            # Inner wall
+            self._emit_quad(verts_list, indices, (ix0, -0.5, iz0), (ix1, -0.5, iz1), (ix1, 0.5, iz1), (ix0, 0.5, iz0), (-cm, 0.0, -sm))
+            # Top ring
+            self._emit_quad(verts_list, indices, (ox1, 0.5, oz1), (ox0, 0.5, oz0), (ix0, 0.5, iz0), (ix1, 0.5, iz1), (0.0, 1.0, 0.0))
+            # Bottom ring
+            self._emit_quad(verts_list, indices, (ox0, -0.5, oz0), (ox1, -0.5, oz1), (ix1, -0.5, iz1), (ix0, -0.5, iz0), (0.0, -1.0, 0.0))
+
+        verts = np.array(verts_list, dtype=np.float32).reshape(-1, 12)
+        self._add_mesh("pipe", verts, np.array(indices, dtype=np.uint32))
 
     def destroy(self) -> None:
         if self.vbo:
