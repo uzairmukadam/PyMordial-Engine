@@ -17,6 +17,7 @@ Pick the row that matches what you are doing.
 | **Benchmark graphics** (frame/pass timings) | [guides/BENCHMARKING.md](./guides/BENCHMARKING.md) |
 | Look up **what a subsystem does** | [reference/ENGINE_FEATURES.md](./reference/ENGINE_FEATURES.md) |
 | Understand **how the engine is wired** | [reference/ARCHITECTURE.md](./reference/ARCHITECTURE.md) |
+| Understand **the lean Core architecture** | [reference/CORE_ARCHITECTURE.md](./reference/CORE_ARCHITECTURE.md) |
 | **Run or write tests** | [reference/TESTING.md](./reference/TESTING.md) |
 | **Have an AI agent** work on this repo | [reference/LLM_INSTRUCTIONS.md](./reference/LLM_INSTRUCTIONS.md) |
 | See **what is planned next** | [roadmap/](./roadmap/) |

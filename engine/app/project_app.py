@@ -54,7 +54,6 @@ class ProjectApp:
         "engine_loop",
         "world_builder",
         "map_manager",
-        "props",
         "is_running",
         "system_monitor",
         "engine_tweaks",
