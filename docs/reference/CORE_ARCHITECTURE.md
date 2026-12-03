@@ -498,10 +498,72 @@ Extension points:
 
 ## 13. Deferred Core Renderer Capabilities (Stage D)
 
-The following capabilities fundamentally affect Core renderer concerns (internal render resolution, output resolution, G-buffer sizing, temporal history, motion vectors, post processing, SSRT resolution, render-target lifecycle). They are **Core renderer capabilities deferred to Stage D**, not Module candidates:
+The following capabilities fundamentally affect Core renderer concerns (internal render resolution, output resolution, G-buffer sizing, temporal history, motion vectors, post processing, SSRT resolution, render-target lifecycle). They are **Core renderer capabilities**, not Module candidates:
 
-- **Temporal upscaling** — reconstructs lower internal render resolution to output resolution using Core motion/depth/history contracts.
-- **Dynamic resolution** — separates output resolution from internal render resolution; adapts internal resolution within bounded limits.
-- **Hardware fallback paths** — cheaper rendering paths for lower-end hardware (SSRT-first preserved; no SSAO/GTAO/SSGI/alternate reflections reintroduced).
+- **Temporal upscaling** (implemented in D1) — reconstructs lower internal render resolution to output resolution using Core motion/depth/history contracts. See `engine.gfx.passes.temporal_upscale_pass.TemporalUpscalePass`.
+- **Dynamic resolution** (implemented in D1) — separates output resolution from internal render resolution; adapts internal resolution within bounded limits. See `engine.gfx.dynamic_resolution.DynamicResolutionController`.
+- **Hardware fallback paths** — cheaper rendering paths for lower-end hardware (SSRT-first preserved; no SSAO/GTAO/SSGI/alternate reflections reintroduced). Deferred to Stage D/E.
 
-These are deferred to Stage D provided the Core ownership/API direction is stable. Stage C does **NOT** require them.
+## 14. Generic Volumetric API (implemented in D1)
+
+Core provides a generic participating-media foundation through `engine.gfx.volumetrics`:
+
+- `VolumetricSettings` — density/extinction, height falloff, anisotropy, ambient, distance.
+- `VolumetricMedium` — a named participating medium contributed by Core or a Module.
+- `VolumetricMediumRegistry` / `get_volumetric_medium_registry()` — public boundary for Modules to register mediums (weather, clouds, smoke, effects) without Core importing them.
+- Core registers the default `pymordial.fog` medium so Core is self-sufficient with zero Modules.
+
+Python performs coarse registration/submission only. Heavy volumetric work remains GPU-side. No per-froxel Python callbacks.
+
+## 15. Realistic Core Benchmark (implemented in D1, corrected in D2)
+
+`scripts/benchmarks/` provides a realistic, reproducible Core benchmark using only public Engine Core APIs:
+
+- `scripts/benchmarks/workloads.py` — deterministic workload generators (`create_ecs_workload`, `create_physics_workload`, `create_render_workload`, `create_lighting_workload`, `create_integrated_core_workload`) and presets (`CORE_LIGHT`, `CORE_MEDIUM`, `CORE_HEAVY`, `CORE_STRESS`).
+- `scripts/benchmarks/cpu_benchmark.py` — corrected benchmark runner with median/mean/p95/p99/max statistics.
+
+### 15.1 Corrected timing semantics (D2)
+
+The D1 benchmark reported a single `submit` figure (~365 ms) that was **not** pure CPU work: it timed the entire `RenderPipeline.render_frame()` call, which includes CPU preparation for every pass (G-buffer, shadows, SSRT, resolve, post) **plus** GPU command submission. The D2 correction separates three conceptually distinct categories and never conflates them:
+
+| Category | What it measures | How |
+|---|---|---|
+| **A. Setup / initialization** | One-time cost: app construction, ECS workload creation, physics body/collider creation, light creation, initial resource upload. Reported once, not per frame. | `measure_setup_cost()` |
+| **B. Steady-state CPU work** | Per-frame CPU-side engine work, split per stage: `ecs_update`, `physics_step`, `physics_sync`, `lighting_prep`, `render_prep`, `submit_cpu`. `submit_cpu` is the CPU preparation + submission-call overhead of `render_frame`, **excluding** forced GPU completion. | `bench_steady_state()` CPU stage timers |
+| **C. GPU work** | Per-pass GPU time harvested from the existing non-blocking `GpuPassProfiler` (timestamp queries in a ring, `frame_lag=3`, never stalls). Regions include G-buffer, Direct radiance, SSRT-GI, AO, Deferred resolve, Volumetrics (inject/integrate/composite), Temporal upscale. | `pipeline.gpu_profiler.results()` |
+| **D. Frame pacing** | Wall-clock frame duration including unavoidable synchronization/presentation. **Never** labelled CPU work. | outer `perf_counter` around `step_frame` |
+
+### 15.2 Workload presets and overrides
+
+`CORE_MEDIUM` is the primary Stage D regression workload. Any `RenderConfig` or `WorkloadConfig` field can be overridden from the CLI with repeatable `--set KEY=VALUE` (types are coerced from the dataclass annotations). `--external-medium` registers a TEST-ONLY external volumetric medium to exercise the registry→GPU path. Corrected baseline and feature-on results are persisted under `build/benchmarks/` (`d2_corrected_baseline.json`, `d2_final_*.json`, `d2_scale_*.json`).
+
+## 15a. CORE_API_VERSION
+
+`engine.CORE_API_VERSION` (currently `1`) is the public Core API compatibility identifier. Modules and Projects may declare the Core API version they were authored against.
+
+- **Import location**: `from engine import CORE_API_VERSION`.
+- **What compatibility means**: a Module/Project authored against `CORE_API_VERSION = N` may rely on the public Core surface (documented in this file) remaining source-compatible for that version.
+- **When it increments**: only for **breaking** changes to the public Core surface (removed/renamed public symbols, changed public signatures, changed public semantics). Additive, backward-compatible changes do **not** increment it.
+
+There is no package manager, resolver, marketplace, or remote registry — this is a minimal in-repo compatibility marker only.
+
+## 16. Public Render Extension API
+
+Core provides the smallest public extension surface for rendering Modules:
+
+- `RenderFeature` / `RenderFeatureRegistry` — module render features register with the pipeline's validated graph (`engine.gfx.render_feature`).
+- `RenderServices` — documented renderer surface exposed to features (ctx, config, frame_context, g_buffer, csm, hdr_fbo, hdr_texture, depth_texture, mega_buffer, texture_atlas, material_registry) (`engine.gfx.render_services`).
+- `claim_texture_unit` / `claim_next_texture_unit` — texture unit reservation with reserved-unit conflict detection.
+- `has_capability` / `require_capability` — GPU capability queries (compute, tessellation, multi_draw_indirect, shader_draw_parameters, float_textures).
+- `engine.gfx.shader_utils.load_shader` / `expand_includes` — shader loading with recursive `#include` expansion; Modules supply shader sources from explicitly provided Module-owned paths (`modules/<id>/shaders/`).
+
+Modules must not reach into `RenderPipeline` internals.
+
+## 17. Material Extension
+
+Core material APIs (`MaterialRegistry`, `MaterialDef`, `DisplacementMode`, `encode_mat_flags`, `decode_mat_flags`) are generic. Future Water/Terrain Modules use these without editing Core enums or G-buffer code for every Module. No unlimited dynamic shader/material complexity is introduced; G-buffer/hot-path performance is preserved.
+
+## 18. Environment / Lighting Extension
+
+`EnvironmentProvider` protocol + `FlatEnvironment` + `create_default_environment()` provide the generic sky/lighting contract. A future Environment Lighting Module contributes through this public API without Engine knowing the Module exists. Engine environment fallback remains generic.
+

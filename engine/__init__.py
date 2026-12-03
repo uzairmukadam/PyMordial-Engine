@@ -33,8 +33,17 @@ from engine.window.window import VSyncMode, WindowMode
 
 __version__ = "0.1.0a1"
 
+#: Public Core API compatibility identifier.
+#:
+#: Modules and Projects may declare the Core API version they were authored
+#: against. ``CORE_API_VERSION`` is incremented only for breaking changes to
+#: the public Core surface (see docs/reference/CORE_ARCHITECTURE.md). Additive,
+#: backward-compatible changes do NOT increment it.
+CORE_API_VERSION = 1
+
 __all__ = [
     "__version__",
+    "CORE_API_VERSION",
     "ProjectApp",
     "ProjectConfig",
     "ProjectModule",

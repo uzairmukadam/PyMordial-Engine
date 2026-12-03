@@ -150,6 +150,7 @@ def load_shader(rel_path: str | Path, visited: set[Path] | None = None) -> str:
 
     lines: list[str] = []
     sdir = get_shader_dir()
+    include_dir = path.parent
 
     for line in raw.splitlines():
         trimmed = line.strip()
@@ -158,13 +159,15 @@ def load_shader(rel_path: str | Path, visited: set[Path] | None = None) -> str:
             end_q = line.rfind('"')
             if start_q != -1 and end_q > start_q:
                 inc_rel = line[start_q + 1 : end_q]
-                # Try direct under shader dir first
+                # 1. Resolve relative to the including file's directory (module-local).
+                inc_path = include_dir / inc_rel
+                # 2. Fall back to the engine shader directory.
                 inc_clean = inc_rel[len("shaders/") :] if inc_rel.startswith("shaders/") else inc_rel
-                inc_path = sdir / inc_clean
+                if not inc_path.is_file():
+                    inc_path = sdir / inc_clean
                 if not inc_path.is_file() and (sdir.parent / inc_rel).is_file():
                     inc_path = sdir.parent / inc_rel
-                inc_text = load_shader(inc_path, visited=visited)
-                lines.append(inc_text)
+                lines.append(load_shader(inc_path, visited=visited))
                 continue
         lines.append(line)
 

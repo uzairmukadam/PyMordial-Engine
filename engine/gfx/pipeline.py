@@ -47,8 +47,10 @@ from engine.gfx.passes.ssrt_reflections_compose_pass import SSRTReflectionsCompo
 from engine.gfx.passes.ssrt_refraction_pass import SSRTRefractionPass
 from engine.gfx.passes.ssrt_transmission_pass import SSRTTransmissionPass
 from engine.gfx.passes.ssrt_refraction_composite_pass import SSRTRefractionCompositePass
+from engine.gfx.passes.temporal_upscale_pass import TemporalUpscalePass
 from engine.gfx.passes.taa_pass import TAAPass
 from engine.gfx.passes.volumetric_fog_pass import VolumetricFogPass
+from engine.gfx.dynamic_resolution import DynamicResolutionController, DynamicResolutionConfig
 from engine.gfx.post_process import PostProcessPipeline
 from engine.gfx.quality_presets import RenderConfig
 from engine.gfx.render_feature import RenderFeature, RenderFeatureRegistry
@@ -116,6 +118,8 @@ class RenderPipeline:
         "volumetric_fog_pass",
         "bloom_pass",
         "exposure_pass",
+        "temporal_upscale_pass",
+        "dynamic_resolution_controller",
         "_prev_vp_mat",
         "_prev_view_mat",
         "_prev_transforms_seeded",
@@ -595,6 +599,37 @@ class RenderPipeline:
         # 8.75. GPU Auto-Exposure (histogram + temporal adaptation)
         self.exposure_pass = ExposurePass(self.ctx)
 
+        # 8.8. Temporal Upscaling (Stage D)
+        # Reconstructs lower internal render resolution to output resolution.
+        render_scale = float(getattr(self.config, "render_scale", 1.0))
+        internal_w = max(1, int(w * render_scale))
+        internal_h = max(1, int(h * render_scale))
+        self.temporal_upscale_pass = TemporalUpscalePass(
+            self.ctx, internal_w, internal_h, w, h
+        )
+
+        # 8.9. Dynamic Resolution Controller (Stage D)
+        # Separates output resolution from internal render resolution; adapts
+        # internal resolution within bounded limits based on measured timing.
+        self.dynamic_resolution_controller = DynamicResolutionController(
+            output_width=w,
+            output_height=h,
+            config=DynamicResolutionConfig(
+                enabled=bool(getattr(self.config, "dynamic_resolution_enabled", False)),
+                min_scale=float(getattr(self.config, "dynamic_resolution_min_scale", 0.5)),
+                max_scale=float(getattr(self.config, "dynamic_resolution_max_scale", 1.0)),
+                target_frame_time_ms=float(
+                    getattr(self.config, "dynamic_resolution_target_frame_time_ms", 16.67)
+                ),
+                hysteresis=float(getattr(self.config, "dynamic_resolution_hysteresis", 0.05)),
+                scale_step=float(getattr(self.config, "dynamic_resolution_scale_step", 0.1)),
+                smooth_frames=int(getattr(self.config, "dynamic_resolution_smooth_frames", 4)),
+                min_frames_between_changes=int(
+                    getattr(self.config, "dynamic_resolution_min_frames_between_changes", 2)
+                ),
+            ),
+        )
+
         # 9. Post-Processing & Tonemapping Pipeline
         self.post_process = PostProcessPipeline(
             self.ctx,
@@ -1016,6 +1051,12 @@ class RenderPipeline:
         self.bloom_pass.resize(width, height)
         self.post_process.resize(width, height)
         self.gpu_profiler.resize(width, height)
+        self.temporal_upscale_pass.resize(
+            max(1, int(width * float(getattr(self.config, "render_scale", 1.0)))),
+            max(1, int(height * float(getattr(self.config, "render_scale", 1.0)))),
+            width,
+            height,
+        )
 
         if gl is not None:
             try:
@@ -1417,6 +1458,32 @@ class RenderPipeline:
         self._sun_v[1] = float(active_sun_dir[1])
         self._sun_v[2] = float(active_sun_dir[2])
         ecs.sync_dynamic_aabbs()
+
+        # ---- Dynamic Resolution Control (Stage D) ----
+        # Consume GPU timing from the previous frame (non-blocking, ring-lagged)
+        # to compute the internal render scale for this frame.
+        gpu_frame_ms = None
+        gpu_results = self.gpu_profiler.results()
+        if gpu_results:
+            # Use total GPU frame time as the control signal
+            gpu_frame_ms = self.gpu_profiler.total_ms()
+
+        # Only let the controller adjust scale when we have meaningful timing.
+        # On the first frame(s) there is no GPU data yet, so keep the current
+        # config.render_scale unchanged.
+        if gpu_frame_ms is not None:
+            new_scale = self.dynamic_resolution_controller.update(
+                frame_time_ms=0.0,  # CPU time not used for control
+                gpu_time_ms=gpu_frame_ms,
+            )
+            current_scale = float(getattr(self.config, "render_scale", 1.0))
+            if abs(new_scale - current_scale) > 1e-4:
+                # Internal resolution changed: resize the temporal upscale pass
+                internal_w = max(1, int(w * new_scale))
+                internal_h = max(1, int(h * new_scale))
+                self.temporal_upscale_pass.resize(internal_w, internal_h, w, h)
+                self.config.render_scale = new_scale
+
         csm_matrices = self.csm.compute_cascade_matrices(
             self._cam_pos,
             self._cam_fwd,
@@ -1918,6 +1985,22 @@ class RenderPipeline:
         if not debug_view_active:
             self.volumetric_fog_pass.execute(ctx)
 
+        # ---- PASS 7.7: Temporal Upscaling (Stage D) ----
+        # Reconstructs lower internal render resolution to output resolution
+        # using Core motion/depth/history contracts. Disabled by default
+        # (native resolution passthrough).
+        temporal_upscale_enabled = bool(
+            getattr(self.config, "temporal_upscale_enabled", False)
+            and not debug_view_active
+        )
+        render_scale = float(getattr(self.config, "render_scale", 1.0))
+        if temporal_upscale_enabled and render_scale < 1.0:
+            ctx.resources["hdr_color"] = self.post_process.hdr_fbo.color_attachments[0]
+            ctx.resources["g_buffer"] = self.g_buffer
+            self.temporal_upscale_pass.execute(ctx)
+            # The upscaled output becomes the HDR color for downstream passes
+            ctx.resources["hdr_color"] = self.temporal_upscale_pass.output_texture
+
         # ---- PASS 7.75: SSRT Refraction Composite (transmissive materials) ----
         # The real consumer of the refraction transport. Runs after Forward+
         # transparency so the transmitted contribution is
@@ -2196,6 +2279,8 @@ class RenderPipeline:
             self.camera_optics_pass.destroy()
         if self.solar_flare_pass is not None:
             self.solar_flare_pass.destroy()
+        if self.temporal_upscale_pass is not None:
+            self.temporal_upscale_pass.destroy()
         if self.motion_blur_pass is not None:
             self.motion_blur_pass.destroy()
         self.bloom_pass.destroy()

@@ -89,6 +89,12 @@ class RenderConfig:
     frustum_cull_enabled: bool = True  # CPU vectorized frustum culling of draw batches
     max_entities: int = 100_000  # GPU entity capacity for SSBOs and culling scratch
 
+    # ---- Internal Render Resolution (Stage D) ----
+    # Fraction of output resolution used for internal rendering (1.0 = native).
+    # Values < 1.0 reduce internal resolution; temporal upscaling reconstructs
+    # to output resolution when temporal_upscale_enabled is True.
+    render_scale: float = 1.0
+
     # Ambient Occlusion — SSRT-AO (shared diffuse visibility)
     ssrt_ao_enabled: bool = True
     ao_intensity: float = 1.0
@@ -307,6 +313,25 @@ class RenderConfig:
     fog_distance: float = 400.0
     fog_ambient: float = 0.35
     fog_debug_mode: int = 0  # 0=Normal, 1=Inscattering Only, 2=Transmittance Only
+
+    # ---- Temporal Upscaling (Stage D) ----
+    # Reconstructs lower internal render resolution to output resolution using
+    # Core motion/depth/history contracts. Disabled by default (native resolution).
+    temporal_upscale_enabled: bool = False
+    temporal_upscale_feedback: float = 0.90
+    temporal_upscale_sharpness: float = 0.5
+    temporal_upscale_min_feedback: float = 0.70
+
+    # ---- Dynamic Resolution (Stage D) ----
+    # Separates output resolution from internal render resolution.
+    dynamic_resolution_enabled: bool = False
+    dynamic_resolution_min_scale: float = 0.5
+    dynamic_resolution_max_scale: float = 1.0
+    dynamic_resolution_target_frame_time_ms: float = 16.67
+    dynamic_resolution_hysteresis: float = 0.05
+    dynamic_resolution_scale_step: float = 0.1
+    dynamic_resolution_smooth_frames: int = 4
+    dynamic_resolution_min_frames_between_changes: int = 2
 
     # Debug Visualization
     debug_gbuffer: int = 0  # 0=Disabled, 1=Albedo, 2=Normals, 3=Material, 4=Depth, 5=ShadowAtlas, 6=ShadowMask, 14=CascadeIndex, 15=CascadeCoverage

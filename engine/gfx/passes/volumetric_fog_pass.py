@@ -28,6 +28,7 @@ except Exception:
     _HAS_GL_BARRIER = False
 
 from engine.gfx.shader_utils import get_shader_dir, load_shader
+from engine.gfx.volumetrics import get_volumetric_medium_registry
 
 SHADER_DIR = get_shader_dir()
 
@@ -178,6 +179,18 @@ class VolumetricFogPass(RenderPass):
         fog_ambient = float(getattr(context.config, "fog_ambient", 0.35))
         debug_mode = int(getattr(context.config, "fog_debug_mode", 0))
 
+        # A registered volumetric medium (default Core fog or a Module-contributed
+        # medium) overrides the config fog fields. This is the public data path:
+        # Modules register a VolumetricMedium via get_volumetric_medium_registry()
+        # and the fog pass consumes it generically without importing the Module.
+        medium = get_volumetric_medium_registry().get_default()
+        if medium is not None and medium.enabled:
+            fog_density = medium.density
+            fog_height_falloff = medium.height_falloff
+            fog_anisotropy = medium.anisotropy
+            fog_ambient = medium.ambient
+            fog_far = medium.distance
+
         # ---- PASS 1: Light & Density Injection ----
         self.scatter_ext_vol.bind_to_image(0, read=False, write=True)
         csm.depth_texture.use(location=1)
@@ -216,7 +229,12 @@ class VolumetricFogPass(RenderPass):
         gx = (self.grid_w + 7) // 8
         gy = (self.grid_h + 7) // 8
         gz = self.grid_d
-        self.inject_prog.run(gx, gy, gz)
+        profiler = getattr(context, "profiler", None)
+        if profiler is not None:
+            with profiler.region("Volumetrics inject"):
+                self.inject_prog.run(gx, gy, gz)
+        else:
+            self.inject_prog.run(gx, gy, gz)
 
         if _HAS_GL_BARRIER:
             try:
@@ -235,7 +253,11 @@ class VolumetricFogPass(RenderPass):
         if self._u_int_grid_size is not None:
             self._u_int_grid_size.value = (self.grid_w, self.grid_h, self.grid_d)
 
-        self.integrate_prog.run(gx, gy, 1)
+        if profiler is not None:
+            with profiler.region("Volumetrics integrate"):
+                self.integrate_prog.run(gx, gy, 1)
+        else:
+            self.integrate_prog.run(gx, gy, 1)
 
         if _HAS_GL_BARRIER:
             try:
@@ -263,7 +285,11 @@ class VolumetricFogPass(RenderPass):
         if self._u_comp_debug is not None:
             self._u_comp_debug.value = debug_mode
 
-        self.composite_vao.render(moderngl.TRIANGLES, vertices=3)
+        if profiler is not None:
+            with profiler.region("Volumetrics composite"):
+                self.composite_vao.render(moderngl.TRIANGLES, vertices=3)
+        else:
+            self.composite_vao.render(moderngl.TRIANGLES, vertices=3)
         self.ctx.disable(moderngl.BLEND)
 
     def destroy(self) -> None:
