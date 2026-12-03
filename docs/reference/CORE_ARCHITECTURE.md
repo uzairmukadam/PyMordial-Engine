@@ -495,3 +495,13 @@ Extension points:
 7. **Environment is generic.** Core provides primitives, not finished atmosphere/sky/cloud implementations.
 8. **Physics is generic.** Core provides bodies/colliders/queries, not character/vehicle/interaction policy.
 9. **Documentation describes reality.** If code and doc disagree, the doc is wrong.
+
+## 13. Deferred Core Renderer Capabilities (Stage D)
+
+The following capabilities fundamentally affect Core renderer concerns (internal render resolution, output resolution, G-buffer sizing, temporal history, motion vectors, post processing, SSRT resolution, render-target lifecycle). They are **Core renderer capabilities deferred to Stage D**, not Module candidates:
+
+- **Temporal upscaling** — reconstructs lower internal render resolution to output resolution using Core motion/depth/history contracts.
+- **Dynamic resolution** — separates output resolution from internal render resolution; adapts internal resolution within bounded limits.
+- **Hardware fallback paths** — cheaper rendering paths for lower-end hardware (SSRT-first preserved; no SSAO/GTAO/SSGI/alternate reflections reintroduced).
+
+These are deferred to Stage D provided the Core ownership/API direction is stable. Stage C does **NOT** require them.
