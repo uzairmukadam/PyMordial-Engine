@@ -7,13 +7,11 @@ triggers and observer position.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from engine.world.mapping.schema import SectorDef, load_sector_file
 from engine.world.mapping.sector import SectorInstance, SectorState
 
 if TYPE_CHECKING:
-    from engine.app.project_app import ProjectApp
     from engine.world.mapping.map_manager import MapManager
 
 

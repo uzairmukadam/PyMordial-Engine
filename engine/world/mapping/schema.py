@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -742,10 +742,6 @@ class EntityDef:
         # Collision
         col_data = data.get("collision")
         collision = CollisionDef.from_dict(col_data) if isinstance(col_data, dict) else None
-
-        # Physics (High-level)
-        phys_data = data.get("physics")
-        physics = PhysicsDef.from_dict(phys_data) if isinstance(phys_data, dict) else None
 
         # Properties
         properties = dict(data.get("properties", {}))

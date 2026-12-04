@@ -111,8 +111,6 @@ class MapEntityNode:
                 ),
             )
 
-        has_trigger = self.entity_def.trigger is not None
-
         # 4. Allocate ECS Entity if visual or collision is active
         # (pure triggers without visual or physics do not need an ECS entity)
         if has_visual or (collision is not None and collision.enabled):

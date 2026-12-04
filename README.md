@@ -38,7 +38,7 @@ Designed to bridge the gap between high-level Python productivity and AAA-grade 
 - **Screen-Space Global Illumination (SSGI)**: Dynamic indirect diffuse bounces gathered from the G-Buffer.
 - **Ray-Marched Global Illumination (RMGI)**: Screen-Space Ray-Marched Global Illumination and Far-Field Probe Cascades for high-quality, multi-scale global illumination with interval raymarching and bilateral/temporal resolve. Runtime-switchable via `GIMode` enum (`OFF`, `IBL`, `SSGI`, `RMGI`).
 - **Clustered Forward+ Local Lighting**: 3D screen frustum cluster binning evaluating hundreds of dynamic point and spot lights simultaneously.
-- **Physical Sky & Atmosphere**: Precomputed Rayleigh and Mie atmospheric scattering with ozone absorption and real-time sun/moon solar cycles.
+- **Physical Sky & Atmosphere**: Generic `EnvironmentProvider` contract with `FlatEnvironment` zero-Module fallback; atmosphere implementations are supplied by future Modules.
 - **Volumetric Fog & Light Shafts**: 3D Froxel grid integration through anisotropic participating media.
 - **Comprehensive Anti-Aliasing Suite**:
   - Temporal Anti-Aliasing (TAA) with Halton subpixel jitter and YCoCg neighborhood color clamping.
@@ -49,13 +49,8 @@ Designed to bridge the gap between high-level Python productivity and AAA-grade 
 
 ### 3. Synchronous Rapier3D Physics (Rust)
 - **Rust Integration**: In-thread simulation stepping with GIL release to multi-threaded Rayon workers.
-- **Authoritative Kinematic Character Motor (`CharacterMotor`)**:
-  - Ground clamping, curb autostepping, and slope limit sliding.
-  - Variable jump cut, air control, jump buffering, and coyote time.
-  - Decoupled 60 Hz fixed-step simulation with interpolation alpha for butter-smooth visual rendering.
 - **Rigid Body Dynamics**: Dynamic, Kinematic, and Fixed bodies with cuboids, spheres, capsules, convex hulls, and triangle meshes.
-- **Raycast Vehicle Physics**: Advanced multi-wheel suspension springs, anti-roll bars, and Pacejka combined tire slip dynamics.
-- **Object Interaction & Throwing**: Pick-and-carry physics grabber with distance damping and velocity impulse release.
+- **Decoupled 60 Hz fixed-step simulation** with interpolation alpha for butter-smooth visual rendering.
 
 ### 4. Native ModernGL 2D UI Subsystem & Responsive Canvas Scaler
 - **Hardware-Accelerated SDF Batch Renderer**: Signed Distance Field (SDF) 2D rendering of antialiased rounded rectangles, gradients, borders, glows, and cached textures in minimal GPU batches.
@@ -98,31 +93,24 @@ PyMordial-Engine/
 â”‚   â”œâ”€â”€ app/                      # Application host, configuration, and ProjectModule protocol
 â”‚   â”œâ”€â”€ assets/                   # Asset cooker, formats (.pm_mesh, .pm_tex), and VFS (.pak)
 â”‚   â”œâ”€â”€ audio/                    # 3D spatialized audio engine and procedural sound synth
-â”‚   â”œâ”€â”€ camera/                   # Virtual cameras (FollowCamera, FreeCamera, OrbitCamera, Optics)
+â”‚   â”œâ”€â”€ camera/                   # Virtual cameras (VirtualCamera, CameraManager)
 â”‚   â”œâ”€â”€ core/                     # Loop, ECS, contiguous memory tables, input, math
 â”‚   â”œâ”€â”€ debug/                    # Central debug suite (F1 Profiler, F2 G-Buffer Visualizer, F3 Tweaks)
 â”‚   â”œâ”€â”€ events/                   # Synchronous event bus and window/input event types
 â”‚   â”œâ”€â”€ gfx/                      # ModernGL 4.5 MDI pipeline, passes, and shader management
 â”‚   â”œâ”€â”€ input/                    # Action mapping, device contexts, haptics, rebinding
 â”‚   â”œâ”€â”€ logging/                  # Thread-safe structured logging with sinks
-â”‚   â”œâ”€â”€ physics/                  # Rapier3D Rust integration, character motor, raycast vehicle
+â”‚   â”œâ”€â”€ physics/                  # Rapier3D Rust integration
 â”‚   â”œâ”€â”€ ui/                       # Native ModernGL 2D SDF UI subsystem & canvas scaler
 â”‚   â””â”€â”€ tools/                    # Packager and distribution bundlers
-â”œâ”€â”€ examples/                     # Progressive standalone API examples and showcases
-â”‚   â”œâ”€â”€ README.md                 # Example list and run instructions
-â”‚   â”œâ”€â”€ 01_shapes_flycam.py       # Built-in shapes, PBR values, and free camera
-â”‚   â”œâ”€â”€ 02_physics_player.py     # Rapier bodies and controllable capsule player
-â”‚   â”œâ”€â”€ 03_water_lighting_lab.py # Water, skylight, local lighting, and GI
-â”‚   â””â”€â”€ ...                       # Platformer, menu flow, and graphics benchmark
-â”œâ”€â”€ projects/                     # Standalone game projects directory (git-ignored for user games)
-â”‚   â””â”€â”€ shotgun_beat_the_speed/   # Example arcade muscle racer project
+â”œâ”€â”€ modules/                      # Empty ownership boundary for future game modules
+â”œâ”€â”€ projects/                     # Empty ownership boundary for future game projects (git-ignored)
 â”œâ”€â”€ shaders/                      # Consolidated GLSL 4.5 core shaders
 â”œâ”€â”€ tests/                        # Unit, integration, and regression test suite
 â””â”€â”€ docs/                         # Specifications, guides, and LLM coding instructions
-    â”œâ”€â”€ DEVELOPER_GUIDE.md        # Architecture overview and developer workflows
-    â”œâ”€â”€ ENGINE_FEATURES.md        # Technical subsystem specification
-    â”œâ”€â”€ LLM_INSTRUCTIONS.md       # AI agent pair programming rules and constraints
-    â””â”€â”€ UI_AND_STATE_MANAGEMENT.md # UI system, widgets, and state machine guide
+    â”œâ”€â”€ guides/                     # Task-oriented: how to build things
+    â”œâ”€â”€ reference/                  # Lookup-oriented: how things work
+    â””â”€â”€ roadmap/                    # Future-oriented: what is not built yet
 ```
 
 ---
@@ -162,17 +150,7 @@ pip install -e .[dev]
 
 ## Examples
 
-The six standalone samples cover built-in shapes and flycam, physics and a
-character capsule, a connected water-and-lighting lab, a data-driven platformer,
-a menu flow, and a graphics benchmark. Mouse look is captured automatically
-during gameplay. See [examples/README.md](examples/README.md) for controls and
-launch options.
-For example:
-
-```bash
-python examples/01_shapes_flycam.py
-python examples/03_water_lighting_lab.py --headless --frames 30
-```
+Examples are not shipped in the Core SDK. The `examples/` directory is intentionally empty until the later Project workflow stage. Future standalone samples will live under `examples/`.
 
 ---
 
@@ -289,12 +267,6 @@ PyMordial includes automated unit, integration, and regression tests:
 ```bash
 # Run all tests
 python -m pytest tests/
-
-# Run UI subsystem tests
-python -m pytest tests/test_ui_subsystem.py
-
-# Run headless 60-frame verification
-python -m pytest tests/test_examples.py
 ```
 
 ---

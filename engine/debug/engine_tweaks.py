@@ -164,9 +164,6 @@ class EngineTweaks:
         "spot_lights_enabled",
         "spot_shadows_enabled",
         "spot_shadow_resolution",
-        "spot_light_radius",
-        "spot_cone_angle",
-        "spot_shadow_bias",
         "pom_enabled",
         "pom_min_samples",
         "pom_max_samples",
@@ -383,9 +380,6 @@ class EngineTweaks:
         self.spot_lights_enabled = True
         self.spot_shadows_enabled = True
         self.spot_shadow_resolution = 2048
-        self.spot_light_radius = 35.0
-        self.spot_cone_angle = 32.0
-        self.spot_shadow_bias = 0.0015
 
         # Froxel Volumetric Fog & Atmospheric Light Scattering
         self.volumetric_fog_enabled = True
@@ -681,13 +675,9 @@ class EngineTweaks:
             p_cfg.fxaa_subpixel = float(self.fxaa_subpixel)
             p_cfg.fxaa_edge_threshold = float(self.fxaa_edge_threshold)
             p_cfg.smaa_threshold = float(self.smaa_threshold)
-            p_cfg.clustered_lights_enabled = bool(self.point_lights_enabled)
             p_cfg.spot_lights_enabled = bool(self.spot_lights_enabled)
             p_cfg.spot_shadows_enabled = bool(self.spot_shadows_enabled)
             p_cfg.spot_shadow_resolution = int(self.spot_shadow_resolution)
-            p_cfg.spot_light_radius = float(self.spot_light_radius)
-            p_cfg.spot_cone_angle = float(self.spot_cone_angle)
-            p_cfg.spot_shadow_bias = float(self.spot_shadow_bias)
 
             # 5. Shadows & CSM
             p_cfg.shadow_bias = float(self.shadow_bias)
@@ -941,8 +931,6 @@ class EngineTweaks:
                 continue
             if hasattr(cfg, prop):
                 setattr(self, prop, getattr(cfg, prop))
-        if hasattr(cfg, "clustered_lights_enabled"):
-            self.point_lights_enabled = bool(cfg.clustered_lights_enabled)
         if hasattr(cfg, "spot_lights_enabled"):
             self.spot_lights_enabled = bool(cfg.spot_lights_enabled)
         if hasattr(cfg, "spot_shadows_enabled"):
@@ -1076,13 +1064,9 @@ class EngineTweaks:
             "fxaa_edge_threshold": float(self.fxaa_edge_threshold),
             "smaa_threshold": float(self.smaa_threshold),
             "aa_mode": str(getattr(self, "aa_mode", "OFF")),
-            "point_lights_enabled": bool(self.point_lights_enabled),
             "spot_lights_enabled": bool(self.spot_lights_enabled),
             "spot_shadows_enabled": bool(self.spot_shadows_enabled),
             "spot_shadow_resolution": int(self.spot_shadow_resolution),
-            "spot_light_radius": float(self.spot_light_radius),
-            "spot_cone_angle": float(self.spot_cone_angle),
-            "spot_shadow_bias": float(self.spot_shadow_bias),
             "shadow_bias": float(self.shadow_bias),
             "shadow_normal_bias": float(self.shadow_normal_bias),
             "shadow_distance": float(self.shadow_distance),

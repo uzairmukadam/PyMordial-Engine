@@ -33,7 +33,6 @@ class ProjectConfig:
     # deterministically regardless of caller CWD. None when no project root
     # has been declared (engine-only or ad-hoc usage).
     project_root: Path | str | None = None
-    custom_settings: dict[str, object] = field(default_factory=dict)
     # Optional path for user-saved settings. When set, the debug menu offers a
     # "Save Settings" action that writes the live graphics configuration to this
     # INI file. Projects that do not want user-editable settings leave it None.

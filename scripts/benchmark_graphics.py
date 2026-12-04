@@ -23,14 +23,12 @@ import argparse
 import json
 import math
 import platform
-import statistics
 import subprocess
 import sys
 import time
-from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import numpy as np
 

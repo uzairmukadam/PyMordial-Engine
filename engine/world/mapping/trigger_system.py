@@ -6,8 +6,7 @@ trigger volumes, sensor zones, and stream portals.
 
 from __future__ import annotations
 
-import math
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from engine.world.mapping.schema import TriggerActionDef, TriggerDef
 

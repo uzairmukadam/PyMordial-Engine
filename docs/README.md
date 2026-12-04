@@ -86,4 +86,3 @@ These keep the tree from decaying back into a junk drawer.
 |---|---|
 | [`../README.md`](../README.md) | Project overview, install, quick start |
 | [`../AGENTS.md`](../AGENTS.md) | Condensed rules for AI pair programming |
-| [`../examples/README.md`](../examples/README.md) | The seven runnable examples and their controls |

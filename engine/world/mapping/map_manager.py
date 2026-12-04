@@ -6,7 +6,6 @@ director into PyMordial's ProjectApp runtime.
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -15,7 +14,6 @@ from engine.world.mapping.schema import (
     MapDef,
     SectorDef,
     load_map_file,
-    load_sector_file,
 )
 from engine.world.mapping.script_runner import ScriptRunner
 from engine.world.mapping.sector import SectorInstance
