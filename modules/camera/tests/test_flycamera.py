@@ -201,18 +201,49 @@ def test_flycamera_space_lctrl_vertical(camera: VirtualCamera, app: _FakeApp) ->
 
 
 def test_flycamera_mouse_yaw(camera: VirtualCamera, app: _FakeApp) -> None:
-    """Mouse yaw changes the camera's forward direction."""
+    """Mouse yaw changes the camera's forward direction (right -> look right)."""
     cam = FlyCamera()
-    cam.config = FlyCameraConfig(speed=0.0, sensitivity=0.5)
+    cam.config = FlyCameraConfig(speed=0.0, sensitivity=0.002)
     cam.on_attach(app)
+    app.input_manager.is_mouse_grabbed = True
 
     start_fwd = camera.get_forward_vector().copy()
-    _mouse_motion(100, 0, app.input_manager)
+    _mouse_motion(50, 0, app.input_manager)
     cam.on_update(app, 0.016)
 
     new_fwd = camera.get_forward_vector()
-    # Positive yaw (mouse right) rotates forward toward +X.
+    # Moving the mouse right rotates the view right (forward toward +X).
     assert new_fwd[0] > start_fwd[0]
+    cam.on_detach(app)
+
+
+def test_flycamera_mouse_pitch(camera: VirtualCamera, app: _FakeApp) -> None:
+    """Mouse up looks up, mouse down looks down."""
+    cam = FlyCamera()
+    cam.config = FlyCameraConfig(speed=0.0, sensitivity=0.002)
+    cam.on_attach(app)
+    app.input_manager.is_mouse_grabbed = True
+
+    start_fwd = camera.get_forward_vector().copy()
+    # Screen-space up is negative rel_y.
+    _mouse_motion(0, -50, app.input_manager)
+    cam.on_update(app, 0.016)
+    assert camera.get_forward_vector()[1] > start_fwd[1]
+    cam.on_detach(app)
+
+
+def test_flycamera_mouse_ignored_when_not_captured(camera: VirtualCamera, app: _FakeApp) -> None:
+    """Mouse motion must not rotate the camera while the mouse is not captured."""
+    cam = FlyCamera()
+    cam.config = FlyCameraConfig(speed=0.0, sensitivity=0.5)
+    cam.on_attach(app)
+    app.input_manager.is_mouse_grabbed = False
+
+    start_fwd = camera.get_forward_vector().copy()
+    _mouse_motion(100, 100, app.input_manager)
+    cam.on_update(app, 0.016)
+
+    assert np.allclose(camera.get_forward_vector(), start_fwd)
     cam.on_detach(app)
 
 
@@ -221,6 +252,7 @@ def test_flycamera_pitch_clamped(camera: VirtualCamera, app: _FakeApp) -> None:
     cam = FlyCamera()
     cam.config = FlyCameraConfig(speed=0.0, sensitivity=1.0)
     cam.on_attach(app)
+    app.input_manager.is_mouse_grabbed = True
 
     # Large downward mouse motion should clamp, not flip past the pole.
     _mouse_motion(0, 10000, app.input_manager)
@@ -319,37 +351,4 @@ def test_flycamera_updated_camera_reaches_render_path(camera: VirtualCamera, app
     active = app.camera_manager.active_camera
     assert active is camera
     assert not np.allclose(active.position, start)
-    cam.on_detach(app)
-
-
-# ---------------------------------------------------------------------------
-# Diagnostic (temporary)
-# ---------------------------------------------------------------------------
-
-
-def test_flycamera_diagnostic_no_attribute_error(camera: VirtualCamera, app: _FakeApp) -> None:
-    """Temporary diagnostic: first nonzero movement must not raise AttributeError
-    on FlyCamera-owned diagnostic state, and must permit a correlated frame token."""
-    cam = FlyCamera()
-    cam.config = FlyCameraConfig(speed=10.0, sensitivity=0.0)
-    cam.on_attach(app)
-
-    # Simulate diagnostic mode on the app stand-in.
-    app.camera_diagnostic = True
-    app._cam_diag_frame_token = False
-    app._cam_diag_manager_traced = False
-    app._cam_diag_render_traced = False
-
-    # First nonzero movement axis.
-    _press([Key.W], app.input_manager)
-    cam.on_update(app, 0.1)
-    _release([Key.W], app.input_manager)
-
-    # Diagnostic state must be owned by FlyCamera, not ProjectApp.
-    assert cam._diag_movement_traced is False  # consumed after printing "after"
-    assert cam._diag_look_traced is False
-
-    # Frame token must be set so ProjectApp can correlate manager/render traces.
-    assert app._cam_diag_frame_token is True
-
     cam.on_detach(app)

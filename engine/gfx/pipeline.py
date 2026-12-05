@@ -123,11 +123,6 @@ class RenderPipeline:
         "_prev_vp_mat",
         "_prev_view_mat",
         "_prev_transforms_seeded",
-        # Temporary camera diagnostic state (removed after root-cause fix).
-        "camera_diagnostic",
-        "_cam_diag_view_traced",
-        "_cam_diag_prev_view_mat",
-        "_cam_diag_prev_cam_pos",
         "post_process",
         "resources",
         "debug",
@@ -401,12 +396,6 @@ class RenderPipeline:
         self._screen_size_tuple = (float(w), float(h))
         self._zero_jitter = (0.0, 0.0)
         self._prev_jitter = (0.0, 0.0)
-
-        # Temporary camera diagnostic state (removed after root-cause fix).
-        self.camera_diagnostic = False
-        self._cam_diag_view_traced = False
-        self._cam_diag_prev_view_mat = None
-        self._cam_diag_prev_cam_pos = None
 
         # 7. Compile Core Programs
         quad_vert = _load_shader("fullscreen_quad.vert")
@@ -1390,29 +1379,6 @@ class RenderPipeline:
         self._cam_pos[2] = float(camera_pos[2])
 
         matrix_look_at(camera_pos, camera_target, up=(0.0, 1.0, 0.0), out=self._view_mat)
-
-        # ---- TEMPORARY CAMERA DIAGNOSTIC: view-matrix construction trace ----
-        # Fire once, on the first frame where the camera position actually moved,
-        # so the trace correlates with the physical movement frame.
-        if getattr(self, "camera_diagnostic", False) and not self._cam_diag_view_traced:
-            prev_pos = self._cam_diag_prev_cam_pos
-            moved = prev_pos is not None and not bool(np.allclose(prev_pos, self._cam_pos))
-            if moved:
-                self._cam_diag_view_traced = True
-                prev_view = self._cam_diag_prev_view_mat
-                changed = True if prev_view is None else not bool(
-                    np.allclose(prev_view, self._view_mat)
-                )
-                print(
-                    "[CAM-TRACE] view camera_pos=%s camera_target=%s matrix_changed=%s"
-                    % (
-                        tuple(round(float(v), 4) for v in camera_pos),
-                        tuple(round(float(v), 4) for v in camera_target),
-                        changed,
-                    )
-                )
-            self._cam_diag_prev_cam_pos = self._cam_pos.copy()
-            self._cam_diag_prev_view_mat = self._view_mat.copy()
 
         # Synchronize CSM splits with the active cascade distances and count.
         cascade_distances = getattr(self.config, "csm_cascade_distances", None)

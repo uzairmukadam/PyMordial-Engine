@@ -17,8 +17,9 @@ Controls (public Core input bindings owned by this Module):
     A / D     strafe right / left
     Space     move up
     LCTRL     move down
-    mouse     yaw / pitch (requires mouse capture)
+    mouse     yaw / pitch (only while the mouse is captured)
     Escape    release mouse capture
+    LMB       re-capture the mouse (when released)
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ import numpy as np
 from engine.app.module import ProjectModule
 from engine.camera.camera import VirtualCamera
 from engine.input import InputContext, InputContextStack
-from engine.input.codes import Key
+from engine.input.codes import Key, MouseButton
 from engine.input.input_manager import InputManager
 
 if TYPE_CHECKING:
@@ -115,11 +116,23 @@ class FlyCamera(ProjectModule):
         if input_mgr.is_action_pressed("flycam.release_mouse"):
             self._release_mouse_grab(app)
 
+        # Left mouse button re-captures the mouse when it has been released.
+        if not input_mgr.is_mouse_grabbed and input_mgr.is_mouse_pressed(MouseButton.LEFT):
+            self._acquire_mouse_grab(app)
+
         # ---- Mouse look (public mouse_delta attribute) ----
+        # Only consume mouse movement while the mouse is actually captured for
+        # camera control. When capture is released, mouse motion must not rotate
+        # the camera. The authoritative capture state lives on InputManager.
         mx, my = input_mgr.mouse_delta
-        if mx != 0.0 or my != 0.0:
-            self._yaw += mx * self.config.sensitivity
-            self._pitch += my * self.config.sensitivity
+        if input_mgr.is_mouse_grabbed and (mx != 0.0 or my != 0.0):
+            # Screen-space mouse delta -> camera yaw/pitch.
+            # Moving the mouse right (mx > 0) must rotate the view right, and
+            # moving the mouse up (my < 0 in screen space) must look up. The
+            # euler convention below uses +yaw = look right and +pitch = look up,
+            # so both axes are negated relative to raw screen delta.
+            self._yaw -= mx * self.config.sensitivity
+            self._pitch -= my * self.config.sensitivity
             self._pitch = max(-math.pi / 2.0 + 0.01, min(math.pi / 2.0 - 0.01, self._pitch))
 
         # Recompute forward/right from yaw/pitch.
@@ -159,106 +172,6 @@ class FlyCamera(ProjectModule):
             self._camera.position += move * self.config.speed * float(dt)
             self._camera.target = self._camera.position + forward
             self._camera.mark_dirty()
-
-            # Print movement "after" line once the mutation is applied.
-            if getattr(app, "camera_diagnostic", False) and self._diag_movement_traced:
-                cam = self._camera
-                print(
-                    "[CAM-TRACE] fly.after id=%s position=%s target=%s"
-                    % (
-                        id(cam),
-                        tuple(round(float(v), 4) for v in cam.position),
-                        tuple(round(float(v), 4) for v in cam.target),
-                    )
-                )
-                # Keep the flag set so subsequent movement frames are not re-traced.
-
-    def _trace_movement(
-        self,
-        app: "ProjectApp",
-        mx_v: float,
-        my_v: float,
-        mv_v: float,
-        dt: float,
-        forward: np.ndarray,
-        right: np.ndarray,
-        world_up: np.ndarray,
-    ) -> None:
-        """Print one-shot camera movement trace when diagnostic mode is on."""
-        if not getattr(app, "camera_diagnostic", False):
-            return
-        if self._diag_movement_traced:
-            return
-
-        cam = self._camera
-        if cam is None:
-            return
-
-        # Compute the movement vector that will be applied (mirrors the code below).
-        flat_forward = np.array([forward[0], 0.0, forward[2]], dtype=np.float32)
-        flat_len = float(np.linalg.norm(flat_forward))
-        if flat_len > 1e-6:
-            flat_forward = flat_forward / flat_len
-        flat_right = np.array([right[0], 0.0, right[2]], dtype=np.float32)
-        flat_right_len = float(np.linalg.norm(flat_right))
-        if flat_right_len > 1e-6:
-            flat_right = flat_right / flat_right_len
-
-        move = np.zeros(3, dtype=np.float32)
-        move += flat_right * float(mx_v)
-        move += flat_forward * float(my_v)
-        move += world_up * float(mv_v)
-        length = float(np.linalg.norm(move))
-        if length > 1e-6:
-            move = move / length
-        distance = self.config.speed * float(dt)
-
-        self._diag_movement_traced = True
-        # Correlate this frame with manager/render traces.
-        app._cam_diag_frame_token = True
-        print(
-            "[CAM-TRACE] fly.before id=%s position=%s target=%s"
-            % (id(cam), tuple(round(float(v), 4) for v in cam.position), tuple(round(float(v), 4) for v in cam.target))
-        )
-        print(
-            "[CAM-TRACE] fly.input id=%s forward=%.4f right=%.4f up=%.4f dt=%.4f"
-            % (id(cam), float(my_v), float(mx_v), float(mv_v), float(dt))
-        )
-        print(
-            "[CAM-TRACE] fly.vector id=%s direction=%s distance=%.4f"
-            % (
-                id(cam),
-                tuple(round(float(v), 4) for v in move),
-                float(distance),
-            )
-        )
-
-    def _trace_look(self, app: "ProjectApp", mx: float, my: float) -> None:
-        """Print one-shot camera look trace when diagnostic mode is on."""
-        if not getattr(app, "camera_diagnostic", False):
-            return
-        if self._diag_look_traced:
-            return
-
-        cam = self._camera
-        if cam is None:
-            return
-
-        self._diag_look_traced = True
-        # Correlate this frame with manager/render traces.
-        app._cam_diag_frame_token = True
-        forward_before = cam.get_forward_vector()
-        print(
-            "[CAM-TRACE] look.before id=%s target=%s forward=%s"
-            % (
-                id(cam),
-                tuple(round(float(v), 4) for v in cam.target),
-                tuple(round(float(v), 4) for v in forward_before),
-            )
-        )
-        print(
-            "[CAM-TRACE] look.input id=%s mouse_delta=(%.4f, %.4f)" % (id(cam), float(mx), float(my))
-        )
 
     def on_ui(self, app: "ProjectApp") -> None:
         pass
