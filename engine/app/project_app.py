@@ -67,11 +67,21 @@ class ProjectApp:
         "_clock",
         "_frame_counter",
         "_project_root",
+        # Temporary camera diagnostic state (project-local diagnostic mode only).
+        "camera_diagnostic",
+        "_cam_diag_manager_traced",
+        "_cam_diag_manager_before",
+        "_cam_diag_render_traced",
+        "_cam_diag_frame_token",
     )
 
     def __init__(self, config: ProjectConfig | None = None) -> None:
         self.config = config if config is not None else ProjectConfig()
         validate_project_config(self.config).raise_for_errors()
+
+        # Temporary camera diagnostic flag (set by Project build_app, not constructor API).
+        self.camera_diagnostic = False
+        self._cam_diag_frame_token = False
 
         # Authoritative project root: declared by the project's config.py from
         # Path(__file__).resolve().parent, or None for engine-only usage.
@@ -361,7 +371,33 @@ class ProjectApp:
                     m.on_update(self, dt)
 
             camera_start = time.perf_counter_ns() if monitor is not None else 0
+            # ---- TEMPORARY CAMERA DIAGNOSTIC: capture CameraManager before/after ----
+            # Only trace for the frame correlated with the first movement/look trace.
+            cam_diag = getattr(self, "camera_diagnostic", False)
+            frame_token = getattr(self, "_cam_diag_frame_token", False)
+            if cam_diag and frame_token and not getattr(self, "_cam_diag_manager_traced", False):
+                cam_before = self.camera_manager.active_camera
+                if cam_before is not None:
+                    self._cam_diag_manager_before = (
+                        tuple(round(float(v), 4) for v in cam_before.position),
+                        tuple(round(float(v), 4) for v in cam_before.target),
+                    )
             self.camera_manager.update(dt)
+            if cam_diag and frame_token and not getattr(self, "_cam_diag_manager_traced", False):
+                cam_after = self.camera_manager.active_camera
+                if cam_after is not None and hasattr(self, "_cam_diag_manager_before"):
+                    self._cam_diag_manager_traced = True
+                    print(
+                        "[CAM-TRACE] manager.before position=%s target=%s"
+                        % (self._cam_diag_manager_before[0], self._cam_diag_manager_before[1])
+                    )
+                    print(
+                        "[CAM-TRACE] manager.after position=%s target=%s"
+                        % (
+                            tuple(round(float(v), 4) for v in cam_after.position),
+                            tuple(round(float(v), 4) for v in cam_after.target),
+                        )
+                    )
             if monitor is not None:
                 monitor.record_stage("Camera Update", (time.perf_counter_ns() - camera_start) / 1000.0)
 
@@ -432,6 +468,25 @@ class ProjectApp:
                 stage_start = time.perf_counter_ns()
                 monitor.begin_gpu_frame()
             try:
+                # ---- TEMPORARY CAMERA DIAGNOSTIC: log camera args passed to render_frame ----
+                # Only trace for the frame correlated with the first movement/look trace.
+                if (
+                    getattr(self, "camera_diagnostic", False)
+                    and getattr(self, "_cam_diag_frame_token", False)
+                    and not getattr(self, "_cam_diag_render_traced", False)
+                ):
+                    self._cam_diag_render_traced = True
+                    cam_obj = self.camera_manager.active_camera
+                    print(
+                        "[CAM-TRACE] render camera_obj_id=%s camera_pos=%s camera_target=%s"
+                        % (
+                            id(cam_obj) if cam_obj is not None else None,
+                            tuple(round(float(v), 4) for v in cam_pos),
+                            tuple(round(float(v), 4) for v in cam_target),
+                        )
+                    )
+                    # Clear the frame token so this diagnostic fires once per movement frame.
+                    self._cam_diag_frame_token = False
                 self.pipeline.render_frame(
                     ecs=self.ecs,
                     camera_pos=cam_pos,

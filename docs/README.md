@@ -34,6 +34,8 @@ docs/
 │   ├── DEVELOPER_GUIDE.md             Projects, modules, worlds, packaging
 │   ├── MAPPING_AND_MESHES.md          Built-in shapes, architectural brushes, .pm_mesh/.obj, colliders
 │   ├── MODULES.md                     Module metadata, host, render features, engine modules
+│   ├── MODULE_STANDARD.md             Module Standard v1 (portable capability package contract)
+│   ├── PROJECT_STANDARD.md            Project Standard v1 (application composition contract)
 │   ├── UI_AND_STATE_MANAGEMENT.md     Native UI widgets + GameStateManager
 │   └── BENCHMARKING.md                Reproducible graphics benchmark tool
 │
