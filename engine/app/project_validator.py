@@ -163,8 +163,8 @@ def validate_project_directory(project_path: Path | str) -> ValidationReport:
     if not config_py.exists():
         report.warnings.append(f"Recommended project configuration file not found: {config_py}")
 
-    # 3. Recommended structural directories
-    for sub in ("modules", "world", "assets"):
+    # 3. Recommended structural directories (Project Standard v1)
+    for sub in ("game", "worlds", "assets"):
         sub_dir = p / sub
         if not sub_dir.exists():
             report.warnings.append(f"Recommended directory '{sub}/' not found in {p.name}")

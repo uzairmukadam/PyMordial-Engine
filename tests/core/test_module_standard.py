@@ -136,3 +136,75 @@ def test_core_operates_with_zero_modules():
     report = registry.validate()
     assert report.is_valid
     assert len(registry) == 0
+
+
+# ---------------------------------------------------------------------------
+# Public module API (no private-path imports)
+# ---------------------------------------------------------------------------
+
+
+def test_modules_expose_public_package_api():
+    """Each production module exposes its public API from the package root."""
+    if not MODULES_DIR.is_dir():
+        pytest.skip("No top-level modules directory yet")
+    for module_dir in sorted(p for p in MODULES_DIR.iterdir() if p.is_dir()):
+        if module_dir.name.startswith("__"):
+            continue
+        init_py = module_dir / "__init__.py"
+        assert init_py.is_file(), f"Module '{module_dir.name}' is missing __init__.py"
+        source = init_py.read_text(encoding="utf-8")
+        assert "__all__" in source, (
+            f"Module '{module_dir.name}' should declare __all__ to communicate its public API."
+        )
+
+
+def test_projects_do_not_import_module_internals():
+    """Projects must consume a module's public package API, not its internal files.
+
+    Allowed:   from modules.camera import FlyCamera
+    Forbidden: from modules.camera.module import FlyCamera
+    """
+    if not PROJECTS_DIR.is_dir():
+        pytest.skip("No projects directory yet")
+    for py_file in _collect_python_files(PROJECTS_DIR):
+        source = py_file.read_text(encoding="utf-8")
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                parts = node.module.split(".")
+                # modules.<name>.<internal> is a private-path import.
+                if len(parts) >= 3 and parts[0] == "modules":
+                    raise AssertionError(
+                        f"{py_file.relative_to(REPO_ROOT)} imports module internals "
+                        f"('{node.module}'); use the public package API instead."
+                    )
+
+
+# ---------------------------------------------------------------------------
+# Entity / capability integration
+# ---------------------------------------------------------------------------
+
+
+def test_entity_capability_property_is_supported():
+    """Scene entities can declare a capability tag via properties.
+
+    This proves the entity/module integration pattern: scene data declares WHAT
+    exists (a capability tag), and a project/module handler supplies HOW it
+    behaves. The camera is the reference implementation.
+    """
+    from engine.world.mapping.schema import EntityDef
+
+    entity = EntityDef.from_dict(
+        {
+            "id": "test_camera",
+            "transform": {"position": [0, 3, 8]},
+            "properties": {"capability": "camera", "camera_name": "main"},
+        }
+    )
+    assert entity.get_property("capability") == "camera"
+    assert entity.get_property("camera_name") == "main"
+    # Round-trips through serialization without losing the capability tag.
+    assert entity.to_dict()["properties"]["capability"] == "camera"

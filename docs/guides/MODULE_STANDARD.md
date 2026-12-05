@@ -2,6 +2,10 @@
 
 > **Status: `DONE`** — Defines the portable, reusable capability package contract for PyMordial Modules.
 > Implemented against frozen Core API v1 (`CORE_API_VERSION = 1`).
+>
+> **Authoritative architecture:** [../reference/ARCHITECTURE_STANDARD.md](../reference/ARCHITECTURE_STANDARD.md).
+> This document is the detailed Module checklist; the standard doc defines the
+> overall Core/Module/Project/Entity contract.
 
 ---
 

@@ -2,6 +2,10 @@
 
 > **Status: `DONE`** — Defines the application/game composition contract for PyMordial Projects.
 > Implemented against frozen Core API v1 (`CORE_API_VERSION = 1`).
+>
+> **Authoritative architecture:** [../reference/ARCHITECTURE_STANDARD.md](../reference/ARCHITECTURE_STANDARD.md).
+> This document is the detailed Project checklist; the standard doc defines the
+> overall Core/Module/Project/Entity contract.
 
 ---
 

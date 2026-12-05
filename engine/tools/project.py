@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -82,8 +81,17 @@ def cmd_run(args: argparse.Namespace) -> int:
             print(f"  - {err}")
         return 1
 
-    main_py = project_dir / "main.py"
-    cmd = [sys.executable, str(main_py)]
+    # Launch as a module (python -m projects.<name>.main) so the project's
+    # package-relative imports resolve correctly. Running main.py as a bare
+    # script breaks relative imports.
+    try:
+        rel = project_dir.relative_to(engine_root)
+        module_name = ".".join(rel.parts) + ".main"
+    except ValueError:
+        print(f"[!] Project must live under the engine root to be launched: {project_dir}")
+        return 1
+
+    cmd = [sys.executable, "-m", module_name]
     if args.headless:
         cmd.append("--headless")
     if args.frames:
@@ -99,7 +107,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_create(args: argparse.Namespace) -> int:
-    """Scaffolds a new game project with standard directory structure."""
+    """Scaffolds a new game project with the Project Standard v1 structure."""
     engine_root = Path(__file__).resolve().parent.parent.parent
     project_name = args.project.strip().replace(" ", "_").lower()
     projects_root = engine_root / "projects"
@@ -110,31 +118,29 @@ def cmd_create(args: argparse.Namespace) -> int:
         return 1
 
     project_title = args.title if args.title else project_name.replace("_", " ").title()
-    template_dir = projects_root / "starter_template"
 
-    if template_dir.exists():
-        shutil.copytree(template_dir, project_dir)
-        # Update config title
-        cfg_file = project_dir / "config.py"
-        if cfg_file.exists():
-            content = cfg_file.read_text(encoding="utf-8")
-            content = content.replace("Starter Game", project_title)
-            cfg_file.write_text(content, encoding="utf-8")
-    else:
-        # Create minimal directories
-        (project_dir / "modules").mkdir(parents=True, exist_ok=True)
-        (project_dir / "world").mkdir(parents=True, exist_ok=True)
-        (project_dir / "assets").mkdir(parents=True, exist_ok=True)
+    # Create the Project Standard v1 directory structure.
+    (project_dir / "game").mkdir(parents=True, exist_ok=True)
+    (project_dir / "worlds").mkdir(parents=True, exist_ok=True)
+    (project_dir / "assets").mkdir(parents=True, exist_ok=True)
+    (project_dir / "tests").mkdir(parents=True, exist_ok=True)
 
-        (project_dir / "__init__.py").write_text("", encoding="utf-8")
-        (project_dir / "modules" / "__init__.py").write_text("", encoding="utf-8")
-        (project_dir / "world" / "__init__.py").write_text("", encoding="utf-8")
+    (project_dir / "__init__.py").write_text("", encoding="utf-8")
+    (project_dir / "game" / "__init__.py").write_text("", encoding="utf-8")
+    (project_dir / "worlds" / "__init__.py").write_text("", encoding="utf-8")
+    (project_dir / "tests" / "__init__.py").write_text("", encoding="utf-8")
 
-        # config.py
-        (project_dir / "config.py").write_text(
-            f'''"""Project configuration for {project_title}."""
+    # config.py - Project-owned configuration values.
+    (project_dir / "config.py").write_text(
+        f'''"""Project configuration for {project_title}."""
+
+from pathlib import Path
 
 from engine.app.config import ProjectConfig
+
+# Authoritative project root so project-owned resources resolve deterministically
+# regardless of caller CWD.
+PROJECT_ROOT = Path(__file__).resolve().parent
 
 
 def get_project_config() -> ProjectConfig:
@@ -146,23 +152,76 @@ def get_project_config() -> ProjectConfig:
         fixed_hz=60.0,
         gravity=(0.0, -9.81, 0.0),
         enable_debug=True,
+        project_root=PROJECT_ROOT,
     )
 ''',
-            encoding="utf-8",
-        )
+        encoding="utf-8",
+    )
 
-        # main.py
-        (project_dir / "main.py").write_text(
-            f'''"""Entry point for {project_title}."""
+    # project.py - Project composition / application setup.
+    (project_dir / "project.py").write_text(
+        f'''"""Project composition for {project_title}.
+
+Constructs the ProjectApp, registers Modules, and builds the scene.
+"""
+
+from __future__ import annotations
+
+from engine.app.module_registry import ModuleRegistry
+from engine.app.project_app import ProjectApp
+
+from .config import get_project_config
+
+
+def build_app() -> ProjectApp:
+    """Build and configure the ProjectApp for {project_title}."""
+    cfg = get_project_config()
+    app = ProjectApp(cfg)
+
+    # Build the scene before loading Modules so the active camera exists when
+    # Modules attach.
+    from .game.scene import build_scene
+
+    build_scene(app)
+
+    # Register Modules through the ModuleRegistry/ModuleHost.
+    registry = ModuleRegistry()
+    # from modules.camera import MODULE_MANIFEST, FlyCamera
+    # registry.register(MODULE_MANIFEST.id, lambda: FlyCamera(), manifest=MODULE_MANIFEST)
+    app.load_modules(registry)
+
+    return app
+''',
+        encoding="utf-8",
+    )
+
+    # game/scene.py - Project scene construction.
+    (project_dir / "game" / "scene.py").write_text(
+        f'''"""Scene construction for {project_title}."""
+
+from __future__ import annotations
+
+from engine.app.project_app import ProjectApp
+from engine.camera.camera import VirtualCamera
+
+
+def build_scene(app: ProjectApp) -> None:
+    """Build the Project scene and register the starting camera."""
+    cam = VirtualCamera(position=(0.0, 3.0, 8.0), target=(0.0, 1.0, 0.0), fov=60.0)
+    app.camera_manager.register_camera("main", cam, make_active=True)
+''',
+        encoding="utf-8",
+    )
+
+    # main.py - Tiny launcher only.
+    (project_dir / "main.py").write_text(
+        f'''"""Entry point for {project_title}."""
+
+from __future__ import annotations
 
 import argparse
-from engine.app.project_app import ProjectApp
-from engine.world.default_world import DefaultWorldBuilder
 
-try:
-    from projects.{project_name}.config import get_project_config
-except ImportError:
-    from config import get_project_config
+from .project import build_app
 
 
 def main() -> None:
@@ -171,22 +230,23 @@ def main() -> None:
     parser.add_argument("--frames", type=int, default=None)
     args = parser.parse_args()
 
-    cfg = get_project_config()
+    app = build_app()
     if args.headless:
-        cfg.headless = True
-    if args.frames:
-        cfg.max_frames = args.frames
+        app.config.headless = True
+    if args.frames is not None:
+        app.config.max_frames = args.frames
 
-    app = ProjectApp(cfg)
-    app.set_world_builder(DefaultWorldBuilder(size=50.0))
-    app.run()
+    try:
+        app.run()
+    finally:
+        app.shutdown()
 
 
 if __name__ == "__main__":
     main()
 ''',
-            encoding="utf-8",
-        )
+        encoding="utf-8",
+    )
 
     print(f"[+] Successfully created new game project at: {project_dir}")
     print(f"[*] To run: python -m engine.tools.project run --project {project_name}")
