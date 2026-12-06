@@ -315,6 +315,195 @@ impl PyRapierWorld {
         Ok(())
     }
 
+    /// Attach a convex-hull collider built from a flat XYZ vertex list.
+    ///
+    /// `vertices` is a flat `[x0, y0, z0, x1, y1, z1, ...]` list. Rapier builds
+    /// the hull; if no valid 3D hull can be formed a `ValueError` is raised.
+    /// An optional local offset/rotation positions the collider relative to the
+    /// owning rigid body (used for compound collision).
+    #[pyo3(signature = (
+        entity_id,
+        vertices,
+        density=None,
+        friction=None,
+        restitution=None,
+        offset_x=0.0,
+        offset_y=0.0,
+        offset_z=0.0,
+        rot_x=0.0,
+        rot_y=0.0,
+        rot_z=0.0,
+        rot_w=1.0,
+    ))]
+    pub fn attach_convex_hull_collider(
+        &mut self,
+        entity_id: u32,
+        vertices: Vec<f32>,
+        density: Option<f32>,
+        friction: Option<f32>,
+        restitution: Option<f32>,
+        offset_x: f32,
+        offset_y: f32,
+        offset_z: f32,
+        rot_x: f32,
+        rot_y: f32,
+        rot_z: f32,
+        rot_w: f32,
+    ) -> PyResult<()> {
+        let handle = *self.handles.get(&entity_id).ok_or_else(|| {
+            pyo3::exceptions::PyKeyError::new_err(format!("Entity {} has no rigid body", entity_id))
+        })?;
+
+        if vertices.len() % 3 != 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "convex hull vertices must be a flat XYZ list (length divisible by 3)",
+            ));
+        }
+        if vertices.len() < 12 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "convex hull requires at least 4 vertices (12 floats)",
+            ));
+        }
+        if vertices.iter().any(|v| !v.is_finite()) {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "convex hull vertices must all be finite",
+            ));
+        }
+
+        let points: Vec<Point<Real>> = vertices
+            .chunks_exact(3)
+            .map(|c| point![c[0], c[1], c[2]])
+            .collect();
+
+        let mut builder = ColliderBuilder::convex_hull(&points).ok_or_else(|| {
+            pyo3::exceptions::PyValueError::new_err(
+                "Rapier could not build a convex hull from the supplied vertices",
+            )
+        })?;
+
+        let rot = nalgebra::UnitQuaternion::new_normalize(
+            nalgebra::Quaternion::new(rot_w, rot_x, rot_y, rot_z),
+        );
+        builder = builder.position(Isometry::from_parts(
+            Translation::from(vector![offset_x, offset_y, offset_z]),
+            rot,
+        ));
+        if let Some(d) = density {
+            builder = builder.density(d);
+        }
+        if let Some(f) = friction {
+            builder = builder.friction(f);
+        }
+        if let Some(r) = restitution {
+            builder = builder.restitution(r);
+        }
+        let collider = builder.build();
+        self.collider_set.insert_with_parent(collider, handle, &mut self.rigid_body_set);
+        Ok(())
+    }
+
+    /// Attach a triangle-mesh collider from a flat XYZ vertex list and triangle indices.
+    ///
+    /// `vertices` is a flat `[x0, y0, z0, ...]` list; `indices` is a flat list of
+    /// triangle vertex indices (length divisible by 3). Out-of-range indices are
+    /// rejected. An optional local offset/rotation positions the collider.
+    /// TriMesh colliders are intended for fixed/static bodies; attaching one to a
+    /// dynamic body is permitted by Rapier but discouraged (see docs).
+    #[pyo3(signature = (
+        entity_id,
+        vertices,
+        indices,
+        friction=None,
+        restitution=None,
+        offset_x=0.0,
+        offset_y=0.0,
+        offset_z=0.0,
+        rot_x=0.0,
+        rot_y=0.0,
+        rot_z=0.0,
+        rot_w=1.0,
+    ))]
+    pub fn attach_trimesh_collider(
+        &mut self,
+        entity_id: u32,
+        vertices: Vec<f32>,
+        indices: Vec<u32>,
+        friction: Option<f32>,
+        restitution: Option<f32>,
+        offset_x: f32,
+        offset_y: f32,
+        offset_z: f32,
+        rot_x: f32,
+        rot_y: f32,
+        rot_z: f32,
+        rot_w: f32,
+    ) -> PyResult<()> {
+        let handle = *self.handles.get(&entity_id).ok_or_else(|| {
+            pyo3::exceptions::PyKeyError::new_err(format!("Entity {} has no rigid body", entity_id))
+        })?;
+
+        if vertices.len() % 3 != 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "trimesh vertices must be a flat XYZ list (length divisible by 3)",
+            ));
+        }
+        if vertices.len() < 9 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "trimesh requires at least 3 vertices (9 floats)",
+            ));
+        }
+        if vertices.iter().any(|v| !v.is_finite()) {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "trimesh vertices must all be finite",
+            ));
+        }
+        if indices.len() % 3 != 0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "trimesh indices must be a flat triangle list (length divisible by 3)",
+            ));
+        }
+        if indices.is_empty() {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "trimesh requires at least one triangle",
+            ));
+        }
+        let vertex_count = (vertices.len() / 3) as u32;
+        if let Some(bad) = indices.iter().find(|&&i| i >= vertex_count) {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "trimesh index {} is out of range for {} vertices",
+                bad, vertex_count
+            )));
+        }
+
+        let points: Vec<Point<Real>> = vertices
+            .chunks_exact(3)
+            .map(|c| point![c[0], c[1], c[2]])
+            .collect();
+        let tris: Vec<[u32; 3]> = indices
+            .chunks_exact(3)
+            .map(|c| [c[0], c[1], c[2]])
+            .collect();
+
+        let mut builder = ColliderBuilder::trimesh(points, tris);
+
+        let rot = nalgebra::UnitQuaternion::new_normalize(
+            nalgebra::Quaternion::new(rot_w, rot_x, rot_y, rot_z),
+        );
+        builder = builder.position(Isometry::from_parts(
+            Translation::from(vector![offset_x, offset_y, offset_z]),
+            rot,
+        ));
+        if let Some(f) = friction {
+            builder = builder.friction(f);
+        }
+        if let Some(r) = restitution {
+            builder = builder.restitution(r);
+        }
+        let collider = builder.build();
+        self.collider_set.insert_with_parent(collider, handle, &mut self.rigid_body_set);
+        Ok(())
+    }
+
     /// Get mass of rigid body in kilograms
     pub fn get_mass(&self, entity_id: u32) -> PyResult<f32> {
         let handle = self.handles.get(&entity_id).ok_or_else(|| {

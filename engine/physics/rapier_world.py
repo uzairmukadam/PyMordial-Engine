@@ -346,6 +346,119 @@ class PhysicsManager:
                 restitution=restitution,
             )
 
+    def attach_convex_hull_collider(
+        self,
+        entity_id: int,
+        vertices,
+        density: float | None = None,
+        friction: float | None = None,
+        restitution: float | None = None,
+        offset: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        rotation: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0),
+    ) -> None:
+        """Attaches a convex-hull collider built from a flat XYZ vertex list.
+
+        Args:
+            entity_id: Target entity ID with an existing rigid body.
+            vertices: Flat ``[x0, y0, z0, ...]`` sequence or an ``(N, 3)`` array.
+                Rapier constructs the hull.
+            density/friction/restitution: Optional material overrides.
+            offset: Local translation of the collider relative to the body.
+            rotation: Local rotation quaternion ``[x, y, z, w]`` relative to the body.
+
+        Raises:
+            ValueError: If the vertex data is malformed or no valid hull exists.
+        """
+        flat = self._flatten_vertices(vertices, "convex hull")
+        self.world.attach_convex_hull_collider(
+            entity_id,
+            flat,
+            density=float(density) if density is not None else None,
+            friction=float(friction) if friction is not None else None,
+            restitution=float(restitution) if restitution is not None else None,
+            offset_x=float(offset[0]),
+            offset_y=float(offset[1]),
+            offset_z=float(offset[2]),
+            rot_x=float(rotation[0]),
+            rot_y=float(rotation[1]),
+            rot_z=float(rotation[2]),
+            rot_w=float(rotation[3]),
+        )
+
+    def attach_trimesh_collider(
+        self,
+        entity_id: int,
+        vertices,
+        indices,
+        friction: float | None = None,
+        restitution: float | None = None,
+        offset: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        rotation: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0),
+    ) -> None:
+        """Attaches a triangle-mesh collider from vertices and triangle indices.
+
+        Args:
+            entity_id: Target entity ID with an existing rigid body.
+            vertices: Flat ``[x0, y0, z0, ...]`` sequence or an ``(N, 3)`` array.
+            indices: Flat triangle index list (length divisible by 3) or ``(M, 3)``.
+            friction/restitution: Optional material overrides.
+            offset: Local translation of the collider relative to the body.
+            rotation: Local rotation quaternion ``[x, y, z, w]`` relative to the body.
+
+        Raises:
+            ValueError: If the vertex/index data is malformed or out of range.
+        """
+        flat_vertices = self._flatten_vertices(vertices, "trimesh")
+        flat_indices = self._flatten_indices(indices)
+        self.world.attach_trimesh_collider(
+            entity_id,
+            flat_vertices,
+            flat_indices,
+            friction=float(friction) if friction is not None else None,
+            restitution=float(restitution) if restitution is not None else None,
+            offset_x=float(offset[0]),
+            offset_y=float(offset[1]),
+            offset_z=float(offset[2]),
+            rot_x=float(rotation[0]),
+            rot_y=float(rotation[1]),
+            rot_z=float(rotation[2]),
+            rot_w=float(rotation[3]),
+        )
+
+    @staticmethod
+    def _flatten_vertices(vertices, label: str) -> list[float]:
+        """Normalizes an (N, 3) array or flat sequence into a flat float list."""
+        arr = np.asarray(vertices, dtype=np.float64)
+        if arr.ndim == 2:
+            if arr.shape[1] != 3:
+                raise ValueError(f"{label} vertices must have shape (N, 3), got {arr.shape}")
+            arr = arr.reshape(-1)
+        elif arr.ndim != 1:
+            raise ValueError(f"{label} vertices must be a flat list or (N, 3) array, got shape {arr.shape}")
+        if arr.size == 0:
+            raise ValueError(f"{label} vertices must not be empty")
+        if not np.all(np.isfinite(arr)):
+            raise ValueError(f"{label} vertices must all be finite")
+        return arr.astype(np.float32).tolist()
+
+    @staticmethod
+    def _flatten_indices(indices) -> list[int]:
+        """Normalizes an (M, 3) array or flat sequence into a flat uint32 list."""
+        arr = np.asarray(indices)
+        if arr.ndim == 2:
+            if arr.shape[1] != 3:
+                raise ValueError(f"trimesh indices must have shape (M, 3), got {arr.shape}")
+            arr = arr.reshape(-1)
+        elif arr.ndim != 1:
+            raise ValueError(f"trimesh indices must be a flat list or (M, 3) array, got shape {arr.shape}")
+        if arr.size == 0:
+            raise ValueError("trimesh indices must not be empty")
+        if not np.issubdtype(arr.dtype, np.integer):
+            raise ValueError("trimesh indices must be integers")
+        if np.any(arr < 0):
+            raise ValueError("trimesh indices must be non-negative")
+        return arr.astype(np.uint32).tolist()
+
     def attach_primitive_collider(
         self,
         entity_id: int,

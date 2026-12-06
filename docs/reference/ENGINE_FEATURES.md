@@ -309,7 +309,13 @@ The G-Buffer Debug combo is built from `GBufferDebugMode`, so modes 17–23 (Hi-
 
 Powered by Rapier (via `rapier2d` / `rapier-rs` C bindings):
 - **Rigid Body Dynamics**: Full support for Dynamic, Kinematic (position- and velocity-based), and Fixed collision bodies.
-- **Collider Primitives**: Cuboids, spheres, capsules, convex hulls, and arbitrary triangle meshes.
+- **Collider Primitives**: Cuboids, spheres, capsules, cylinders, cones, rounded boxes, and plane-like slabs.
+- **Mesh Colliders** (`PhysicsManager.attach_convex_hull_collider` / `attach_trimesh_collider`):
+  - **Convex hull**: built by Rapier from a flat XYZ vertex list (or `(N, 3)` array). Degenerate/non-finite input raises `ValueError`.
+  - **Triangle mesh**: built by Rapier from vertices + triangle indices. Out-of-range indices, incomplete triangles, and non-finite vertices raise `ValueError`.
+  - Both accept an optional local `offset` / `rotation` (quaternion) relative to the owning body.
+  - TriMesh colliders are intended for fixed/static bodies; Rapier permits them on dynamic bodies but this is discouraged.
+- **Multiple colliders per body**: several colliders (primitives, convex hulls, trimeshes) may be attached to one rigid body; all are removed together when the body is removed via `remove_body`. (Authored map "compound" collision still uses separate bodies — see mapping docs.)
 - **Kinematic Character Controller (KCC)**:
   - Non-penetrating ground clamping and stair stepping.
   - Slope sliding with configurable maximum climb angle.
