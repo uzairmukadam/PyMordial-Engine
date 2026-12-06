@@ -81,9 +81,13 @@ class MapEntityNode:
         resolved_shape = vis.shape if (has_visual and vis is not None) else "cube"
 
         if has_visual and vis is not None and vis.mesh_path is not None:
-            from engine.assets.mesh_registry import get_mesh_registry
-
-            mesh_key, pm_mesh = get_mesh_registry().ensure_registered(vis.mesh_path, app)
+            # Load the cooked .pm_mesh through the existing ResourceCache/MegaBuffer
+            # path and register it as a dynamic ECS shape. The mesh key is the
+            # vpath so identical meshes dedupe to one MegaBuffer allocation.
+            mesh_key = vis.mesh_path
+            pm_mesh = app.pipeline.resources.load_mesh(vis.mesh_path)
+            app.pipeline.load_cooked_mesh(mesh_key, vis.mesh_path)
+            app.ecs.register_shape(mesh_key, (0.5, 0.5, 0.5))
             resolved_shape = mesh_key
             b = pm_mesh.bounds
             mesh_half_extents = (

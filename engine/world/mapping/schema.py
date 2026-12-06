@@ -13,6 +13,19 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+# Current serialized mapping schema version. Bump this when the on-disk
+# MapDef/SectorDef structure changes in a way that requires migration.
+CURRENT_MAP_VERSION = 1
+
+# Unversioned legacy files predate explicit versioning. Their structure is
+# identical to v1, so they are interpreted as v1 rather than rejected.
+LEGACY_UNVERSIONED_VERSION = CURRENT_MAP_VERSION
+
+
+class MappingSchemaError(ValueError):
+    """Raised when serialized mapping data is structurally invalid or unsupported."""
+
+
 VALID_BODY_TYPES = frozenset({"fixed", "dynamic", "kinematic_position", "kinematic_velocity"})
 VALID_PRIMITIVE_SHAPES = frozenset(
     {
@@ -820,9 +833,11 @@ class SectorDef:
     bounds: SectorBoundsDef | None = None
     entities: list[EntityDef] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
+    schema_version: int = CURRENT_MAP_VERSION
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {
+            "schema_version": int(self.schema_version),
             "name": self.name,
             "entities": [e.to_dict() for e in self.entities],
         }
@@ -840,7 +855,13 @@ class SectorDef:
         entities_data = data.get("entities", [])
         entities = [EntityDef.from_dict(e) for e in entities_data if isinstance(e, dict)]
         metadata = dict(data.get("metadata", {}))
-        return cls(name=name, bounds=bounds, entities=entities, metadata=metadata)
+        return cls(
+            name=name,
+            bounds=bounds,
+            entities=entities,
+            metadata=metadata,
+            schema_version=int(data.get("schema_version", CURRENT_MAP_VERSION)),
+        )
 
 
 @dataclass(slots=True)
@@ -852,6 +873,7 @@ class MapDef:
     initial_sector: str | None = None
     streaming_mode: str = "monolithic"  # "monolithic", "linear_triggers", "spatial_grid"
     metadata: dict[str, Any] = field(default_factory=dict)
+    schema_version: int = CURRENT_MAP_VERSION
 
     def __post_init__(self) -> None:
         mode_norm = self.streaming_mode.lower()
@@ -867,6 +889,7 @@ class MapDef:
             else:
                 serialized_sectors.append(str(s))
         d: dict[str, Any] = {
+            "schema_version": int(self.schema_version),
             "name": self.name,
             "sectors": serialized_sectors,
             "streaming_mode": self.streaming_mode,
@@ -896,7 +919,72 @@ class MapDef:
             initial_sector=initial_sector,
             streaming_mode=streaming_mode,
             metadata=metadata,
+            schema_version=int(data.get("schema_version", CURRENT_MAP_VERSION)),
         )
+
+
+# ==============================================================================
+# Version / Migration Boundary
+# ==============================================================================
+
+
+def _detect_version(data: dict[str, Any], kind: str) -> int:
+    """Reads the schema version from serialized data, defaulting legacy data to v1."""
+    raw = data.get("schema_version")
+    if raw is None:
+        return LEGACY_UNVERSIONED_VERSION
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        raise MappingSchemaError(
+            f"{kind} has a non-integer schema_version {raw!r}; expected an integer."
+        ) from None
+
+
+def _migrate(data: dict[str, Any], version: int, kind: str) -> dict[str, Any]:
+    """Migrates serialized data up to CURRENT_MAP_VERSION.
+
+    v1 is the only real schema version, so this is currently a no-op boundary.
+    Future versions add explicit upgrade steps here; downgrades are unsupported.
+    """
+    if version > CURRENT_MAP_VERSION:
+        raise MappingSchemaError(
+            f"{kind} schema_version {version} is newer than the supported "
+            f"version {CURRENT_MAP_VERSION}."
+        )
+    if version < 1:
+        raise MappingSchemaError(f"{kind} schema_version {version} is invalid (must be >= 1).")
+    # No historical migrations exist yet (v1 is the baseline).
+    return data
+
+
+def _validate_entity_ids(entities: list[EntityDef], scope: str) -> None:
+    """Validates that entity IDs are non-empty and unique within a scope."""
+    seen: set[str] = set()
+    for ent in entities:
+        if not ent.id or not str(ent.id).strip():
+            raise MappingSchemaError(f"{scope} contains an entity with an empty id.")
+        if ent.id in seen:
+            raise MappingSchemaError(f"{scope} contains duplicate entity id '{ent.id}'.")
+        seen.add(ent.id)
+
+
+def _validate_sector(sector: SectorDef) -> None:
+    if not sector.name or not str(sector.name).strip():
+        raise MappingSchemaError("SectorDef requires a non-empty name.")
+    _validate_entity_ids(sector.entities, f"Sector '{sector.name}'")
+
+
+def _validate_map(map_def: MapDef) -> None:
+    if not map_def.name or not str(map_def.name).strip():
+        raise MappingSchemaError("MapDef requires a non-empty name.")
+    sector_names: set[str] = set()
+    for entry in map_def.sectors:
+        if isinstance(entry, SectorDef):
+            _validate_sector(entry)
+            if entry.name in sector_names:
+                raise MappingSchemaError(f"Map '{map_def.name}' contains duplicate sector name '{entry.name}'.")
+            sector_names.add(entry.name)
 
 
 # ==============================================================================
@@ -913,15 +1001,19 @@ def save_sector_file(sector: SectorDef, file_path: str | Path, indent: int = 2) 
 
 
 def load_sector_file(file_path: str | Path) -> SectorDef:
-    """Loads and validates a SectorDef from a JSON file."""
+    """Loads, migrates, and validates a SectorDef from a JSON file."""
     path = Path(file_path)
     if not path.is_file():
         raise FileNotFoundError(f"Sector file not found: {path}")
     with path.open("r", encoding="utf-8") as f:
         data = json.load(f)
     if not isinstance(data, dict):
-        raise ValueError(f"Root of sector JSON must be an object, got {type(data).__name__}")
-    return SectorDef.from_dict(data)
+        raise MappingSchemaError(f"Root of sector JSON must be an object, got {type(data).__name__}")
+    version = _detect_version(data, "Sector")
+    data = _migrate(data, version, "Sector")
+    sector = SectorDef.from_dict(data)
+    _validate_sector(sector)
+    return sector
 
 
 def save_map_file(map_def: MapDef, file_path: str | Path, indent: int = 2) -> None:
@@ -933,12 +1025,16 @@ def save_map_file(map_def: MapDef, file_path: str | Path, indent: int = 2) -> No
 
 
 def load_map_file(file_path: str | Path) -> MapDef:
-    """Loads and validates a MapDef from a JSON file."""
+    """Loads, migrates, and validates a MapDef from a JSON file."""
     path = Path(file_path)
     if not path.is_file():
         raise FileNotFoundError(f"Map file not found: {path}")
     with path.open("r", encoding="utf-8") as f:
         data = json.load(f)
     if not isinstance(data, dict):
-        raise ValueError(f"Root of map JSON must be an object, got {type(data).__name__}")
-    return MapDef.from_dict(data)
+        raise MappingSchemaError(f"Root of map JSON must be an object, got {type(data).__name__}")
+    version = _detect_version(data, "Map")
+    data = _migrate(data, version, "Map")
+    map_def = MapDef.from_dict(data)
+    _validate_map(map_def)
+    return map_def

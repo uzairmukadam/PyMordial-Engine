@@ -11,10 +11,13 @@ from engine.world.mapping.entity_node import MapEntityNode
 from engine.world.mapping.map_manager import MapManager
 from engine.world.mapping.prefab_manager import PrefabManager
 from engine.world.mapping.schema import (
+    CURRENT_MAP_VERSION,
+    LEGACY_UNVERSIONED_VERSION,
     PHYSICAL_MATERIALS,
     CollisionDef,
     EntityDef,
     MapDef,
+    MappingSchemaError,
     PhysicalMaterial,
     PhysicsDef,
     PhysicsRole,
@@ -48,6 +51,9 @@ from engine.world.mapping.trigger_system import TriggerZone, TriggerZoneSystem
 from engine.world.mapping.world_builder import MapWorldBuilder
 
 __all__ = [
+    "CURRENT_MAP_VERSION",
+    "LEGACY_UNVERSIONED_VERSION",
+    "MappingSchemaError",
     "TransformDef",
     "VisualDef",
     "CollisionDef",

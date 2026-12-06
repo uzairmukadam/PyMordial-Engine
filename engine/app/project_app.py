@@ -647,6 +647,13 @@ class ProjectApp:
             self.world_builder.teardown_world(self)
             self.world_builder = None
 
+        # Release mapping-owned runtime state (sectors, scripts, triggers, streaming).
+        if getattr(self, "map_manager", None) is not None:
+            try:
+                self.map_manager.teardown()
+            except Exception:
+                pass
+
         if self.config.screenshot:
             try:
                 self.render_ctx.save_screenshot(str(self.config.screenshot))

@@ -4,6 +4,18 @@ This guide covers all built-in shapes, architectural brushes, custom 3D mesh ass
 
 ---
 
+## 0. Schema Versioning, Migration & Validation
+
+Serialized map/sector files carry an explicit `schema_version` (currently `CURRENT_MAP_VERSION = 1`, defined in `engine/world/mapping/schema.py`).
+
+- **Authored vs runtime:** `SectorDef`/`MapDef` are the authored data types; `SectorInstance` is the runtime lifecycle abstraction; `MapEntityNode` bridges an authored `EntityDef` to a runtime ECS entity + Rapier body.
+- **Migration boundary:** `load_sector_file` / `load_map_file` detect the version, run `_migrate` up to `CURRENT_MAP_VERSION`, then validate before constructing runtime objects. v1 is the only real schema version, so migration is currently a no-op boundary reserved for future evolution.
+- **Legacy/unversioned content:** files without a `schema_version` are interpreted as the current version (`LEGACY_UNVERSIONED_VERSION`). This keeps pre-versioning project content loadable.
+- **Unsupported versions:** a `schema_version` newer than `CURRENT_MAP_VERSION` raises `MappingSchemaError` before any runtime construction.
+- **Validation:** loaders reject empty/duplicate entity IDs within a sector, empty sector/map names, and duplicate sector names within a map. Errors raise `MappingSchemaError` with context.
+
+---
+
 ## 1. Built-In Visual Shapes (`VisualDef.shape`)
 
 Every map entity's visual geometry is declared via `VisualDef` (`"visual"` in map JSON). All unit shapes are centered at `(0, 0, 0)` and scaled by `transform.scale` `[sx, sy, sz]`.
