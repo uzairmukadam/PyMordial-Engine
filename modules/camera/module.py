@@ -46,11 +46,13 @@ class FlyCameraConfig:
     edits ProjectConfig, RenderConfig, or EngineTweaks.
     """
 
-    __slots__ = ("speed", "sensitivity")
+    __slots__ = ("speed", "sensitivity", "gamepad_look_speed")
 
-    def __init__(self, speed: float = 6.0, sensitivity: float = 0.002) -> None:
+    def __init__(self, speed: float = 6.0, sensitivity: float = 0.002, gamepad_look_speed: float = 2.5) -> None:
         self.speed = float(speed)
         self.sensitivity = float(sensitivity)
+        # Radians per second at full right-stick deflection (frame-rate independent).
+        self.gamepad_look_speed = float(gamepad_look_speed)
 
 
 class FlyCamera(ProjectModule):
@@ -117,8 +119,12 @@ class FlyCamera(ProjectModule):
             self._release_mouse_grab(app)
 
         # Left mouse button re-captures the mouse when it has been released.
-        if not input_mgr.is_mouse_grabbed and input_mgr.is_mouse_pressed(MouseButton.LEFT):
-            self._acquire_mouse_grab(app)
+        # Reconcile our own flag with the authoritative InputManager state first:
+        # a window focus loss can release the OS grab without our flag knowing.
+        if not input_mgr.is_mouse_grabbed:
+            self._mouse_grabbed = False
+            if input_mgr.is_mouse_pressed(MouseButton.LEFT):
+                self._acquire_mouse_grab(app)
 
         # ---- Mouse look (public mouse_delta attribute) ----
         # Only consume mouse movement while the mouse is actually captured for
@@ -135,6 +141,17 @@ class FlyCamera(ProjectModule):
             self._pitch -= my * self.config.sensitivity
             self._pitch = max(-math.pi / 2.0 + 0.01, min(math.pi / 2.0 - 0.01, self._pitch))
 
+        # ---- Gamepad look (right stick, frame-rate independent) ----
+        # Gamepad look must work regardless of mouse capture state. Analog stick
+        # deflection is an angular velocity, not a mouse delta, so it is scaled
+        # by dt to stay frame-rate independent.
+        look_x = input_mgr.get_axis("look_yaw")
+        look_y = input_mgr.get_axis("look_pitch")
+        if look_x != 0.0 or look_y != 0.0:
+            self._yaw -= look_x * self.config.gamepad_look_speed * float(dt)
+            self._pitch -= look_y * self.config.gamepad_look_speed * float(dt)
+            self._pitch = max(-math.pi / 2.0 + 0.01, min(math.pi / 2.0 - 0.01, self._pitch))
+
         # Recompute forward/right from yaw/pitch.
         forward = self._euler_forward(self._yaw, self._pitch)
         world_up = np.array([0.0, 1.0, 0.0], dtype=np.float32)
@@ -146,9 +163,12 @@ class FlyCamera(ProjectModule):
         self._camera.mark_dirty()
 
         # ---- Movement (lifecycle dt, frame-time independent) ----
-        mx_v = input_mgr.get_axis("flycam.move_right")
-        my_v = input_mgr.get_axis("flycam.move_forward")
+        # Combine keyboard axes with the gamepad left stick so both coexist.
+        mx_v = input_mgr.get_axis("flycam.move_right") + input_mgr.get_axis("move_right")
+        my_v = input_mgr.get_axis("flycam.move_forward") + input_mgr.get_axis("move_forward")
         mv_v = input_mgr.get_axis("flycam.move_up")
+        mx_v = max(-1.0, min(1.0, mx_v))
+        my_v = max(-1.0, min(1.0, my_v))
 
         move = np.zeros(3, dtype=np.float32)
         if mx_v != 0.0 or my_v != 0.0 or mv_v != 0.0:
@@ -175,6 +195,33 @@ class FlyCamera(ProjectModule):
 
     def on_ui(self, app: "ProjectApp") -> None:
         pass
+
+    # -- public API --------------------------------------------------------
+
+    def get_horizontal_forward(self) -> tuple[float, float, float]:
+        """Returns the camera's horizontal (Y-zeroed) forward direction.
+
+        Public API for other Modules (e.g. a Player) that need camera-relative
+        movement without reaching into camera internals.
+        """
+        fwd = self._euler_forward(self._yaw, self._pitch)
+        flat = np.array([fwd[0], 0.0, fwd[2]], dtype=np.float32)
+        n = float(np.linalg.norm(flat))
+        if n <= 1e-6:
+            return (0.0, 0.0, -1.0)
+        flat = flat / n
+        return (float(flat[0]), float(flat[1]), float(flat[2]))
+
+    def get_horizontal_right(self) -> tuple[float, float, float]:
+        """Returns the camera's horizontal right direction (public API)."""
+        fwd = self._euler_forward(self._yaw, self._pitch)
+        world_up = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+        right = np.cross(fwd, world_up)
+        n = float(np.linalg.norm(right))
+        if n <= 1e-6:
+            return (1.0, 0.0, 0.0)
+        right = right / n
+        return (float(right[0]), float(right[1]), float(right[2]))
 
     def on_event(self, app: "ProjectApp", event) -> bool:
         """Escape releases mouse capture."""

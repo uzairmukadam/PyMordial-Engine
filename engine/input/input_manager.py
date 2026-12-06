@@ -567,6 +567,20 @@ class InputManager:
             self.active_device = DeviceType.KEYBOARD_MOUSE
             self.mouse_wheel += event.y
 
+        elif ev_type == pygame.WINDOWFOCUSLOST:
+            # The OS releases the pointer grab when the window loses focus. If we
+            # keep the logical flag set, a later click cannot recapture (the
+            # camera guard sees a stale "already grabbed"). Reconcile the logical
+            # state with reality so normal interaction can recapture the mouse.
+            if self.is_mouse_grabbed:
+                self.is_mouse_grabbed = False
+                self.mouse_delta = (0, 0)
+                try:
+                    pygame.event.set_grab(False)
+                    pygame.mouse.set_visible(True)
+                except Exception:
+                    pass
+
         # --- SDL2 GameController Events (Standardized AAA Mapping) ---
         elif ev_type == pygame.CONTROLLERBUTTONDOWN:
             self.active_device = DeviceType.GAMEPAD
@@ -841,6 +855,9 @@ class InputManager:
     def set_mouse_grab(self, grab: bool) -> None:
         """Locks and hides mouse cursor for FPS or orbit cameras."""
         self.is_mouse_grabbed = grab
+        # Clear accumulated relative motion so the first delta after (re)capture
+        # does not produce a large camera jump.
+        self.mouse_delta = (0, 0)
         import os
 
         if os.environ.get("PYTEST_CURRENT_TEST"):
@@ -849,6 +866,7 @@ class InputManager:
             pygame.event.set_grab(grab)
             pygame.mouse.set_visible(not grab)
             if grab:
+                # Flush any pending relative motion accumulated while released.
                 pygame.mouse.get_rel()
         except Exception:
             pass

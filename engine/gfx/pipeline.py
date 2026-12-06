@@ -766,6 +766,24 @@ class RenderPipeline:
             self.render_graph = self._build_render_graph()
         return removed
 
+    def set_environment(self, provider: Any) -> None:
+        """Replaces the environment provider (sky/lighting) with a module-supplied one.
+
+        The previous provider is destroyed so its GPU resources are released. The
+        provider must satisfy the ``engine.gfx.environment.EnvironmentProvider``
+        contract. This is the public integration point a sky/atmosphere module
+        uses to supply its implementation without Core depending on it.
+        """
+        previous = getattr(self, "environment", None)
+        if previous is provider:
+            return
+        if previous is not None:
+            try:
+                previous.destroy()
+            except Exception:
+                pass
+        self.environment = provider
+
     def add_point_light(
         self,
         position: tuple[float, float, float],
