@@ -1,13 +1,17 @@
-"""Camera Module — first production Module for PyMordial Engine.
+"""Camera Module — production camera behaviors for PyMordial Engine.
 
-Provides FlyCamera, a first-person free-flight camera built on public Engine
-Core APIs (Input, Camera, Time).
+Provides two camera behaviors built on public Engine Core APIs (Input, Camera,
+Time):
+
+- ``FlyCamera`` — first-person free-flight camera.
+- ``ThirdPersonCamera`` — basic orbit/follow camera around a target entity.
 
 Public API::
 
     from modules.camera import FlyCamera, FlyCameraConfig
+    from modules.camera import ThirdPersonCamera, ThirdPersonCameraConfig
 
-The Module owns its configuration schema and lifecycle. The Project chooses
+Each Module owns its configuration schema and lifecycle. The Project chooses
 configuration values and whether to load the Module.
 """
 
@@ -15,9 +19,12 @@ from __future__ import annotations
 
 from .manifest import MODULE_MANIFEST
 from .module import FlyCamera, FlyCameraConfig
+from .third_person import ThirdPersonCamera, ThirdPersonCameraConfig
 
 __all__ = [
     "FlyCamera",
     "FlyCameraConfig",
+    "ThirdPersonCamera",
+    "ThirdPersonCameraConfig",
     "MODULE_MANIFEST",
 ]

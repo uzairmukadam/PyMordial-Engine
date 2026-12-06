@@ -121,9 +121,11 @@ class FlyCamera(ProjectModule):
         # Left mouse button re-captures the mouse when it has been released.
         # Reconcile our own flag with the authoritative InputManager state first:
         # a window focus loss can release the OS grab without our flag knowing.
+        # A click that the UI layer owns (e.g. a debug-menu widget) must NOT
+        # recapture the mouse; only unconsumed viewport clicks do.
         if not input_mgr.is_mouse_grabbed:
             self._mouse_grabbed = False
-            if input_mgr.is_mouse_pressed(MouseButton.LEFT):
+            if not input_mgr.ui_owns_mouse and input_mgr.is_mouse_pressed(MouseButton.LEFT):
                 self._acquire_mouse_grab(app)
 
         # ---- Mouse look (public mouse_delta attribute) ----

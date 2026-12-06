@@ -35,6 +35,7 @@ class InputManager:
         "mouse_wheel",
         "is_mouse_grabbed",
         "_was_mouse_grabbed",
+        "ui_owns_mouse",
         "should_quit",
         "context_stack",
         "haptics",
@@ -94,6 +95,12 @@ class InputManager:
         self.mouse_wheel = 0.0
         self.is_mouse_grabbed = False
         self._was_mouse_grabbed = False
+        # Generic UI mouse-ownership flag. When True, an overlay (e.g. the debug
+        # menu) currently owns the mouse interaction, so gameplay/camera logic
+        # must not treat mouse clicks as viewport interaction (e.g. recapture).
+        # The UI layer sets this each frame; InputManager never inspects UI
+        # geometry or implementation classes.
+        self.ui_owns_mouse = False
 
         self._actions: dict[str, ActionBinding] = {}
         self._debug_actions: dict[str, ActionBinding] = {}
@@ -870,6 +877,17 @@ class InputManager:
                 pygame.mouse.get_rel()
         except Exception:
             pass
+
+    def set_ui_mouse_ownership(self, owned: bool) -> None:
+        """Declares whether an overlay UI currently owns the mouse interaction.
+
+        Generic ownership signal: the UI layer (e.g. the debug menu) sets this
+        each frame based on whether it is actively consuming mouse input. Camera
+        and gameplay recapture logic consult ``ui_owns_mouse`` so that clicking a
+        UI widget does not recapture the mouse, while clicking the viewport still
+        does. InputManager never inspects UI geometry or classes.
+        """
+        self.ui_owns_mouse = bool(owned)
 
     def set_debug_mode(self, active: bool) -> None:
         """Activates debug input layer (suspends gameplay actions while keeping debug navigation)."""

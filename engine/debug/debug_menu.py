@@ -191,6 +191,25 @@ class DebugMenu:
         """Whether interactive debug panels should temporarily release gameplay input."""
         return self.show_graphics or self.show_game_tweaks or bool(self._custom_ui_callbacks)
 
+    def _publish_mouse_ownership(self) -> None:
+        """Publishes whether the debug UI currently owns the mouse to InputManager.
+
+        Uses Dear ImGui's authoritative ``want_capture_mouse`` signal, which is
+        True while the cursor is over an ImGui window or a widget is being
+        dragged. This lets gameplay/camera recapture logic distinguish a UI click
+        from a viewport click without knowing any UI geometry.
+        """
+        if self.input_mgr is None:
+            return
+        owned = False
+        if self.visible and imgui is not None and self.imgui_ctx is not None:
+            try:
+                imgui.set_current_context(self.imgui_ctx)
+                owned = bool(imgui.get_io().want_capture_mouse)
+            except Exception:
+                owned = False
+        self.input_mgr.set_ui_mouse_ownership(owned)
+
     def add_custom_ui(self, callback: Callable[[], None]) -> None:
         """Registers a custom UI rendering callback into the ImGui frame loop."""
         if callback not in self._custom_ui_callbacks:
@@ -1955,6 +1974,10 @@ class DebugMenu:
             except Exception:
                 pass
         self.renderer.render(imgui.get_draw_data())
+
+        # Publish UI mouse ownership AFTER the frame is built so ImGui's
+        # want_capture_mouse reflects this frame's hover/drag state.
+        self._publish_mouse_ownership()
 
         if gl is not None:
             try:
