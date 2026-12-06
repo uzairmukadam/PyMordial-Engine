@@ -17,6 +17,7 @@ configuration values and whether to load the Module.
 
 from __future__ import annotations
 
+from .actions import CAMERA_CONTEXT_NAME, build_camera_actions
 from .manifest import MODULE_MANIFEST
 from .module import FlyCamera, FlyCameraConfig
 from .third_person import ThirdPersonCamera, ThirdPersonCameraConfig
@@ -26,5 +27,7 @@ __all__ = [
     "FlyCameraConfig",
     "ThirdPersonCamera",
     "ThirdPersonCameraConfig",
+    "CAMERA_CONTEXT_NAME",
+    "build_camera_actions",
     "MODULE_MANIFEST",
 ]

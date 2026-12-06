@@ -9,6 +9,24 @@ Exposes:
 - save_bindings_to_file, load_bindings_from_file: Serialization
 """
 
+from engine.input.action_map import (
+    Action,
+    ActionContext,
+    ActionContextStack,
+    ActionMap,
+    ActionType,
+    Axis1DBinding,
+    Axis2DBinding,
+    Binding,
+    ButtonBinding,
+    Control,
+    DeviceClass,
+    DevicePolicy,
+    InputActions,
+    RawInputSource,
+    RawSnapshot,
+    parse_control,
+)
 from engine.input.actions import (
     ActionBinding,
     AxisBinding,
@@ -22,8 +40,11 @@ from engine.input.codes import (
     MouseButton,
 )
 from engine.input.context import InputContext, InputContextStack
+from engine.input.config import InputConfigError, load_input_config, load_input_config_file
 from engine.input.haptics import HapticsManager
 from engine.input.input_manager import InputManager
+from engine.input.overrides import BindingOverrides, RebindError
+from engine.input.processors import Clamp, DeadZone, Invert, Processor, Scale, Sensitivity
 from engine.input.rebinding import load_bindings_from_file, save_bindings_to_file
 
 __all__ = [
@@ -41,4 +62,34 @@ __all__ = [
     "HapticsManager",
     "save_bindings_to_file",
     "load_bindings_from_file",
+    # Semantic action layer
+    "Action",
+    "ActionContext",
+    "ActionContextStack",
+    "ActionMap",
+    "ActionType",
+    "Axis1DBinding",
+    "Axis2DBinding",
+    "Binding",
+    "ButtonBinding",
+    "Control",
+    "DeviceClass",
+    "DevicePolicy",
+    "InputActions",
+    "RawInputSource",
+    "RawSnapshot",
+    "parse_control",
+    # Value processors
+    "Processor",
+    "Scale",
+    "Invert",
+    "DeadZone",
+    "Sensitivity",
+    "Clamp",
+    # Data-driven configuration + rebinding
+    "InputConfigError",
+    "load_input_config",
+    "load_input_config_file",
+    "BindingOverrides",
+    "RebindError",
 ]

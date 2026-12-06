@@ -11,8 +11,10 @@ import pygame
 import pytest
 
 from engine.camera.camera import VirtualCamera
-from engine.input import InputManager
+from engine.input import InputActions, InputManager
 from engine.input.codes import GamepadAxis, GamepadButton, Key, MouseButton
+
+from modules.camera import build_camera_actions
 
 
 class _FakeApp:
@@ -21,6 +23,8 @@ class _FakeApp:
     def __init__(self, camera: VirtualCamera) -> None:
         self.camera_manager = type("CM", (), {"active_camera": camera})()
         self.input_manager = InputManager(register_defaults=True)
+        self.input_actions = InputActions(self.input_manager)
+        self.input_actions.add_context(build_camera_actions())
 
 
 def _frame(app: _FakeApp, flycam, events: list[pygame.event.Event], dt: float = 0.016) -> None:
@@ -28,6 +32,7 @@ def _frame(app: _FakeApp, flycam, events: list[pygame.event.Event], dt: float = 
     for e in events:
         app.input_manager.process_event(e)
     app.input_manager.update_axes()
+    app.input_actions.update()
     flycam.on_update(app, dt)
 
 
@@ -57,7 +62,7 @@ def test_mouse_capture_release_recapture_repeatable() -> None:
     cam = VirtualCamera(position=(0, 3, 8), target=(0, 1, 0), fov=60)
     app = _FakeApp(cam)
     fc = FlyCamera()
-    fc.config = FlyCameraConfig(speed=0.0, sensitivity=0.002)
+    fc.config = FlyCameraConfig(speed=0.0)
     fc.on_attach(app)
 
     assert app.input_manager.is_mouse_grabbed is True
@@ -78,7 +83,7 @@ def test_focus_loss_releases_capture_and_allows_recapture() -> None:
     cam = VirtualCamera(position=(0, 3, 8), target=(0, 1, 0), fov=60)
     app = _FakeApp(cam)
     fc = FlyCamera()
-    fc.config = FlyCameraConfig(speed=0.0, sensitivity=0.002)
+    fc.config = FlyCameraConfig(speed=0.0)
     fc.on_attach(app)
     assert app.input_manager.is_mouse_grabbed is True
 
@@ -100,7 +105,7 @@ def test_mouse_look_ignored_when_not_captured() -> None:
     cam = VirtualCamera(position=(0, 3, 8), target=(0, 1, 0), fov=60)
     app = _FakeApp(cam)
     fc = FlyCamera()
-    fc.config = FlyCameraConfig(speed=0.0, sensitivity=0.5)
+    fc.config = FlyCameraConfig(speed=0.0)
     fc.on_attach(app)
     app.input_manager.is_mouse_grabbed = False
 
@@ -165,7 +170,7 @@ def test_gamepad_look_works_while_mouse_released() -> None:
     cam = VirtualCamera(position=(0, 3, 8), target=(0, 1, 0), fov=60)
     app = _FakeApp(cam)
     fc = FlyCamera()
-    fc.config = FlyCameraConfig(speed=0.0, sensitivity=0.002, gamepad_look_speed=2.5)
+    fc.config = FlyCameraConfig(speed=0.0)
     fc.on_attach(app)
     app.input_manager.is_mouse_grabbed = False
 

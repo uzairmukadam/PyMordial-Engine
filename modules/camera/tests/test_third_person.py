@@ -13,9 +13,10 @@ import pygame
 import pytest
 
 from engine.camera.camera import VirtualCamera
-from engine.input import InputManager
+from engine.input import InputActions, InputManager
+from engine.input.codes import GamepadAxis
 
-from modules.camera import ThirdPersonCamera, ThirdPersonCameraConfig
+from modules.camera import ThirdPersonCamera, ThirdPersonCameraConfig, build_camera_actions
 
 
 class _FakeProxy:
@@ -58,15 +59,18 @@ class _FakeApp:
     def __init__(self, camera: VirtualCamera, target_pos=(0.0, 1.0, 0.0)) -> None:
         self.camera_manager = type("CM", (), {"active_camera": camera})()
         self.input_manager = InputManager(register_defaults=True)
+        self.input_actions = InputActions(self.input_manager)
+        self.input_actions.add_context(build_camera_actions())
         self.ecs = _FakeECS(target_pos)
         self.map_manager = _FakeMapManager(ecs_id=42)
 
 
-def _mouse_motion(rel_x: int, rel_y: int, input_mgr: InputManager) -> None:
+def _mouse_motion(rel_x: int, rel_y: int, app: _FakeApp) -> None:
     event = pygame.event.Event(
         pygame.MOUSEMOTION, pos=(0, 0), rel=(rel_x, rel_y), buttons=(0, 0, 0)
     )
-    input_mgr.process_event(event)
+    app.input_manager.process_event(event)
+    app.input_actions.update()
 
 
 @pytest.fixture
@@ -129,12 +133,12 @@ def test_camera_looks_at_target(camera: VirtualCamera, app: _FakeApp) -> None:
 
 
 def test_mouse_yaw_orbits(camera: VirtualCamera, app: _FakeApp) -> None:
-    cam = ThirdPersonCamera(ThirdPersonCameraConfig(distance=5.0, sensitivity=0.01))
+    cam = ThirdPersonCamera(ThirdPersonCameraConfig(distance=5.0))
     cam.on_attach(app)
     app.input_manager.is_mouse_grabbed = True
 
     start_pos = camera.position.copy()
-    _mouse_motion(100, 0, app.input_manager)
+    _mouse_motion(100, 0, app)
     cam.on_update(app, 1.0 / 60.0)
 
     # Horizontal orbit moves the camera around the target (X/Z change).
@@ -144,24 +148,24 @@ def test_mouse_yaw_orbits(camera: VirtualCamera, app: _FakeApp) -> None:
 
 
 def test_mouse_pitch_changes_height(camera: VirtualCamera, app: _FakeApp) -> None:
-    cam = ThirdPersonCamera(ThirdPersonCameraConfig(distance=5.0, sensitivity=0.01))
+    cam = ThirdPersonCamera(ThirdPersonCameraConfig(distance=5.0))
     cam.on_attach(app)
     app.input_manager.is_mouse_grabbed = True
 
     start_y = camera.position[1]
-    _mouse_motion(0, -100, app.input_manager)
+    _mouse_motion(0, -100, app)
     cam.on_update(app, 1.0 / 60.0)
     assert camera.position[1] != start_y
     cam.on_detach(app)
 
 
 def test_pitch_clamped(camera: VirtualCamera, app: _FakeApp) -> None:
-    cfg = ThirdPersonCameraConfig(distance=5.0, sensitivity=1.0, pitch_min=-0.5, pitch_max=0.5)
+    cfg = ThirdPersonCameraConfig(distance=5.0, pitch_min=-0.5, pitch_max=0.5)
     cam = ThirdPersonCamera(cfg)
     cam.on_attach(app)
     app.input_manager.is_mouse_grabbed = True
 
-    _mouse_motion(0, 100000, app.input_manager)
+    _mouse_motion(0, 100000, app)
     cam.on_update(app, 1.0 / 60.0)
     assert cam._pitch >= cfg.pitch_min - 1e-6
     assert cam._pitch <= cfg.pitch_max + 1e-6
@@ -169,27 +173,30 @@ def test_pitch_clamped(camera: VirtualCamera, app: _FakeApp) -> None:
 
 
 def test_mouse_ignored_when_not_captured(camera: VirtualCamera, app: _FakeApp) -> None:
-    cam = ThirdPersonCamera(ThirdPersonCameraConfig(distance=5.0, sensitivity=0.5))
+    cam = ThirdPersonCamera(ThirdPersonCameraConfig(distance=5.0))
     cam.on_attach(app)
     app.input_manager.is_mouse_grabbed = False
 
     start_pos = camera.position.copy()
-    _mouse_motion(100, 100, app.input_manager)
+    _mouse_motion(100, 100, app)
     cam.on_update(app, 1.0 / 60.0)
     assert np.allclose(camera.position, start_pos)
     cam.on_detach(app)
 
 
 def test_gamepad_orbit_works_when_mouse_released(camera: VirtualCamera, app: _FakeApp) -> None:
-    cam = ThirdPersonCamera(ThirdPersonCameraConfig(distance=5.0, gamepad_look_speed=2.0))
+    cam = ThirdPersonCamera(ThirdPersonCameraConfig(distance=5.0))
     cam.on_attach(app)
     app.input_manager.is_mouse_grabbed = False
 
     start_pos = camera.position.copy()
-    # Inject a right-stick yaw axis value directly into the public axis table.
-    app.input_manager._axes_values["look_yaw"] = 1.0
+    # Inject a right-stick yaw value into the raw gamepad axis table, then
+    # evaluate semantic actions exactly as the runtime does.
+    app.input_manager._pad_axes[int(GamepadAxis.RIGHT_STICK_X)] = 1.0
+    app.input_actions.update()
     cam.on_update(app, 0.1)
-    app.input_manager._axes_values["look_yaw"] = 0.0
+    app.input_manager._pad_axes[int(GamepadAxis.RIGHT_STICK_X)] = 0.0
+    app.input_actions.update()
 
     assert not np.allclose(camera.position, start_pos)
     cam.on_detach(app)
@@ -240,6 +247,7 @@ def test_viewport_click_recaptures(camera: VirtualCamera, app: _FakeApp) -> None
     app.input_manager.process_event(
         pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(10, 10))
     )
+    app.input_actions.update()
     cam.on_update(app, 1.0 / 60.0)
     assert app.input_manager.is_mouse_grabbed is True
     cam.on_detach(app)

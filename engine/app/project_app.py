@@ -25,7 +25,7 @@ from engine.core.state import GameStateManager
 from engine.gfx.context import RenderContext
 from engine.gfx.pipeline import RenderPipeline
 from engine.gfx.quality_presets import GraphicsQuality, get_quality_preset
-from engine.input import InputManager
+from engine.input import InputActions, InputManager
 from engine.physics.rapier_world import PhysicsManager
 from engine.ui import UIManager
 from engine.window import VSyncMode
@@ -48,6 +48,7 @@ class ProjectApp:
         "physics",
         "audio",
         "input_manager",
+        "input_actions",
         "camera_manager",
         "ui",
         "state_manager",
@@ -111,6 +112,10 @@ class ProjectApp:
         if not self.config.headless:
             self.input_manager.set_mouse_grab(False)
             self.input_manager._was_mouse_grabbed = False
+
+        # Semantic action layer: owned by the app, evaluated once per frame
+        # after raw input is polled. Consumers (cameras, gameplay) read it.
+        self.input_actions = InputActions(self.input_manager)
 
         fixed_dt = 1.0 / max(1.0, float(self.config.fixed_hz))
         self.engine_loop = EngineLoop(ecs=self.ecs, input_manager=self.input_manager, fixed_dt=fixed_dt)
@@ -601,6 +606,11 @@ class ProjectApp:
                 if self.input_manager.should_quit:
                     self.is_running = False
                     break
+
+                # 1b. Evaluate semantic actions once per frame from the raw
+                # snapshot captured above. Consumers read this state; they never
+                # re-poll the backend or trigger re-evaluation.
+                self.input_actions.update()
 
                 # 2. Step simulation, interpolation, and rendering
                 self.step_frame(dt)

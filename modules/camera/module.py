@@ -2,24 +2,25 @@
 
 Provides a first-person free-flight camera using only public Engine Core APIs:
 
-- ``engine.input.InputManager`` for movement/look input (owned bindings +
-  input context)
+- ``engine.input.InputActions`` for semantic movement/look actions
 - ``engine.camera.camera.VirtualCamera`` for view/projection state
 - ``engine.camera.camera_manager.CameraManager`` for active camera ownership
 
-The Module owns its configuration schema (``FlyCameraConfig``), its input
-bindings/context, and its lifecycle. The Project chooses the configuration
-values and whether to load the Module.
+The Module owns its configuration schema (``FlyCameraConfig``) and its
+lifecycle. It consumes *semantic actions* (``move``, ``look``, ``look_rate``,
+``move_up``, ``boost``) and never interprets physical keyboard/mouse/gamepad
+controls itself. Input feel (sensitivity/inversion/dead zone) is configured in
+the input action layer (see ``modules.camera.actions``), not here.
 
-Controls (public Core input bindings owned by this Module):
+Controls (semantic actions, configured by the Project):
 
-    W / S     forward / backward
-    A / D     strafe right / left
-    Space     move up
-    LCTRL     move down
-    mouse     yaw / pitch (only while the mouse is captured)
-    Escape    release mouse capture
-    LMB       re-capture the mouse (when released)
+    move          WASD / left stick
+    look          mouse delta
+    look_rate     right stick
+    move_up       Space / Left Ctrl
+    boost         Left Shift
+    release_mouse Escape
+    recapture_mouse Left mouse button
 """
 
 from __future__ import annotations
@@ -31,9 +32,7 @@ import numpy as np
 
 from engine.app.module import ProjectModule
 from engine.camera.camera import VirtualCamera
-from engine.input import InputContext, InputContextStack
-from engine.input.codes import Key, MouseButton
-from engine.input.input_manager import InputManager
+from engine.input import InputActions
 
 if TYPE_CHECKING:
     from engine.app.project_app import ProjectApp
@@ -42,38 +41,31 @@ if TYPE_CHECKING:
 class FlyCameraConfig:
     """FlyCamera configuration schema owned by the Module.
 
-    The Project instantiates this with its chosen values; the Module never
-    edits ProjectConfig, RenderConfig, or EngineTweaks.
+    Only genuine camera behaviour lives here. Input feel (sensitivity,
+    inversion, dead zone, device policy) belongs to the input action layer.
     """
 
-    __slots__ = ("speed", "sensitivity", "gamepad_look_speed")
+    __slots__ = ("speed", "boost_multiplier")
 
-    def __init__(self, speed: float = 6.0, sensitivity: float = 0.002, gamepad_look_speed: float = 2.5) -> None:
+    def __init__(self, speed: float = 6.0, boost_multiplier: float = 2.5) -> None:
         self.speed = float(speed)
-        self.sensitivity = float(sensitivity)
-        # Radians per second at full right-stick deflection (frame-rate independent).
-        self.gamepad_look_speed = float(gamepad_look_speed)
+        self.boost_multiplier = float(boost_multiplier)
 
 
 class FlyCamera(ProjectModule):
     """First-person free-flight camera Module.
 
-    Registers its own input bindings on attach, applies mouse look and
-    dt-scaled movement to the active VirtualCamera each variable frame, and
-    releases all Module-owned input state on detach. No private Core or
-    Project access.
+    Consumes semantic actions each variable frame and applies mouse look and
+    dt-scaled movement to the active VirtualCamera. Mouse capture policy is
+    driven by the ``release_mouse`` / ``recapture_mouse`` semantic actions.
     """
 
     name = "FlyCamera"
 
-    # Input context name owned by this Module.
-    _CONTEXT_NAME = "flycamera"
-
     def __init__(self) -> None:
         self.config = FlyCameraConfig()
         self._camera: VirtualCamera | None = None
-        self._input: InputManager | None = None
-        self._context: InputContext | None = None
+        self._actions: InputActions | None = None
         self._pitch = 0.0
         self._yaw = 0.0
         self._attached = False
@@ -82,19 +74,16 @@ class FlyCamera(ProjectModule):
     # -- lifecycle ---------------------------------------------------------
 
     def on_attach(self, app: "ProjectApp") -> None:
-        """Bind to the active camera, register owned input bindings, capture mouse."""
+        """Bind to the active camera and the semantic action service."""
         cam = app.camera_manager.active_camera
         if cam is None:
             raise RuntimeError("FlyCamera requires an active VirtualCamera")
         self._camera = cam
-        self._input = app.input_manager
+        self._actions = app.input_actions
 
         # Initialize yaw/pitch from current camera orientation so attachment
         # does not cause a jump.
         self._yaw, self._pitch = self._yaw_pitch_from_forward(cam.get_forward_vector())
-
-        # Register owned input bindings and push the context.
-        self._register_bindings()
 
         # Acquire mouse capture for look input.
         self._acquire_mouse_grab(app)
@@ -105,53 +94,33 @@ class FlyCamera(ProjectModule):
         pass
 
     def on_update(self, app: "ProjectApp", dt: float) -> None:
-        """Apply mouse look and dt-scaled movement to the active camera.
-
-        Uses the lifecycle ``dt`` as the canonical movement timestep.
-        """
-        if self._camera is None or not self._attached or self._input is None:
+        """Apply semantic look and dt-scaled movement to the active camera."""
+        if self._camera is None or not self._attached or self._actions is None:
             return
 
-        input_mgr: InputManager = self._input
+        actions: InputActions = self._actions
+        input_mgr = app.input_manager
 
-        # Escape releases mouse capture (owned action).
-        if input_mgr.is_action_pressed("flycam.release_mouse"):
+        # Escape releases mouse capture (semantic action).
+        if actions.pressed("release_mouse"):
             self._release_mouse_grab(app)
 
-        # Left mouse button re-captures the mouse when it has been released.
-        # Reconcile our own flag with the authoritative InputManager state first:
-        # a window focus loss can release the OS grab without our flag knowing.
-        # A click that the UI layer owns (e.g. a debug-menu widget) must NOT
-        # recapture the mouse; only unconsumed viewport clicks do.
+        # Left mouse button re-captures the mouse when released, unless the UI
+        # layer currently owns the click (e.g. a debug-menu widget).
         if not input_mgr.is_mouse_grabbed:
             self._mouse_grabbed = False
-            if not input_mgr.ui_owns_mouse and input_mgr.is_mouse_pressed(MouseButton.LEFT):
+            if not input_mgr.ui_owns_mouse and actions.pressed("recapture_mouse"):
                 self._acquire_mouse_grab(app)
 
-        # ---- Mouse look (public mouse_delta attribute) ----
-        # Only consume mouse movement while the mouse is actually captured for
-        # camera control. When capture is released, mouse motion must not rotate
-        # the camera. The authoritative capture state lives on InputManager.
-        mx, my = input_mgr.mouse_delta
-        if input_mgr.is_mouse_grabbed and (mx != 0.0 or my != 0.0):
-            # Screen-space mouse delta -> camera yaw/pitch.
-            # Moving the mouse right (mx > 0) must rotate the view right, and
-            # moving the mouse up (my < 0 in screen space) must look up. The
-            # euler convention below uses +yaw = look right and +pitch = look up,
-            # so both axes are negated relative to raw screen delta.
-            self._yaw -= mx * self.config.sensitivity
-            self._pitch -= my * self.config.sensitivity
-            self._pitch = max(-math.pi / 2.0 + 0.01, min(math.pi / 2.0 - 0.01, self._pitch))
-
-        # ---- Gamepad look (right stick, frame-rate independent) ----
-        # Gamepad look must work regardless of mouse capture state. Analog stick
-        # deflection is an angular velocity, not a mouse delta, so it is scaled
-        # by dt to stay frame-rate independent.
-        look_x = input_mgr.get_axis("look_yaw")
-        look_y = input_mgr.get_axis("look_pitch")
-        if look_x != 0.0 or look_y != 0.0:
-            self._yaw -= look_x * self.config.gamepad_look_speed * float(dt)
-            self._pitch -= look_y * self.config.gamepad_look_speed * float(dt)
+        # ---- Look (semantic) ----
+        # ``look`` is a per-frame mouse delta (already sensitivity-scaled and
+        # Y-corrected by the binding). ``look_rate`` is a gamepad angular
+        # velocity that must be scaled by dt to stay frame-rate independent.
+        look_x, look_y = actions.value("look")
+        rate_x, rate_y = actions.value("look_rate")
+        if look_x != 0.0 or look_y != 0.0 or rate_x != 0.0 or rate_y != 0.0:
+            self._yaw -= look_x + rate_x * float(dt)
+            self._pitch += look_y + rate_y * float(dt)
             self._pitch = max(-math.pi / 2.0 + 0.01, min(math.pi / 2.0 - 0.01, self._pitch))
 
         # Recompute forward/right from yaw/pitch.
@@ -164,18 +133,16 @@ class FlyCamera(ProjectModule):
         self._camera.up = world_up
         self._camera.mark_dirty()
 
-        # ---- Movement (lifecycle dt, frame-time independent) ----
-        # Combine keyboard axes with the gamepad left stick so both coexist.
-        mx_v = input_mgr.get_axis("flycam.move_right") + input_mgr.get_axis("move_right")
-        my_v = input_mgr.get_axis("flycam.move_forward") + input_mgr.get_axis("move_forward")
-        mv_v = input_mgr.get_axis("flycam.move_up")
-        mx_v = max(-1.0, min(1.0, mx_v))
-        my_v = max(-1.0, min(1.0, my_v))
+        # ---- Movement (semantic, lifecycle dt) ----
+        mx_v, my_v = actions.value("move")
+        mv_v = actions.value("move_up")
+        speed = self.config.speed
+        if actions.held("boost"):
+            speed *= self.config.boost_multiplier
 
-        move = np.zeros(3, dtype=np.float32)
         if mx_v != 0.0 or my_v != 0.0 or mv_v != 0.0:
             # Horizontal movement uses the camera's yaw direction (Y zeroed)
-            # so W/S/A/D stay level; vertical motion is handled by Space/LCTRL.
+            # so W/S/A/D stay level; vertical motion is handled by move_up.
             flat_forward = np.array([forward[0], 0.0, forward[2]], dtype=np.float32)
             flat_len = float(np.linalg.norm(flat_forward))
             if flat_len > 1e-6:
@@ -185,13 +152,14 @@ class FlyCamera(ProjectModule):
             if flat_right_len > 1e-6:
                 flat_right = flat_right / flat_right_len
 
+            move = np.zeros(3, dtype=np.float32)
             move += flat_right * float(mx_v)
             move += flat_forward * float(my_v)
             move += world_up * float(mv_v)
             length = float(np.linalg.norm(move))
             if length > 1e-6:
                 move = move / length
-            self._camera.position += move * self.config.speed * float(dt)
+            self._camera.position += move * speed * float(dt)
             self._camera.target = self._camera.position + forward
             self._camera.mark_dirty()
 
@@ -226,74 +194,22 @@ class FlyCamera(ProjectModule):
         return (float(right[0]), float(right[1]), float(right[2]))
 
     def on_event(self, app: "ProjectApp", event) -> bool:
-        """Escape releases mouse capture."""
-        if self._input is None:
-            return False
-        # Escape is handled via the input system below; keep on_event a no-op
-        # so the Module does not swallow Project events.
+        """FlyCamera does not consume Project events; input is action-driven."""
         return False
 
     def on_detach(self, app: "ProjectApp") -> None:
-        """Release mouse capture, pop owned context, clear references."""
+        """Release mouse capture and clear references."""
         self._release_mouse_grab(app)
-        if self._context is not None and self._input is not None:
-            self._input.context_stack.pop_context(self._CONTEXT_NAME)
-            self._context = None
         self._camera = None
-        self._input = None
+        self._actions = None
         self._attached = False
         self._mouse_grabbed = False
 
-    # -- input ownership ---------------------------------------------------
-
-    def _register_bindings(self) -> None:
-        """Register FlyCamera-owned axes/actions and push its input context."""
-        input_mgr: InputManager = self._input
-        if input_mgr is None:
-            return
-
-        ctx_stack: InputContextStack = input_mgr.context_stack
-
-        # Avoid duplicate registration on re-attach.
-        existing = ctx_stack.get_context(self._CONTEXT_NAME)
-        if existing is not None:
-            self._context = existing
-            return
-
-        ctx = InputContext(name=self._CONTEXT_NAME, priority=100, blocks_lower_contexts=False)
-
-        # Movement axes (digital keys). Capture public binding return values.
-        fwd_binding = input_mgr.bind_axis(
-            "flycam.move_forward",
-            pos_key=Key.W,
-            neg_key=Key.S,
-        )
-        right_binding = input_mgr.bind_axis(
-            "flycam.move_right",
-            pos_key=Key.D,
-            neg_key=Key.A,
-        )
-        up_binding = input_mgr.bind_axis(
-            "flycam.move_up",
-            pos_key=Key.SPACE,
-            neg_key=Key.LCTRL,
-        )
-
-        ctx.register_axis(fwd_binding)
-        ctx.register_axis(right_binding)
-        ctx.register_axis(up_binding)
-
-        # Escape releases mouse capture (owned action, not consumed by lower layers).
-        release_binding = input_mgr.bind_action("flycam.release_mouse", keys=[Key.ESCAPE])
-        ctx.register_action(release_binding, consume_on_trigger=False)
-
-        # Push the context so FlyCamera input is active during gameplay.
-        ctx_stack.push_context(ctx)
-        self._context = ctx
+    # -- mouse capture -----------------------------------------------------
 
     def _acquire_mouse_grab(self, app: "ProjectApp") -> None:
         """Request mouse capture through the public input API."""
-        input_mgr: InputManager = self._input
+        input_mgr = app.input_manager
         if input_mgr is None or self._mouse_grabbed:
             return
         try:
@@ -305,7 +221,7 @@ class FlyCamera(ProjectModule):
 
     def _release_mouse_grab(self, app: "ProjectApp") -> None:
         """Release mouse capture if this Module acquired it."""
-        input_mgr: InputManager = self._input
+        input_mgr = app.input_manager
         if input_mgr is None or not self._mouse_grabbed:
             return
         try:

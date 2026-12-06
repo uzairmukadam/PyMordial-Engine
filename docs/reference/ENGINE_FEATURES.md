@@ -21,6 +21,63 @@ PyMordial Engine is a high-performance, modular 3D game engine built in Python 3
 - Fast, type-safe synchronous publisher-subscriber event dispatcher.
 - Built-in event types for window resize, focus changes, input actions, and custom project triggers.
 
+### 1.4 Semantic Input Actions (`engine.input.action_map`)
+- Layers device-agnostic semantic actions on top of the raw `InputManager` backend, which remains the authoritative source of physical device state.
+- Action types: `BUTTON` (`pressed`/`held`/`released`), `AXIS_1D` (scalar), `AXIS_2D` (vector).
+- Bindings reference normalized control identifiers (`keyboard.w`, `mouse.delta_x`, `gamepad.left_stick_x`, `gamepad.button_south`, …). One action may have many bindings across device classes; there is a single `move` action, never `keyboard_move`/`gamepad_move`.
+- `DevicePolicy` enables/disables the `KEYBOARD_MOUSE` and `GAMEPAD` device classes without deleting bindings.
+- `InputActions.update()` evaluates every action once per frame from a single raw snapshot (mouse delta captured once), so `pressed`/`released` edges stay frame-correct and delta is not consumed twice. Queries never re-poll the backend.
+- Action definitions are supplied by projects/modules; nothing game-specific lives in Core.
+
+#### Value processors (`engine.input.processors`)
+- Bindings carry an ordered, immutable processor pipeline that transforms the raw contribution before aggregation: `Scale`, `Invert`, `DeadZone`, `Sensitivity`, `Clamp`. Processors execute in declaration order and never poll devices.
+- `Invert` supports independent X/Y inversion for `AXIS_2D`; `DeadZone` supports radial (stick) or per-axis modes; `Sensitivity` scales look-style values. Legacy inline binding parameters (`invert`, `deadzone`, `scale`) are rationalized into this single pipeline.
+
+#### Semantic contexts (`ActionContext` / `ActionContextStack`)
+- Actions belong to a named `ActionContext` with an `enabled` flag and an integer `priority`. `ActionContextStack` evaluates active contexts highest-priority first.
+- An action declared with `consume=True` claims the physical controls it uses while active, so lower-priority contexts cannot also trigger from them. Disabled contexts contribute nothing and reset their cached values.
+- These are distinct from the raw `InputContext`/`InputContextStack` (which layer raw bindings for debug/gameplay suppression).
+
+#### Runtime ownership
+- `ProjectApp` owns a single `InputActions` instance (`app.input_actions`) and calls `update()` exactly once per frame, after `InputManager.poll_events()` and before `step_frame()`. Consumers read the evaluated state and never trigger re-evaluation.
+
+#### Camera consumption
+- `FlyCamera` and `ThirdPersonCamera` consume semantic actions (`move`, `look`, `look_rate`, `move_up`, `boost`, `release_mouse`, `recapture_mouse`) and never interpret physical devices. Input feel (sensitivity, inversion, dead zone, device policy) lives in the action layer, not the camera config. Mouse-Y is corrected by the mouse `look` binding's `Invert` processor, so inverted-Y remains a configuration choice.
+
+#### Data-driven configuration (`engine.input.config`)
+- Projects describe their input in JSON and load it with `load_input_config(dict)` / `load_input_config_file(path)`. The loader builds the existing `ActionContextStack` → `ActionContext` → `ActionMap` → `Action` → `Binding` → `Processor` objects; it contains no evaluation logic.
+- The minimal project ships `projects/minimal/input_config.json` and assigns the result to `app.input_actions.contexts`.
+- Developer-facing `invert_y` is intuitive: `false` = normal look (mouse/stick up → look up), `true` = deliberately inverted. The raw screen-space / SDL Y correction is applied internally by the loader and never leaks into the config. Mouse and gamepad inversion are independent.
+- Validation (`InputConfigError`) rejects unknown action types, malformed controls, unsupported processors, invalid processor arguments, duplicate actions/contexts, and invalid device-policy values, naming the offending context/action/binding/processor.
+
+```json
+{
+  "device_policy": { "keyboard_mouse": true, "gamepad": true },
+  "contexts": [
+    {
+      "name": "camera",
+      "priority": 0,
+      "actions": [
+        {
+          "name": "look",
+          "type": "axis_2d",
+          "bindings": [
+            { "kind": "mouse_delta", "invert_y": false,
+              "processors": [{ "type": "sensitivity", "sensitivity": 0.002 }] }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+#### Runtime rebinding & user overrides (`engine.input.overrides`)
+- `BindingOverrides` changes an existing binding slot at runtime without mutating project defaults: `overrides.rebind(actions, context="camera", action="boost", control="keyboard.f")`. The original default control is remembered.
+- Overrides serialize to a small JSON set (`to_dict`/`save`/`load`/`load_file`) containing only the changes, not the whole action map.
+- Reset restores effective behavior from project defaults: `reset_binding` (one slot), `reset_action` (all slots of an action), `reset_all` (everything). Reset never reconstructs unrelated input state.
+- Project defaults are immutable from the rebinding layer's perspective; user overrides are a separate layer applied on defaults to produce effective bindings.
+
 ---
 
 ## 2. Rendering Pipeline (`engine.gfx.pipeline.RenderPipeline`)

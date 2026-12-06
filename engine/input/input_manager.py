@@ -859,6 +859,10 @@ class InputManager:
     def is_gamepad_released(self, button: int | GamepadButton) -> bool:
         return int(button) in self._pad_released
 
+    def get_gamepad_axis(self, axis: int | GamepadAxis) -> float:
+        """Returns the raw normalized value of a gamepad analog axis in [-1.0, +1.0]."""
+        return self._pad_axes.get(int(axis), 0.0)
+
     def set_mouse_grab(self, grab: bool) -> None:
         """Locks and hides mouse cursor for FPS or orbit cameras."""
         self.is_mouse_grabbed = grab
