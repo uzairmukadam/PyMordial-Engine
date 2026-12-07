@@ -315,6 +315,105 @@ impl PyRapierWorld {
         Ok(())
     }
 
+    /// Attach a primitive collider with a local offset/rotation relative to the body.
+    ///
+    /// `shape_type` is one of "box"|"cube"|"sphere"|"capsule"|"cylinder"|"cone"|"plane".
+    /// `dimensions` follows the same convention as the individual primitive methods.
+    /// Used for compound collision where multiple colliders share one body.
+    #[pyo3(signature = (
+        entity_id,
+        shape_type,
+        dimensions,
+        density=None,
+        friction=None,
+        restitution=None,
+        offset_x=0.0,
+        offset_y=0.0,
+        offset_z=0.0,
+        rot_x=0.0,
+        rot_y=0.0,
+        rot_z=0.0,
+        rot_w=1.0,
+    ))]
+    pub fn attach_primitive_collider_at(
+        &mut self,
+        entity_id: u32,
+        shape_type: &str,
+        dimensions: Vec<f32>,
+        density: Option<f32>,
+        friction: Option<f32>,
+        restitution: Option<f32>,
+        offset_x: f32,
+        offset_y: f32,
+        offset_z: f32,
+        rot_x: f32,
+        rot_y: f32,
+        rot_z: f32,
+        rot_w: f32,
+    ) -> PyResult<()> {
+        let handle = *self.handles.get(&entity_id).ok_or_else(|| {
+            pyo3::exceptions::PyKeyError::new_err(format!("Entity {} has no rigid body", entity_id))
+        })?;
+
+        let shape = shape_type.to_lowercase();
+        let mut builder = match shape.as_str() {
+            "box" | "cube" => {
+                let hx = dimensions.first().copied().unwrap_or(0.5);
+                let hy = dimensions.get(1).copied().unwrap_or(hx);
+                let hz = dimensions.get(2).copied().unwrap_or(hx);
+                ColliderBuilder::cuboid(hx, hy, hz)
+            }
+            "sphere" => ColliderBuilder::ball(dimensions.first().copied().unwrap_or(0.5)),
+            "capsule" => {
+                let hh = dimensions.first().copied().unwrap_or(0.5);
+                let r = dimensions.get(1).copied().unwrap_or(hh * 0.5);
+                ColliderBuilder::capsule_y(hh, r)
+            }
+            "cylinder" => {
+                let hh = dimensions.first().copied().unwrap_or(0.5);
+                let r = dimensions.get(1).copied().unwrap_or(hh * 0.5);
+                ColliderBuilder::cylinder(hh, r)
+            }
+            "cone" => {
+                let hh = dimensions.first().copied().unwrap_or(0.5);
+                let r = dimensions.get(1).copied().unwrap_or(hh * 0.5);
+                ColliderBuilder::cone(hh, r)
+            }
+            "plane" => {
+                let hx = dimensions.first().copied().unwrap_or(0.5);
+                let hz = dimensions.get(1).copied().unwrap_or(hx);
+                let th = dimensions.get(2).copied().unwrap_or(0.05).max(0.001) * 0.5;
+                ColliderBuilder::cuboid(hx, th, hz)
+            }
+            _ => {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "Unsupported primitive shape type: {}",
+                    shape_type
+                )))
+            }
+        };
+
+        let rot = nalgebra::UnitQuaternion::new_normalize(
+            nalgebra::Quaternion::new(rot_w, rot_x, rot_y, rot_z),
+        );
+        builder = builder.position(Isometry::from_parts(
+            Translation::from(vector![offset_x, offset_y, offset_z]),
+            rot,
+        ));
+        if let Some(d) = density {
+            builder = builder.density(d);
+        }
+        if let Some(f) = friction {
+            builder = builder.friction(f);
+        }
+        if let Some(r) = restitution {
+            builder = builder.restitution(r);
+        }
+        let collider = builder.build();
+        self.collider_set.insert_with_parent(collider, handle, &mut self.rigid_body_set);
+        Ok(())
+    }
+
     /// Attach a convex-hull collider built from a flat XYZ vertex list.
     ///
     /// `vertices` is a flat `[x0, y0, z0, x1, y1, z1, ...]` list. Rapier builds

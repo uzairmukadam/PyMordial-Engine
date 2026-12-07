@@ -48,6 +48,11 @@ VALID_PRIMITIVE_SHAPES = frozenset(
 )
 VALID_STREAMING_MODES = frozenset({"monolithic", "linear_triggers", "spatial_grid"})
 
+# W2A2: authored collision types. Primitives plus explicit mesh/compound/none.
+VALID_COLLISION_TYPES = VALID_PRIMITIVE_SHAPES | frozenset({"none", "convex", "trimesh", "compound"})
+# Only inline geometry is implemented in W2A2; other sources fail clearly.
+VALID_COLLISION_SOURCES = frozenset({"inline"})
+
 
 def _to_tuple_floats(val: Any, expected_len: int, name: str) -> tuple[float, ...]:
     """Helper to validate and cast sequence to a tuple of floats."""
@@ -56,6 +61,39 @@ def _to_tuple_floats(val: Any, expected_len: int, name: str) -> tuple[float, ...
     if len(val) != expected_len:
         raise ValueError(f"{name} must have length {expected_len}, got {len(val)}")
     return tuple(float(x) for x in val)
+
+
+def _parse_vertices(raw: Any, name: str) -> tuple[tuple[float, float, float], ...]:
+    """Validates and normalizes inline vertex data into a tuple of XYZ tuples."""
+    if not isinstance(raw, (list, tuple)) or len(raw) == 0:
+        raise ValueError(f"{name} vertices must be a non-empty list of [x, y, z] points")
+    out: list[tuple[float, float, float]] = []
+    for i, pt in enumerate(raw):
+        if not isinstance(pt, (list, tuple)) or len(pt) != 3:
+            raise ValueError(f"{name} vertex {i} must be [x, y, z], got {pt!r}")
+        x, y, z = float(pt[0]), float(pt[1]), float(pt[2])
+        if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+            raise ValueError(f"{name} vertex {i} contains a non-finite value: {pt!r}")
+        out.append((x, y, z))
+    return tuple(out)
+
+
+def _parse_indices(raw: Any, vertex_count: int, name: str) -> tuple[tuple[int, int, int], ...]:
+    """Validates and normalizes inline triangle index data."""
+    if not isinstance(raw, (list, tuple)) or len(raw) == 0:
+        raise ValueError(f"{name} indices must be a non-empty list of [a, b, c] triangles")
+    out: list[tuple[int, int, int]] = []
+    for i, tri in enumerate(raw):
+        if not isinstance(tri, (list, tuple)) or len(tri) != 3:
+            raise ValueError(f"{name} triangle {i} must be [a, b, c], got {tri!r}")
+        a, b, c = int(tri[0]), int(tri[1]), int(tri[2])
+        for idx in (a, b, c):
+            if idx < 0 or idx >= vertex_count:
+                raise ValueError(
+                    f"{name} triangle {i} index {idx} is out of range for {vertex_count} vertices"
+                )
+        out.append((a, b, c))
+    return tuple(out)
 
 
 @dataclass(slots=True)
@@ -160,7 +198,11 @@ class VisualDef:
 
 @dataclass(slots=True)
 class SubColliderDef:
-    """A single sub-collider within a compound collision hierarchy."""
+    """A single sub-collider within a compound collision hierarchy.
+
+    Supports primitive shapes plus inline ``convex`` and ``trimesh`` children.
+    Nested ``compound`` children are not supported in W2A2.
+    """
 
     shape: str = "box"
     offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -168,10 +210,15 @@ class SubColliderDef:
     dimensions: tuple[float, ...] = (0.5, 0.5, 0.5)
     friction: float = 0.8
     restitution: float = 0.0
+    source: str | None = None
+    vertices: tuple[tuple[float, float, float], ...] | None = None
+    indices: tuple[tuple[int, int, int], ...] | None = None
 
     def __post_init__(self) -> None:
         shape_norm = self.shape.lower()
-        if shape_norm not in VALID_PRIMITIVE_SHAPES:
+        if shape_norm == "compound":
+            raise ValueError("Nested compound sub-colliders are not supported.")
+        if shape_norm not in VALID_COLLISION_TYPES or shape_norm == "none":
             raise ValueError(f"Unknown sub-collider shape '{self.shape}'.")
         object.__setattr__(self, "shape", shape_norm)
         object.__setattr__(self, "offset", _to_tuple_floats(self.offset, 3, "offset"))
@@ -183,8 +230,22 @@ class SubColliderDef:
         object.__setattr__(self, "friction", float(self.friction))
         object.__setattr__(self, "restitution", float(self.restitution))
 
+        if shape_norm in ("convex", "trimesh"):
+            src = (self.source or "inline").lower()
+            if src not in VALID_COLLISION_SOURCES:
+                raise ValueError(
+                    f"Sub-collider '{shape_norm}' source '{self.source}' is unsupported; only 'inline' is implemented."
+                )
+            object.__setattr__(self, "source", src)
+            verts = _parse_vertices(self.vertices, f"sub-collider {shape_norm}")
+            if shape_norm == "convex" and len(verts) < 4:
+                raise ValueError("convex sub-collider requires at least 4 vertices")
+            object.__setattr__(self, "vertices", verts)
+            if shape_norm == "trimesh":
+                object.__setattr__(self, "indices", _parse_indices(self.indices, len(verts), "sub-collider trimesh"))
+
     def to_dict(self) -> dict[str, Any]:
-        return {
+        d: dict[str, Any] = {
             "shape": self.shape,
             "offset": list(self.offset),
             "rotation": list(self.rotation),
@@ -192,6 +253,12 @@ class SubColliderDef:
             "friction": self.friction,
             "restitution": self.restitution,
         }
+        if self.shape in ("convex", "trimesh"):
+            d["source"] = self.source or "inline"
+            d["vertices"] = [list(v) for v in (self.vertices or ())]
+            if self.shape == "trimesh":
+                d["indices"] = [list(t) for t in (self.indices or ())]
+        return d
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SubColliderDef:
@@ -202,22 +269,33 @@ class SubColliderDef:
             dimensions=data.get("dimensions", (0.5, 0.5, 0.5)),
             friction=data.get("friction", 0.8),
             restitution=data.get("restitution", 0.0),
+            source=data.get("source"),
+            vertices=data.get("vertices"),
+            indices=data.get("indices"),
         )
 
 
 @dataclass(slots=True)
 class CollisionDef:
-    """Rapier3D physics collider descriptor."""
+    """Rapier3D physics collider descriptor.
+
+    ``shape`` selects the collision type: a primitive name, ``"none"``,
+    ``"convex"``, ``"trimesh"``, or ``"compound"``. Inline mesh geometry is
+    supplied via ``vertices``/``indices`` with ``source="inline"``.
+    """
 
     enabled: bool = True
     body_type: str = "fixed"  # "fixed", "dynamic", "kinematic_position", "kinematic_velocity"
-    shape: str = "box"  # "box", "cube", "sphere", "capsule", "cylinder", "cone", "plane", "round_box"
+    shape: str = "box"
     dimensions: tuple[float, ...] = (0.5, 0.5, 0.5)  # Half-extents or (radius,) or (half_h, radius)
     friction: float = 0.8
     restitution: float = 0.0
     density: float | None = None
     is_sensor: bool = False
     compound: list[SubColliderDef] | None = None
+    source: str | None = None
+    vertices: tuple[tuple[float, float, float], ...] | None = None
+    indices: tuple[tuple[int, int, int], ...] | None = None
 
     def __post_init__(self) -> None:
         body_norm = self.body_type.lower()
@@ -226,8 +304,10 @@ class CollisionDef:
         object.__setattr__(self, "body_type", body_norm)
 
         shape_norm = self.shape.lower()
-        if shape_norm not in VALID_PRIMITIVE_SHAPES:
-            raise ValueError(f"Unknown collision shape '{self.shape}'. Expected one of {sorted(VALID_PRIMITIVE_SHAPES)}")
+        if shape_norm not in VALID_COLLISION_TYPES:
+            raise ValueError(
+                f"Unknown collision shape '{self.shape}'. Expected one of {sorted(VALID_COLLISION_TYPES)}"
+            )
         object.__setattr__(self, "shape", shape_norm)
 
         if not isinstance(self.dimensions, (list, tuple)) or len(self.dimensions) == 0:
@@ -244,6 +324,33 @@ class CollisionDef:
             object.__setattr__(self, "density", float(self.density))
         object.__setattr__(self, "is_sensor", bool(self.is_sensor))
 
+        if shape_norm == "none":
+            object.__setattr__(self, "enabled", False)
+            return
+
+        if shape_norm in ("convex", "trimesh"):
+            src = (self.source or "inline").lower()
+            if src not in VALID_COLLISION_SOURCES:
+                raise ValueError(
+                    f"Collision '{shape_norm}' source '{self.source}' is unsupported; only 'inline' is implemented."
+                )
+            object.__setattr__(self, "source", src)
+            verts = _parse_vertices(self.vertices, f"collision {shape_norm}")
+            if shape_norm == "convex" and len(verts) < 4:
+                raise ValueError("convex collision requires at least 4 vertices")
+            object.__setattr__(self, "vertices", verts)
+            if shape_norm == "trimesh":
+                object.__setattr__(self, "indices", _parse_indices(self.indices, len(verts), "collision trimesh"))
+            return
+
+        if shape_norm == "compound":
+            if not self.compound:
+                raise ValueError("compound collision requires at least one sub-collider")
+            for i, sub in enumerate(self.compound):
+                if not isinstance(sub, SubColliderDef):
+                    raise ValueError(f"compound child {i} must be a SubColliderDef")
+            return
+
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {
             "enabled": self.enabled,
@@ -256,6 +363,11 @@ class CollisionDef:
         }
         if self.density is not None:
             d["density"] = self.density
+        if self.shape in ("convex", "trimesh"):
+            d["source"] = self.source or "inline"
+            d["vertices"] = [list(v) for v in (self.vertices or ())]
+            if self.shape == "trimesh":
+                d["indices"] = [list(t) for t in (self.indices or ())]
         if self.compound is not None:
             d["compound"] = [c.to_dict() for c in self.compound]
         return d
@@ -274,8 +386,10 @@ class CollisionDef:
             density=data.get("density"),
             is_sensor=data.get("is_sensor", False),
             compound=compound,
+            source=data.get("source"),
+            vertices=data.get("vertices"),
+            indices=data.get("indices"),
         )
-
 
 class PhysicsRole(str, Enum):
     """High-level semantic physics role for map entities."""

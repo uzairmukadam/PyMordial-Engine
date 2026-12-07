@@ -38,11 +38,32 @@ class _FakePhysics:
     def __init__(self, ground_y=None):
         self.ground_y = ground_y
         self.transforms = {}
+        self._pos = {}
+
+    def create_character_controller(self, entity_id, half_height=0.5, radius=0.4,
+                                    max_slope_deg=45.0, step_height=0.3,
+                                    snap_to_ground=0.2, position=(0.0, 0.0, 0.0)):
+        self._pos[entity_id] = tuple(float(v) for v in position)
+
+    def move_character(self, entity_id, dx, dy, dz, dt):
+        """Fake KCC: apply desired movement, clamp to ground, report grounded."""
+        px, py, pz = self._pos.get(entity_id, (0.0, 0.0, 0.0))
+        nx, ny, nz = px + dx, py + dy, pz + dz
+        grounded = False
+        if self.ground_y is not None and ny <= self.ground_y + 1e-6:
+            ny = self.ground_y
+            grounded = True
+        self._pos[entity_id] = (nx, ny, nz)
+        self.transforms[entity_id] = (nx, ny, nz)
+        return (dx, ny - py, dz, grounded, False)
+
+    def get_transform(self, entity_id):
+        x, y, z = self._pos.get(entity_id, (0.0, 0.0, 0.0))
+        return (x, y, z, 0.0, 0.0, 0.0, 1.0)
 
     def raycast(self, origin, direction, max_distance=1000.0, solid=True):
         if self.ground_y is None:
             return None
-        # Ground is a horizontal plane at ground_y; ray points straight down.
         if direction[1] >= 0.0:
             return None
         dist = origin[1] - self.ground_y
@@ -52,6 +73,7 @@ class _FakePhysics:
 
     def set_transform(self, entity_id, position, rotation=(0.0, 0.0, 0.0, 1.0)):
         self.transforms[entity_id] = tuple(float(v) for v in position)
+        self._pos[entity_id] = tuple(float(v) for v in position)
 
     def create_body(self, *a, **k):
         pass
@@ -95,6 +117,8 @@ def _make_player(app, entity_id=1):
     p = Player(PlayerConfig())
     p._entity_id = entity_id
     p._attached = True
+    # Seed the fake physics body position from the ECS proxy (as on_attach would).
+    app.physics._pos[entity_id] = tuple(float(v) for v in app.ecs.proxy.position)
     return p
 
 
@@ -108,7 +132,7 @@ def test_config_defaults() -> None:
 
 
 def test_grounded_when_ray_hits_floor() -> None:
-    app = _FakeApp(pos=(0.0, 1.0, 0.0), ground_y=0.0)
+    app = _FakeApp(pos=(0.0, 0.0, 0.0), ground_y=0.0)
     p = _make_player(app)
     p.on_fixed_update(app, 1.0 / 60.0)
     assert p.grounded is True
@@ -130,8 +154,10 @@ def test_gravity_pulls_down_when_airborne() -> None:
 
 
 def test_jump_only_when_grounded() -> None:
-    app = _FakeApp(pos=(0.0, 1.0, 0.0), ground_y=0.0, pressed={"jump"})
+    app = _FakeApp(pos=(0.0, 0.0, 0.0), ground_y=0.0, pressed={"jump"})
     p = _make_player(app)
+    # First tick establishes grounded state; second tick applies the jump.
+    p.on_fixed_update(app, 1.0 / 60.0)
     p.on_fixed_update(app, 1.0 / 60.0)
     assert p._vy == pytest.approx(6.5)
 

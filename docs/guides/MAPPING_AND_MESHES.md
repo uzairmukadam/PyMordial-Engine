@@ -14,6 +14,12 @@ Serialized map/sector files carry an explicit `schema_version` (currently `CURRE
 - **Unsupported versions:** a `schema_version` newer than `CURRENT_MAP_VERSION` raises `MappingSchemaError` before any runtime construction.
 - **Validation:** loaders reject empty/duplicate entity IDs within a sector, empty sector/map names, and duplicate sector names within a map. Errors raise `MappingSchemaError` with context.
 
+### World Content Lab
+
+The minimal project loads `projects/minimal/worlds/world_content_lab.json` — a compact, extensible scene demonstrating the collision features currently implemented. Stations are spaced along the X axis (viewed from +X toward −X): `station_compound_gate` (arch), `station_trimesh_ramp` (ramp), `station_convex` (pyramid), `station_capsule`, `station_sphere`, `station_box`, and `station_none` (pass-through sphere, offset into a separate lane at `z = 4`). Every solid station rests on the floor (`position.y = half_height`) and its visual primitive matches its collider shape. The previous 262-entity scene is preserved as `projects/minimal/worlds/legacy_minimal_scene.json` for legacy-schema compatibility and regression testing. The lab is laid out with open space reserved for future areas (external meshes, materials, lights, SSRT checks, Data Layers, streaming).
+
+The lab is verified by `tests/world/test_world_content_lab.py`, which loads the real JSON through the normal mapping lifecycle and asserts station identity, runtime body creation, raycast hits, compound child positions, floor alignment, and player-KCC non-penetration.
+
 ---
 
 ## 1. Built-In Visual Shapes (`VisualDef.shape`)
@@ -97,26 +103,40 @@ You can place arbitrary 3D models in your maps by setting `visual.mesh_path`.
 |---|---|---|---|
 | `enabled` | `bool` | `true` | Set `false` for visual-only props (no physics body). |
 | `body_type` | `str` | `"fixed"` | `"fixed"`, `"dynamic"`, `"kinematic_position"`, or `"kinematic_velocity"`. |
-| `shape` | `str` | `"box"` | Collider primitive: `"box"`, `"cube"`, `"sphere"`, `"capsule"`, `"cylinder"`, `"cone"`, `"plane"`, `"round_box"`. |
+| `shape` | `str` | `"box"` | Collision type: a primitive (`"box"`, `"cube"`, `"sphere"`, `"capsule"`, `"cylinder"`, `"cone"`, `"plane"`, `"round_box"`), or `"none"`, `"convex"`, `"trimesh"`, `"compound"`. |
 | `dimensions` | `float[]` | `[0.5, 0.5, 0.5]` | Half-extents `[hx, hy, hz]` for boxes; `[radius]` for spheres; `[half_h, radius]` for capsule/cylinder/cone. |
 | `friction` | `float` | `0.8` | Surface friction coefficient. |
 | `restitution` | `float` | `0.0` | Bounciness (`0.0` inelastic to `1.0` elastic). |
 | `density` | `float \| None` | `None` | Mass density in $\text{kg/m}^3$ (for `dynamic` bodies). |
 | `is_sensor` | `bool` | `false` | If `true`, acts as a trigger volume without physical blocking. |
-| `compound` | `SubColliderDef[] \| None` | `None` | Optional list of sub-colliders for hollow or multi-part geometry. |
+| `source` | `str` | `"inline"` | Geometry source for `convex`/`trimesh`. Only `"inline"` is implemented; other values fail validation. |
+| `vertices` | `[x,y,z][]` | `None` | Inline vertex list for `convex`/`trimesh`. |
+| `indices` | `[a,b,c][]` | `None` | Inline triangle index list for `trimesh`. |
+| `compound` | `SubColliderDef[] \| None` | `None` | Child colliders for `shape: "compound"`. |
+
+**Collision precedence:** an explicit `collision` block is authoritative. Omitting `collision` falls back to automatic derivation from `visual`/`physics`. An explicit `shape: "none"` (or `enabled: false`) suppresses automatic derivation entirely — useful for decorative meshes.
+
+**Dimension convention:** `dimensions` are **half-extents** for boxes (`[hx, hy, hz]`), **radius** for spheres (`[radius]`), and `[half_height, radius]` for capsule/cylinder/cone. The authored `transform.scale` multiplies these. The sphere visual primitive is generated at radius 1.0, so `MapEntityNode` scales sphere visuals by 0.5 to match the authored scale and collider radius.
+
+**Transform/pivot convention:** an entity's `transform.position` is the **center** of its shape (all primitives are centered at their local origin). To rest an object on the ground, author `position.y = half_height` (e.g. a 1 m box rests at `y = 0.5`).
+
+**Player movement:** the Player Module uses Rapier's Kinematic Character Controller (`PhysicsManager.create_character_controller` / `move_character`). Horizontal and vertical movement are resolved together by one collision-aware sweep, so the player stops at walls, slides along surfaces, and lands correctly. The controller uses a small `offset` (0.02 m) for stable movement; this is the only intentional separation between the player capsule and surfaces.
+
+**Inline mesh collision** (`convex`/`trimesh`) is intended for small procedural/test geometry. External visual/asset-derived collision sources are deferred to a later phase.
 
 ### 4.2 `SubColliderDef` Parameters (Compound Colliders)
 
-Each item in `collision.compound` spawns a child rigid body offset from the entity's world transform:
+A `compound` collision attaches **multiple colliders to one rigid body** (not separate bodies). Each child supports primitives plus inline `convex`/`trimesh`; nested compounds are rejected.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `shape` | `str` | `"box"` | Primitive collider shape. |
-| `offset` | `[x, y, z]` | `[0.0, 0.0, 0.0]` | World-scaled local offset from entity origin (rotated by `transform.rotation`). |
-| `rotation` | `[x, y, z, w]` | `[0.0, 0.0, 0.0, 1.0]` | Local quaternion relative to the entity. |
+| `shape` | `str` | `"box"` | Primitive, `"convex"`, or `"trimesh"` (not `"compound"`). |
+| `offset` | `[x, y, z]` | `[0.0, 0.0, 0.0]` | Local translation relative to the body. |
+| `rotation` | `[x, y, z, w]` | `[0.0, 0.0, 0.0, 1.0]` | Local quaternion relative to the body. |
 | `dimensions` | `float[]` | `[0.5, 0.5, 0.5]` | Collider half-extents / radius parameters. |
 | `friction` | `float` | `0.8` | Sub-collider friction. |
 | `restitution` | `float` | `0.0` | Sub-collider restitution. |
+| `source` / `vertices` / `indices` | — | — | Inline geometry for `convex`/`trimesh` children. |
 
 ### 4.3 High-Level `PhysicsDef` Alternative
 

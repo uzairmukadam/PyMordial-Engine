@@ -57,13 +57,15 @@ class Player(ProjectModule):
         proxy = app.ecs.get_transform_proxy(entity_id)
         pos = (float(proxy.position[0]), float(proxy.position[1]), float(proxy.position[2]))
 
-        app.physics.create_body(entity_id, body_type="kinematic_position", position=pos)
-        app.physics.attach_primitive_collider(
+        # Collision-aware kinematic character controller (capsule body + KCC).
+        app.physics.create_character_controller(
             entity_id,
-            shape_type="capsule",
-            dimensions=(self.config.capsule_half_height, self.config.capsule_radius),
-            friction=0.0,
-            restitution=0.0,
+            half_height=self.config.capsule_half_height,
+            radius=self.config.capsule_radius,
+            max_slope_deg=45.0,
+            step_height=0.3,
+            snap_to_ground=0.2,
+            position=pos,
         )
         self._attached = True
 
@@ -71,23 +73,6 @@ class Player(ProjectModule):
         """Apply gravity, ground detection, and camera-relative movement."""
         if not self._attached or self._entity_id is None:
             return
-
-        proxy = app.ecs.get_transform_proxy(self._entity_id)
-        pos = proxy.position
-        px, py, pz = float(pos[0]), float(pos[1]), float(pos[2])
-
-        # ---- Ground detection via downward raycast from just below the capsule ----
-        # The ray must start OUTSIDE the player's own capsule collider, otherwise
-        # a solid ray originating inside it self-hits at toi=0 and the player is
-        # permanently "grounded" (which also permits infinite air-jumps).
-        capsule_bottom = self.config.capsule_half_height + self.config.capsule_radius
-        ray_origin = (px, py - capsule_bottom - 0.02, pz)
-        hit = app.physics.raycast(
-            ray_origin,
-            (0.0, -1.0, 0.0),
-            max_distance=self.config.ground_check_distance + 0.02,
-        )
-        self._grounded = hit is not None
 
         # ---- Vertical velocity (gravity + jump) ----
         if self._grounded:
@@ -115,12 +100,17 @@ class Player(ProjectModule):
             vx = dx * self.config.move_speed
             vz = dz * self.config.move_speed
 
-        # ---- Integrate and write back to physics + ECS ----
-        new_x = px + vx * dt
-        new_y = py + self._vy * dt
-        new_z = pz + vz * dt
-        app.physics.set_transform(self._entity_id, (new_x, new_y, new_z))
-        proxy.position = (new_x, new_y, new_z)
+        # ---- One collision-aware movement resolver (horizontal + vertical) ----
+        desired = (vx * dt, self._vy * dt, vz * dt)
+        _edx, _edy, _edz, grounded, _sliding = app.physics.move_character(
+            self._entity_id, desired[0], desired[1], desired[2], dt
+        )
+        self._grounded = grounded
+
+        # ---- Write resolved position back to ECS (physics already updated) ----
+        tx, ty, tz, _qx, _qy, _qz, _qw = app.physics.get_transform(self._entity_id)
+        proxy = app.ecs.get_transform_proxy(self._entity_id)
+        proxy.position = (tx, ty, tz)
 
     def on_detach(self, app: "ProjectApp") -> None:
         if self._entity_id is not None:

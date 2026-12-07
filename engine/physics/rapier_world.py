@@ -70,6 +70,59 @@ class PhysicsManager:
             float(rotation[3]),
         )
 
+    def get_transform(self, entity_id: int) -> tuple[float, float, float, float, float, float, float]:
+        """Returns (x, y, z, qx, qy, qz, qw) for an entity's rigid body."""
+        return self.world.get_transform(entity_id)
+
+    def create_character_controller(
+        self,
+        entity_id: int,
+        half_height: float = 0.5,
+        radius: float = 0.4,
+        max_slope_deg: float = 45.0,
+        step_height: float = 0.3,
+        snap_to_ground: float = 0.2,
+        position: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ) -> None:
+        """Creates a kinematic capsule body + Rapier Kinematic Character Controller.
+
+        This is the collision-aware movement path: use ``move_character`` to move
+        the entity so it stops at walls and slides along surfaces.
+        """
+        self.world.create_character_controller(
+            entity_id,
+            float(half_height),
+            float(radius),
+            float(max_slope_deg),
+            float(step_height),
+            float(snap_to_ground),
+            float(position[0]),
+            float(position[1]),
+            float(position[2]),
+        )
+        if entity_id not in self._tracked_entities:
+            self._tracked_entities.append(entity_id)
+
+    def move_character(
+        self,
+        entity_id: int,
+        desired_dx: float,
+        desired_dy: float,
+        desired_dz: float,
+        dt: float,
+    ) -> tuple[float, float, float, bool, bool]:
+        """Moves a character entity with collision resolution.
+
+        Returns ``(effective_dx, effective_dy, effective_dz, grounded, sliding)``.
+        """
+        return self.world.move_character(
+            entity_id,
+            float(desired_dx),
+            float(desired_dy),
+            float(desired_dz),
+            float(dt),
+        )
+
     def apply_impulse(
         self,
         entity_id: int,
@@ -467,6 +520,8 @@ class PhysicsManager:
         density: float | None = None,
         friction: float | None = None,
         restitution: float | None = None,
+        offset: tuple[float, float, float] | None = None,
+        rotation: tuple[float, float, float, float] | None = None,
     ) -> None:
         """Unified primitive shape collider dispatcher.
 
@@ -480,8 +535,30 @@ class PhysicsManager:
                 - "cylinder": (half_height, radius)
                 - "cone": (half_height, radius)
                 - "plane": (half_x, half_z, thickness)
+            offset: Optional local translation relative to the body (compound use).
+            rotation: Optional local rotation quaternion ``[x, y, z, w]``.
         """
         shape = shape_type.lower()
+        if offset is not None or rotation is not None:
+            off = offset if offset is not None else (0.0, 0.0, 0.0)
+            rot = rotation if rotation is not None else (0.0, 0.0, 0.0, 1.0)
+            self.world.attach_primitive_collider_at(
+                entity_id,
+                shape,
+                [float(d) for d in dimensions],
+                density=float(density) if density is not None else None,
+                friction=float(friction) if friction is not None else None,
+                restitution=float(restitution) if restitution is not None else None,
+                offset_x=float(off[0]),
+                offset_y=float(off[1]),
+                offset_z=float(off[2]),
+                rot_x=float(rot[0]),
+                rot_y=float(rot[1]),
+                rot_z=float(rot[2]),
+                rot_w=float(rot[3]),
+            )
+            return
+
         if shape in ("box", "cube"):
             hx = dimensions[0]
             hy = dimensions[1] if len(dimensions) > 1 else dimensions[0]

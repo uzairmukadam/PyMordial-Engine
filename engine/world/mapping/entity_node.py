@@ -133,13 +133,21 @@ class MapEntityNode:
 
             is_static = (collision.body_type == "fixed") if (collision and collision.enabled) else True
 
+            # The sphere primitive mesh is generated with radius 1.0 (diameter 2.0),
+            # while every other primitive is a unit shape (half-extent 0.5). Scale
+            # the sphere visual by 0.5 so its rendered radius matches the authored
+            # transform scale and the collider radius (which uses the same scale).
+            visual_scale = scale
+            if has_visual and vis is not None and vis.shape == "sphere":
+                visual_scale = (scale[0] * 0.5, scale[1] * 0.5, scale[2] * 0.5)
+
             # Register with ECS
             entity_id = app.ecs.create_entity(
                 shape=shape,
                 mesh_half_extents=mesh_half_extents,
                 position=pos,
                 rotation=rot,
-                scale=scale,
+                scale=visual_scale,
                 color=color,
                 roughness=roughness,
                 metallic=metallic,
@@ -161,58 +169,7 @@ class MapEntityNode:
 
             # 5. Attach Rapier physics rigid body and collider(s) if enabled
             if collision is not None and collision.enabled:
-                if collision.compound:
-                    unscaled_parent = TransformDef(position=pos, rotation=rot, scale=(1.0, 1.0, 1.0))
-                    for sub in collision.compound:
-                        sub_local = TransformDef(position=sub.offset, rotation=sub.rotation, scale=(1.0, 1.0, 1.0))
-                        sub_world = combine_transforms(unscaled_parent, sub_local)
-                        sub_eid = app.ecs.create_entity(
-                            shape="cube",
-                            position=sub_world.position,
-                            rotation=sub_world.rotation,
-                            scale=(0.0, 0.0, 0.0),
-                            is_static=is_static,
-                        )
-                        sub_dense = app.ecs.pool.get_dense_index(sub_eid)
-                        if sub_dense >= 0:
-                            app.ecs.local_half_extents[sub_dense] = (0.0, 0.0, 0.0)
-                            app.ecs.scales[sub_dense] = (0.0, 0.0, 0.0)
-                            app.ecs.recompute_matrix(sub_dense)
-
-                        app.physics.create_body(
-                            entity_id=sub_eid,
-                            body_type=collision.body_type,
-                            position=sub_world.position,
-                            rotation=sub_world.rotation,
-                        )
-                        app.physics.attach_primitive_collider(
-                            entity_id=sub_eid,
-                            shape_type=sub.shape,
-                            dimensions=sub.dimensions,
-                            density=collision.density,
-                            friction=sub.friction,
-                            restitution=sub.restitution,
-                        )
-                        self.compound_body_ids.append(sub_eid)
-                else:
-                    app.physics.create_body(
-                        entity_id=entity_id,
-                        body_type=collision.body_type,
-                        position=pos,
-                        rotation=rot,
-                    )
-                    self.has_rigid_body = True
-
-                    # Determine effective collider dimensions
-                    dims = collision.dimensions
-                    app.physics.attach_primitive_collider(
-                        entity_id=entity_id,
-                        shape_type=collision.shape,
-                        dimensions=dims,
-                        density=collision.density,
-                        friction=collision.friction,
-                        restitution=collision.restitution,
-                    )
+                self._attach_collision(app, collision, entity_id, pos, rot, is_static)
 
                 # Configure dynamic properties and register with prop manager
                 if collision.body_type == "dynamic":
@@ -256,6 +213,100 @@ class MapEntityNode:
             self.children.append(child_node)
 
         return self
+
+    def _attach_collision(self, app, collision, entity_id, pos, rot, is_static) -> None:
+        """Creates one rigid body and attaches the collider(s) for a collision intent.
+
+        Compound collision attaches multiple colliders to a single body using
+        local offsets/rotations. Convex/trimesh use the W2A1 mesh collider APIs.
+        """
+        shape = collision.shape
+
+        if shape == "compound":
+            app.physics.create_body(
+                entity_id=entity_id,
+                body_type=collision.body_type,
+                position=pos,
+                rotation=rot,
+            )
+            self.has_rigid_body = True
+            for sub in collision.compound or []:
+                self._attach_sub_collider(app, entity_id, sub, collision)
+            return
+
+        app.physics.create_body(
+            entity_id=entity_id,
+            body_type=collision.body_type,
+            position=pos,
+            rotation=rot,
+        )
+        self.has_rigid_body = True
+
+        if shape == "convex":
+            flat = [c for v in (collision.vertices or ()) for c in v]
+            app.physics.attach_convex_hull_collider(
+                entity_id,
+                flat,
+                density=collision.density,
+                friction=collision.friction,
+                restitution=collision.restitution,
+            )
+        elif shape == "trimesh":
+            flat_v = [c for v in (collision.vertices or ()) for c in v]
+            flat_i = [i for t in (collision.indices or ()) for i in t]
+            app.physics.attach_trimesh_collider(
+                entity_id,
+                flat_v,
+                flat_i,
+                friction=collision.friction,
+                restitution=collision.restitution,
+            )
+        else:
+            app.physics.attach_primitive_collider(
+                entity_id=entity_id,
+                shape_type=shape,
+                dimensions=collision.dimensions,
+                density=collision.density,
+                friction=collision.friction,
+                restitution=collision.restitution,
+            )
+
+    def _attach_sub_collider(self, app, entity_id, sub, collision) -> None:
+        """Attaches one compound child collider to the parent body with a local transform."""
+        if sub.shape == "convex":
+            flat = [c for v in (sub.vertices or ()) for c in v]
+            app.physics.attach_convex_hull_collider(
+                entity_id,
+                flat,
+                density=collision.density,
+                friction=sub.friction,
+                restitution=sub.restitution,
+                offset=sub.offset,
+                rotation=sub.rotation,
+            )
+        elif sub.shape == "trimesh":
+            flat_v = [c for v in (sub.vertices or ()) for c in v]
+            flat_i = [i for t in (sub.indices or ()) for i in t]
+            app.physics.attach_trimesh_collider(
+                entity_id,
+                flat_v,
+                flat_i,
+                friction=sub.friction,
+                restitution=sub.restitution,
+                offset=sub.offset,
+                rotation=sub.rotation,
+            )
+        else:
+            app.physics.attach_primitive_collider(
+                entity_id=entity_id,
+                shape_type=sub.shape,
+                dimensions=sub.dimensions,
+                density=collision.density,
+                friction=sub.friction,
+                restitution=sub.restitution,
+                offset=sub.offset,
+                rotation=sub.rotation,
+            )
 
     def teardown(self, app: ProjectApp) -> None:
         """Tears down all children and destroys ECS entities and Rapier bodies."""
