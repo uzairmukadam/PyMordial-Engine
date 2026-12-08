@@ -40,6 +40,11 @@ class Player(ProjectModule):
         self._attached = False
         self._grounded = False
         self._vy = 0.0
+        # Jump request buffer: when a jump press arrives while the player is
+        # not yet grounded-eligible, remember it briefly so it can still
+        # execute once eligibility is reached within the buffer window.
+        self._jump_requested = False
+        self._jump_buffer_remaining = 0.0
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -75,13 +80,26 @@ class Player(ProjectModule):
             return
 
         # ---- Vertical velocity (gravity + jump) ----
+        # Record a jump request while the buffer window is open.
+        if app.input_manager.is_action_pressed("jump"):
+            self._jump_requested = True
+            self._jump_buffer_remaining = self.config.jump_buffer_seconds
+
         if self._grounded:
             if self._vy < 0.0:
                 self._vy = 0.0
-            if app.input_manager.is_action_pressed("jump"):
+            if self._jump_requested:
                 self._vy = self.config.jump_speed
+                self._jump_requested = False
+                self._jump_buffer_remaining = 0.0
         else:
             self._vy -= self.config.gravity * dt
+            # Let an unfulfilled jump request expire while airborne.
+            if self._jump_requested:
+                self._jump_buffer_remaining -= dt
+                if self._jump_buffer_remaining <= 0.0:
+                    self._jump_requested = False
+                    self._jump_buffer_remaining = 0.0
 
         # ---- Horizontal movement (camera-relative) ----
         move_x = app.input_manager.get_axis("move_right")

@@ -15,7 +15,10 @@ from engine.world.mapping.schema import (
     EntityDef,
     MapDef,
     MappingSchemaError,
+    PhysicsDef,
+    PhysicsRole,
     SectorDef,
+    SubColliderDef,
     TransformDef,
     VisualDef,
     load_map_file,
@@ -180,3 +183,137 @@ def test_duplicate_sector_names_rejected(tmp_path):
 
     with pytest.raises(MappingSchemaError):
         load_map_file(path)
+
+
+# ---------------------------------------------------------------------------
+# F. Physics parsing
+# ---------------------------------------------------------------------------
+
+
+def test_physics_block_is_parsed_and_retained():
+    entity = EntityDef.from_dict({
+        "id": "player",
+        "transform": {"position": [0, 1, 0]},
+        "physics": {
+            "role": "none",
+            "mass": 1.0,
+            "linear_damping": 0.1,
+        },
+    })
+    assert entity.physics is not None
+    assert entity.physics.role.value == "none"
+    assert entity.physics.mass == 1.0
+    assert entity.physics.linear_damping == 0.1
+
+
+def test_physics_block_defaults_to_none_when_absent():
+    entity = EntityDef.from_dict({
+        "id": "plain",
+        "transform": {"position": [0, 0, 0]},
+    })
+    assert entity.physics is None
+
+
+def test_physics_round_trip_preserves_values(tmp_path):
+    entity = EntityDef(
+        id="mover",
+        transform=TransformDef(position=(0.0, 0.0, 0.0)),
+        physics=PhysicsDef(role=PhysicsRole.DYNAMIC, mass=2.0, friction=0.6),
+    )
+    sector = SectorDef(name="phys_sector", entities=[entity])
+    path = tmp_path / "phys.json"
+    save_sector_file(sector, path)
+
+    loaded = load_sector_file(path)
+    loaded_entity = loaded.entities[0]
+    assert loaded_entity.physics is not None
+    assert loaded_entity.physics.role == PhysicsRole.DYNAMIC
+    assert loaded_entity.physics.mass == 2.0
+    assert loaded_entity.physics.friction == 0.6
+
+
+# ---------------------------------------------------------------------------
+# G. Explicit collision shape validation
+# ---------------------------------------------------------------------------
+
+
+def test_visual_only_shapes_rejected_as_explicit_collision():
+    for shape in ("ramp", "stairs", "pyramid", "arch", "pipe"):
+        with pytest.raises(ValueError, match=f"Unknown collision shape '{shape}'"):
+            CollisionDef(shape=shape, dimensions=(0.5, 0.5, 0.5))
+
+
+def test_explicit_collision_none_suppresses_body():
+    entity = EntityDef.from_dict({
+        "id": "deco",
+        "transform": {"position": [0, 0, 0]},
+        "collision": {"shape": "none"},
+    })
+    assert entity.collision is not None
+    assert entity.collision.enabled is False
+
+
+# ---------------------------------------------------------------------------
+# H. Dimensions arity validation
+# ---------------------------------------------------------------------------
+
+
+def test_box_dimensions_arity_valid():
+    CollisionDef(shape="box", dimensions=(0.5, 0.5, 0.5))
+    CollisionDef(shape="cube", dimensions=(1.0, 2.0, 3.0))
+
+
+def test_sphere_dimensions_arity_valid():
+    CollisionDef(shape="sphere", dimensions=(0.5,))
+
+
+def test_capsule_dimensions_arity_valid():
+    CollisionDef(shape="capsule", dimensions=(0.5, 0.3))
+
+
+def test_cylinder_dimensions_arity_valid():
+    CollisionDef(shape="cylinder", dimensions=(1.0, 0.5))
+
+
+def test_cone_dimensions_arity_valid():
+    CollisionDef(shape="cone", dimensions=(1.0, 0.5))
+
+
+def test_plane_dimensions_arity_valid():
+    CollisionDef(shape="plane", dimensions=(2.0, 2.0, 0.05))
+
+
+def test_round_box_dimensions_arity_valid():
+    CollisionDef(shape="round_box", dimensions=(0.5, 0.5, 0.5))
+
+
+def test_sphere_dimensions_wrong_arity_rejected():
+    with pytest.raises(ValueError, match="Invalid dimensions for collision shape 'sphere'"):
+        CollisionDef(shape="sphere", dimensions=(1.0, 1.0, 1.0))
+
+
+def test_box_dimensions_wrong_arity_rejected():
+    with pytest.raises(ValueError, match="Invalid dimensions for collision shape 'box'"):
+        CollisionDef(shape="box", dimensions=(1.0,))
+
+
+def test_capsule_dimensions_wrong_arity_rejected():
+    with pytest.raises(ValueError, match="Invalid dimensions for collision shape 'capsule'"):
+        CollisionDef(shape="capsule", dimensions=(0.5,))
+
+
+def test_sub_collider_dimensions_wrong_arity_rejected():
+    with pytest.raises(ValueError, match="Invalid dimensions for sub-collider shape 'sphere'"):
+        SubColliderDef(shape="sphere", dimensions=(1.0, 1.0))
+
+
+def test_sub_collider_box_dimensions_valid():
+    SubColliderDef(shape="box", dimensions=(0.5, 0.5, 0.5))
+
+
+def test_convex_trimesh_compound_none_skip_dimensions_arity():
+    # These shapes define geometry through other fields, not dimensions arity.
+    CollisionDef(shape="convex", vertices=[[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]])
+    CollisionDef(shape="trimesh", vertices=[[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices=[[0, 1, 2]])
+    CollisionDef(shape="compound", compound=[SubColliderDef(shape="box", dimensions=(0.5, 0.5, 0.5))])
+    CollisionDef(shape="none")

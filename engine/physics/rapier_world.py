@@ -6,7 +6,7 @@ transforms into ECS contiguous memory tables.
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 
 import numpy as np
 import pymordial_rapier
@@ -17,7 +17,13 @@ from engine.core.ecs import EntityManager
 class PhysicsManager:
     """Manages the Rapier3D physics world and synchronizes state with the ECS."""
 
-    __slots__ = ("world", "_tracked_entities", "_dense_indices", "_has_direct_sync")
+    __slots__ = (
+        "world",
+        "_tracked_entities",
+        "_dense_indices",
+        "_has_direct_sync",
+        "_collider_meta",
+    )
 
     def __init__(
         self,
@@ -29,6 +35,9 @@ class PhysicsManager:
         self._tracked_entities: list[int] = []
         self._dense_indices: list[int] = []
         self._has_direct_sync: bool = hasattr(self.world, "sync_transforms_direct")
+        # Collider metadata for debug inspection. Maps entity_id -> list of
+        # collider descriptors describing the actual runtime physical geometry.
+        self._collider_meta: dict[int, list[dict[str, Any]]] = {}
 
     def create_body(
         self,
@@ -187,9 +196,34 @@ class PhysicsManager:
         """Sets linear and angular damping for a rigid body."""
         self.world.set_damping(entity_id, float(linear), float(angular))
 
-    def set_gravity(self, gx: float, gy: float, gz: float) -> None:
-        """Updates the global gravity vector in real time."""
-        self.world.set_gravity(float(gx), float(gy), float(gz))
+    def _record_collider(
+        self,
+        entity_id: int,
+        collider_type: str,
+        dimensions: tuple[float, ...] | None = None,
+        vertices: list[float] | None = None,
+        indices: list[int] | None = None,
+        offset: tuple[float, float, float] | None = None,
+        rotation: tuple[float, float, float, float] | None = None,
+    ) -> None:
+        """Records collider metadata for debug inspection."""
+        meta = {
+            "type": collider_type,
+            "dimensions": dimensions,
+            "vertices": vertices,
+            "indices": indices,
+            "offset": offset,
+            "rotation": rotation,
+        }
+        self._collider_meta.setdefault(entity_id, []).append(meta)
+
+    def get_collider_meta(self, entity_id: int) -> list[dict[str, Any]]:
+        """Returns collider metadata descriptors for an entity, or empty list."""
+        return list(self._collider_meta.get(entity_id, []))
+
+    def get_all_collider_meta(self) -> dict[int, list[dict[str, Any]]]:
+        """Returns all collider metadata descriptors keyed by entity ID."""
+        return {eid: list(meta) for eid, meta in self._collider_meta.items()}
 
     def get_gravity(self) -> tuple[float, float, float]:
         """Returns the current global gravity vector (gx, gy, gz)."""
@@ -223,6 +257,11 @@ class PhysicsManager:
                 float(half_y),
                 float(half_z),
             )
+        self._record_collider(
+            entity_id,
+            "box",
+            dimensions=(float(half_x), float(half_y), float(half_z)),
+        )
 
     def attach_sphere_collider(
         self,
@@ -246,6 +285,11 @@ class PhysicsManager:
                 entity_id,
                 float(radius),
             )
+        self._record_collider(
+            entity_id,
+            "sphere",
+            dimensions=(float(radius),),
+        )
 
     def attach_capsule_collider(
         self,
@@ -272,6 +316,11 @@ class PhysicsManager:
                 float(half_height),
                 float(radius),
             )
+        self._record_collider(
+            entity_id,
+            "capsule",
+            dimensions=(float(half_height), float(radius)),
+        )
 
     def attach_cylinder_collider(
         self,
@@ -302,6 +351,11 @@ class PhysicsManager:
                 friction=friction,
                 restitution=restitution,
             )
+        self._record_collider(
+            entity_id,
+            "cylinder",
+            dimensions=(float(half_height), float(radius)),
+        )
 
     def attach_cone_collider(
         self,
@@ -332,6 +386,11 @@ class PhysicsManager:
                 friction=friction,
                 restitution=restitution,
             )
+        self._record_collider(
+            entity_id,
+            "cone",
+            dimensions=(float(half_height), float(radius)),
+        )
 
     def attach_plane_collider(
         self,
@@ -364,6 +423,11 @@ class PhysicsManager:
                 friction=friction,
                 restitution=restitution,
             )
+        self._record_collider(
+            entity_id,
+            "plane",
+            dimensions=(float(half_x), float(half_z), float(thickness)),
+        )
 
     def attach_round_box_collider(
         self,
@@ -398,6 +462,11 @@ class PhysicsManager:
                 friction=friction,
                 restitution=restitution,
             )
+        self._record_collider(
+            entity_id,
+            "round_box",
+            dimensions=(float(half_x), float(half_y), float(half_z)),
+        )
 
     def attach_convex_hull_collider(
         self,
@@ -436,6 +505,13 @@ class PhysicsManager:
             rot_y=float(rotation[1]),
             rot_z=float(rotation[2]),
             rot_w=float(rotation[3]),
+        )
+        self._record_collider(
+            entity_id,
+            "convex",
+            vertices=flat,
+            offset=offset,
+            rotation=rotation,
         )
 
     def attach_trimesh_collider(
@@ -476,6 +552,14 @@ class PhysicsManager:
             rot_y=float(rotation[1]),
             rot_z=float(rotation[2]),
             rot_w=float(rotation[3]),
+        )
+        self._record_collider(
+            entity_id,
+            "trimesh",
+            vertices=flat_vertices,
+            indices=flat_indices,
+            offset=offset,
+            rotation=rotation,
         )
 
     @staticmethod
@@ -557,6 +641,13 @@ class PhysicsManager:
                 rot_z=float(rot[2]),
                 rot_w=float(rot[3]),
             )
+            self._record_collider(
+                entity_id,
+                shape,
+                dimensions=tuple(float(d) for d in dimensions),
+                offset=off,
+                rotation=rot,
+            )
             return
 
         if shape in ("box", "cube"):
@@ -595,6 +686,7 @@ class PhysicsManager:
         """Removes a rigid body and its colliders from simulation."""
         if entity_id in self._tracked_entities:
             self._tracked_entities.remove(entity_id)
+        self._collider_meta.pop(entity_id, None)
         return self.world.remove_rigid_body(entity_id)
 
     def step_simulation(self, dt: float) -> None:

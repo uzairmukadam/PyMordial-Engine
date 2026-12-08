@@ -1701,6 +1701,16 @@ class DebugMenu:
                     et.show_wireframe = wire_val
                     self.toast.show(f"Mesh Wireframe: {'ON' if wire_val else 'OFF'}", duration=1.5)
 
+                # Collision Geometry (physics-authoritative collider overlay)
+                coll_changed, coll_val = imgui.checkbox(
+                    "Collision Geometry", bool(getattr(et, "show_physics_colliders", False))
+                )
+                if coll_changed:
+                    et.show_physics_colliders = coll_val
+                    self.toast.show(
+                        f"Collision Geometry: {'ON' if coll_val else 'OFF'}", duration=1.5
+                    )
+
                 imgui.separator()
                 imgui.text_disabled("Material & Lighting Diagnostics")
 

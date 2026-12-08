@@ -430,6 +430,376 @@ class DebugDraw:
         self.draw_line((px, py, pz), (px, py, pz + scale), color=(0.0, 0.4, 1.0, 1.0), duration=duration)
 
     # --------------------------------------------------------------------------
+    # Oriented Collider Debug Primitives
+    # --------------------------------------------------------------------------
+    #
+    # These draw collider geometry in world space given a body world transform
+    # (position + quaternion [x, y, z, w]) and an optional collider-local
+    # transform (offset + rotation). They are used by the Collision Geometry
+    # debug view to visualize the ACTUAL runtime physical colliders.
+
+    @staticmethod
+    def _quat_to_mat3(q: tuple[float, float, float, float]) -> np.ndarray:
+        """Converts a unit quaternion [x, y, z, w] to a 3x3 rotation matrix."""
+        x, y, z, w = q
+        x2, y2, z2 = x + x, y + y, z + z
+        xx, xy, xz = x * x2, x * y2, x * z2
+        yy, yz, zz = y * y2, y * z2, z * z2
+        wx, wy, wz = w * x2, w * y2, w * z2
+        return np.array(
+            [
+                [1.0 - (yy + zz), xy - wz, xz + wy],
+                [xy + wz, 1.0 - (xx + zz), yz - wx],
+                [xz - wy, yz + wx, 1.0 - (xx + yy)],
+            ],
+            dtype=np.float32,
+        )
+
+    @staticmethod
+    def _quat_mul(
+        q1: tuple[float, float, float, float],
+        q2: tuple[float, float, float, float],
+    ) -> tuple[float, float, float, float]:
+        """Multiplies two quaternions [x, y, z, w] (q1 then q2)."""
+        x1, y1, z1, w1 = q1
+        x2, y2, z2, w2 = q2
+        return (
+            w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+            w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
+            w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
+            w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2,
+        )
+
+    @staticmethod
+    def _compose(
+        body_pos: tuple[float, float, float],
+        body_rot: tuple[float, float, float, float],
+        local_offset: tuple[float, float, float] | None,
+        local_rot: tuple[float, float, float, float] | None,
+    ) -> tuple[tuple[float, float, float], tuple[float, float, float, float]]:
+        """Composes a body world transform with a collider-local transform.
+
+        world_pos = body_pos + rotate(body_rot, local_offset)
+        world_rot = body_rot * local_rot
+        """
+        off = local_offset if local_offset is not None else (0.0, 0.0, 0.0)
+        lrot = local_rot if local_rot is not None else (0.0, 0.0, 0.0, 1.0)
+        r = DebugDraw._quat_to_mat3(body_rot)
+        ox, oy, oz = off
+        wx = body_pos[0] + r[0, 0] * ox + r[0, 1] * oy + r[0, 2] * oz
+        wy = body_pos[1] + r[1, 0] * ox + r[1, 1] * oy + r[1, 2] * oz
+        wz = body_pos[2] + r[2, 0] * ox + r[2, 1] * oy + r[2, 2] * oz
+        wrot = DebugDraw._quat_mul(body_rot, lrot)
+        return (wx, wy, wz), wrot
+
+    def draw_oriented_box(
+        self,
+        center: tuple[float, float, float],
+        half_extents: tuple[float, float, float],
+        rotation: tuple[float, float, float, float],
+        color: tuple[float, float, float, float] = (0.0, 1.0, 0.0, 1.0),
+        duration: float = 0.0,
+    ) -> None:
+        """Draws a wireframe box with the given world center, half-extents, and rotation."""
+        r = self._quat_to_mat3(rotation)
+        hx, hy, hz = half_extents
+        corners = []
+        for sx in (-1.0, 1.0):
+            for sy in (-1.0, 1.0):
+                for sz in (-1.0, 1.0):
+                    lx, ly, lz = sx * hx, sy * hy, sz * hz
+                    wx = center[0] + r[0, 0] * lx + r[0, 1] * ly + r[0, 2] * lz
+                    wy = center[1] + r[1, 0] * lx + r[1, 1] * ly + r[1, 2] * lz
+                    wz = center[2] + r[2, 0] * lx + r[2, 1] * ly + r[2, 2] * lz
+                    corners.append((wx, wy, wz))
+        # Corner index order: (sx,sy,sz) -> 0:---,1:--+,2:-+-,3:-++,4:+--,5:+-+,6:++-,7:+++
+        edges = [
+            (0, 1), (0, 2), (0, 4),
+            (1, 3), (1, 5),
+            (2, 3), (2, 6),
+            (3, 7),
+            (4, 5), (4, 6),
+            (5, 7),
+            (6, 7),
+        ]
+        for i0, i1 in edges:
+            self.draw_line(corners[i0], corners[i1], color=color, duration=duration)
+
+    def draw_oriented_sphere(
+        self,
+        center: tuple[float, float, float],
+        radius: float,
+        color: tuple[float, float, float, float] = (0.0, 1.0, 0.0, 1.0),
+        segments: int = 16,
+        duration: float = 0.0,
+    ) -> None:
+        """Draws a wireframe sphere (rotation-invariant)."""
+        self.draw_sphere(center, radius, color=color, segments=segments, duration=duration)
+
+    def draw_oriented_capsule(
+        self,
+        center: tuple[float, float, float],
+        half_height: float,
+        radius: float,
+        rotation: tuple[float, float, float, float],
+        color: tuple[float, float, float, float] = (0.0, 1.0, 0.0, 1.0),
+        segments: int = 12,
+        duration: float = 0.0,
+    ) -> None:
+        """Draws a wireframe capsule aligned to the rotated local Y axis."""
+        r = self._quat_to_mat3(rotation)
+        axis = (r[0, 1], r[1, 1], r[2, 1])  # local +Y in world space
+        top = (
+            center[0] + axis[0] * half_height,
+            center[1] + axis[1] * half_height,
+            center[2] + axis[2] * half_height,
+        )
+        bot = (
+            center[0] - axis[0] * half_height,
+            center[1] - axis[1] * half_height,
+            center[2] - axis[2] * half_height,
+        )
+        # Two rings perpendicular to the axis + connecting struts.
+        # Build two orthonormal basis vectors perpendicular to the axis.
+        ax = np.array(axis, dtype=np.float32)
+        ref = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+        if abs(float(np.dot(ax, ref))) > 0.9:
+            ref = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+        u = np.cross(ax, ref)
+        u /= max(float(np.linalg.norm(u)), 1e-8)
+        v = np.cross(ax, u)
+        step = 2.0 * math.pi / segments
+        for i in range(segments):
+            a0, a1 = i * step, (i + 1) * step
+            c0, s0 = math.cos(a0) * radius, math.sin(a0) * radius
+            c1, s1 = math.cos(a1) * radius, math.sin(a1) * radius
+            for ring_center in (top, bot):
+                p0 = (
+                    ring_center[0] + u[0] * c0 + v[0] * s0,
+                    ring_center[1] + u[1] * c0 + v[1] * s0,
+                    ring_center[2] + u[2] * c0 + v[2] * s0,
+                )
+                p1 = (
+                    ring_center[0] + u[0] * c1 + v[0] * s1,
+                    ring_center[1] + u[1] * c1 + v[1] * s1,
+                    ring_center[2] + u[2] * c1 + v[2] * s1,
+                    )
+                self.draw_line(p0, p1, color=color, duration=duration)
+        for angle in (0.0, math.pi * 0.5, math.pi, math.pi * 1.5):
+            c, s = math.cos(angle) * radius, math.sin(angle) * radius
+            p_top = (top[0] + u[0] * c + v[0] * s, top[1] + u[1] * c + v[1] * s, top[2] + u[2] * c + v[2] * s)
+            p_bot = (bot[0] + u[0] * c + v[0] * s, bot[1] + u[1] * c + v[1] * s, bot[2] + u[2] * c + v[2] * s)
+            self.draw_line(p_bot, p_top, color=color, duration=duration)
+
+    def draw_oriented_cylinder(
+        self,
+        center: tuple[float, float, float],
+        half_height: float,
+        radius: float,
+        rotation: tuple[float, float, float, float],
+        color: tuple[float, float, float, float] = (0.0, 1.0, 0.0, 1.0),
+        segments: int = 16,
+        duration: float = 0.0,
+    ) -> None:
+        """Draws a wireframe cylinder aligned to the rotated local Y axis."""
+        r = self._quat_to_mat3(rotation)
+        axis = (r[0, 1], r[1, 1], r[2, 1])
+        top = (
+            center[0] + axis[0] * half_height,
+            center[1] + axis[1] * half_height,
+            center[2] + axis[2] * half_height,
+        )
+        bot = (
+            center[0] - axis[0] * half_height,
+            center[1] - axis[1] * half_height,
+            center[2] - axis[2] * half_height,
+        )
+        ax = np.array(axis, dtype=np.float32)
+        ref = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+        if abs(float(np.dot(ax, ref))) > 0.9:
+            ref = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+        u = np.cross(ax, ref)
+        u /= max(float(np.linalg.norm(u)), 1e-8)
+        v = np.cross(ax, u)
+        step = 2.0 * math.pi / segments
+        for i in range(segments):
+            a0, a1 = i * step, (i + 1) * step
+            c0, s0 = math.cos(a0) * radius, math.sin(a0) * radius
+            c1, s1 = math.cos(a1) * radius, math.sin(a1) * radius
+            for ring_center in (top, bot):
+                p0 = (
+                    ring_center[0] + u[0] * c0 + v[0] * s0,
+                    ring_center[1] + u[1] * c0 + v[1] * s0,
+                    ring_center[2] + u[2] * c0 + v[2] * s0,
+                )
+                p1 = (
+                    ring_center[0] + u[0] * c1 + v[0] * s1,
+                    ring_center[1] + u[1] * c1 + v[1] * s1,
+                    ring_center[2] + u[2] * c1 + v[2] * s1,
+                )
+                self.draw_line(p0, p1, color=color, duration=duration)
+        for angle in (0.0, math.pi * 0.5, math.pi, math.pi * 1.5):
+            c, s = math.cos(angle) * radius, math.sin(angle) * radius
+            p_top = (top[0] + u[0] * c + v[0] * s, top[1] + u[1] * c + v[1] * s, top[2] + u[2] * c + v[2] * s)
+            p_bot = (bot[0] + u[0] * c + v[0] * s, bot[1] + u[1] * c + v[1] * s, bot[2] + u[2] * c + v[2] * s)
+            self.draw_line(p_bot, p_top, color=color, duration=duration)
+
+    def draw_oriented_cone(
+        self,
+        center: tuple[float, float, float],
+        half_height: float,
+        radius: float,
+        rotation: tuple[float, float, float, float],
+        color: tuple[float, float, float, float] = (0.0, 1.0, 0.0, 1.0),
+        segments: int = 16,
+        duration: float = 0.0,
+    ) -> None:
+        """Draws a wireframe cone (apex at local +Y) aligned to the rotated local Y axis."""
+        r = self._quat_to_mat3(rotation)
+        axis = (r[0, 1], r[1, 1], r[2, 1])
+        apex = (
+            center[0] + axis[0] * half_height,
+            center[1] + axis[1] * half_height,
+            center[2] + axis[2] * half_height,
+        )
+        base_center = (
+            center[0] - axis[0] * half_height,
+            center[1] - axis[1] * half_height,
+            center[2] - axis[2] * half_height,
+        )
+        ax = np.array(axis, dtype=np.float32)
+        ref = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+        if abs(float(np.dot(ax, ref))) > 0.9:
+            ref = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+        u = np.cross(ax, ref)
+        u /= max(float(np.linalg.norm(u)), 1e-8)
+        v = np.cross(ax, u)
+        step = 2.0 * math.pi / segments
+        prev = None
+        for i in range(segments + 1):
+            a = i * step
+            c, s = math.cos(a) * radius, math.sin(a) * radius
+            p = (
+                base_center[0] + u[0] * c + v[0] * s,
+                base_center[1] + u[1] * c + v[1] * s,
+                base_center[2] + u[2] * c + v[2] * s,
+            )
+            if prev is not None:
+                self.draw_line(prev, p, color=color, duration=duration)
+            prev = p
+        for angle in (0.0, math.pi * 0.5, math.pi, math.pi * 1.5):
+            c, s = math.cos(angle) * radius, math.sin(angle) * radius
+            p = (
+                base_center[0] + u[0] * c + v[0] * s,
+                base_center[1] + u[1] * c + v[1] * s,
+                base_center[2] + u[2] * c + v[2] * s,
+            )
+            self.draw_line(apex, p, color=color, duration=duration)
+
+    def draw_oriented_plane(
+        self,
+        center: tuple[float, float, float],
+        half_x: float,
+        half_z: float,
+        thickness: float,
+        rotation: tuple[float, float, float, float],
+        color: tuple[float, float, float, float] = (0.0, 1.0, 0.0, 1.0),
+        duration: float = 0.0,
+    ) -> None:
+        """Draws a thin oriented slab (plane collider) as a box."""
+        self.draw_oriented_box(
+            center,
+            (half_x, max(thickness * 0.5, 0.01), half_z),
+            rotation,
+            color=color,
+            duration=duration,
+        )
+
+    def draw_convex_hull(
+        self,
+        vertices: list[float],
+        body_pos: tuple[float, float, float],
+        body_rot: tuple[float, float, float, float],
+        local_offset: tuple[float, float, float] | None,
+        local_rot: tuple[float, float, float, float] | None,
+        color: tuple[float, float, float, float] = (0.0, 1.0, 0.0, 1.0),
+        duration: float = 0.0,
+    ) -> None:
+        """Draws the edges of a convex hull from its local vertices.
+
+        Vertices are body-local (plus collider-local offset/rotation). The hull
+        edges are approximated by drawing all pairwise edges of the vertex set
+        that are "hull edges" — for small vertex counts we draw the full convex
+        hull wireframe by connecting each vertex to its nearest neighbours.
+        """
+        n = len(vertices) // 3
+        if n < 2:
+            return
+        world_pts = []
+        for i in range(n):
+            lx, ly, lz = vertices[i * 3], vertices[i * 3 + 1], vertices[i * 3 + 2]
+            # Apply collider-local rotation then offset, then body transform.
+            if local_rot is not None:
+                lr = self._quat_to_mat3(local_rot)
+                rx = lr[0, 0] * lx + lr[0, 1] * ly + lr[0, 2] * lz
+                ry = lr[1, 0] * lx + lr[1, 1] * ly + lr[1, 2] * lz
+                rz = lr[2, 0] * lx + lr[2, 1] * ly + lr[2, 2] * lz
+                lx, ly, lz = rx, ry, rz
+            if local_offset is not None:
+                lx += local_offset[0]
+                ly += local_offset[1]
+                lz += local_offset[2]
+            br = self._quat_to_mat3(body_rot)
+            wx = body_pos[0] + br[0, 0] * lx + br[0, 1] * ly + br[0, 2] * lz
+            wy = body_pos[1] + br[1, 0] * lx + br[1, 1] * ly + br[1, 2] * lz
+            wz = body_pos[2] + br[2, 0] * lx + br[2, 1] * ly + br[2, 2] * lz
+            world_pts.append((wx, wy, wz))
+        # Draw all pairwise edges (convex hull wireframe approximation).
+        for i in range(n):
+            for j in range(i + 1, n):
+                self.draw_line(world_pts[i], world_pts[j], color=color, duration=duration)
+
+    def draw_trimesh(
+        self,
+        vertices: list[float],
+        indices: list[int],
+        body_pos: tuple[float, float, float],
+        body_rot: tuple[float, float, float, float],
+        local_offset: tuple[float, float, float] | None,
+        local_rot: tuple[float, float, float, float] | None,
+        color: tuple[float, float, float, float] = (0.0, 1.0, 0.0, 1.0),
+        duration: float = 0.0,
+    ) -> None:
+        """Draws the triangle edges of a trimesh collerer from its local vertices/indices."""
+        n = len(vertices) // 3
+        if n < 3 or len(indices) < 3:
+            return
+        world_pts = []
+        for i in range(n):
+            lx, ly, lz = vertices[i * 3], vertices[i * 3 + 1], vertices[i * 3 + 2]
+            if local_rot is not None:
+                lr = self._quat_to_mat3(local_rot)
+                rx = lr[0, 0] * lx + lr[0, 1] * ly + lr[0, 2] * lz
+                ry = lr[1, 0] * lx + lr[1, 1] * ly + lr[1, 2] * lz
+                rz = lr[2, 0] * lx + lr[2, 1] * ly + lr[2, 2] * lz
+                lx, ly, lz = rx, ry, rz
+            if local_offset is not None:
+                lx += local_offset[0]
+                ly += local_offset[1]
+                lz += local_offset[2]
+            br = self._quat_to_mat3(body_rot)
+            wx = body_pos[0] + br[0, 0] * lx + br[0, 1] * ly + br[0, 2] * lz
+            wy = body_pos[1] + br[1, 0] * lx + br[1, 1] * ly + br[1, 2] * lz
+            wz = body_pos[2] + br[2, 0] * lx + br[2, 1] * ly + br[2, 2] * lz
+            world_pts.append((wx, wy, wz))
+        for t in range(0, len(indices) - 2, 3):
+            a, b, c = indices[t], indices[t + 1], indices[t + 2]
+            if 0 <= a < n and 0 <= b < n and 0 <= c < n:
+                self.draw_line(world_pts[a], world_pts[b], color=color, duration=duration)
+                self.draw_line(world_pts[b], world_pts[c], color=color, duration=duration)
+                self.draw_line(world_pts[c], world_pts[a], color=color, duration=duration)
+
+    # --------------------------------------------------------------------------
     # Render Dispatch
     # --------------------------------------------------------------------------
 

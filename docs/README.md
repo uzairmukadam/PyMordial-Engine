@@ -19,6 +19,7 @@ Pick the row that matches what you are doing.
 | Understand **how the engine is wired** | [reference/ARCHITECTURE.md](./reference/ARCHITECTURE.md) |
 | Understand **the lean Core architecture** | [reference/CORE_ARCHITECTURE.md](./reference/CORE_ARCHITECTURE.md) |
 | Understand **Core/Module/Project/Entity ownership** | [reference/ARCHITECTURE_STANDARD.md](./reference/ARCHITECTURE_STANDARD.md) |
+| Understand **the map/sector data contract** | [reference/MAPPING_CONTRACT.md](./reference/MAPPING_CONTRACT.md) |
 | **Run or write tests** | [reference/TESTING.md](./reference/TESTING.md) |
 | **Have an AI agent** work on this repo | [reference/LLM_INSTRUCTIONS.md](./reference/LLM_INSTRUCTIONS.md) |
 | See **what is planned next** | [roadmap/](./roadmap/) |
@@ -45,6 +46,7 @@ docs/
 │   ├── ARCHITECTURE_STANDARD.md       ★ Core/Module/Project/Entity ownership contract
 │   ├── CORE_ARCHITECTURE.md           Lean Core self-sufficiency reference
 │   ├── ENGINE_FEATURES.md             Subsystem-by-subsystem capability spec
+│   ├── MAPPING_CONTRACT.md            Map/sector data format and runtime interpretation
 │   ├── TESTING.md                     Test layout, headless GL, conventions
 │   └── LLM_INSTRUCTIONS.md            Hard rules for AI agents
 │

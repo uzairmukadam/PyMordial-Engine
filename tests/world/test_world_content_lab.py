@@ -106,6 +106,18 @@ def test_station_none_raycast_passes_through(lab):
         assert hit[0] != "station_none"
 
 
+def test_lab_ceiling_has_body_and_blocks(lab):
+    app, sector, sector_def = lab
+    e = _entity(sector_def, "lab_ceiling")
+    x, y, z = e.transform.position
+    node = sector.find_entity("lab_ceiling")
+    assert node is not None
+    assert node.has_rigid_body is True
+    # Raycast downward from above the ceiling should hit it.
+    hit = app.physics.raycast((x, y + 5.0, z), (0.0, -1.0, 0.0))
+    assert hit is not None, f"raycast missed ceiling at {e.transform.position}"
+
+
 @pytest.mark.parametrize("eid", ["station_box", "station_sphere", "station_capsule"])
 def test_player_kcc_blocked_by_lab_station(lab, eid):
     """The player KCC must not penetrate a solid lab station.

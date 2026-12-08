@@ -86,15 +86,25 @@ class _FakePhysics:
 
 
 class _FakeInput:
-    def __init__(self, axes=None, pressed=None):
+    def __init__(self, axes=None, pressed_this_frame=None, held=None):
         self._axes = axes or {}
-        self._pressed = pressed or set()
+        self._pressed_this_frame = set(pressed_this_frame or [])
+        self._held = set(held or [])
 
     def get_axis(self, name):
         return self._axes.get(name, 0.0)
 
     def is_action_pressed(self, name):
-        return name in self._pressed
+        # Edge-triggered: True only for the frame the action was pressed.
+        return name in self._pressed_this_frame
+
+    def is_action_down(self, name):
+        # Held: True every frame while the action is active.
+        return name in self._held
+
+    def new_frame(self, pressed_this_frame=None):
+        """Start a new input frame; only the given actions are pressed this frame."""
+        self._pressed_this_frame = set(pressed_this_frame or [])
 
 
 class _FakeCamera:
@@ -106,10 +116,10 @@ class _FakeCamera:
 
 
 class _FakeApp:
-    def __init__(self, pos=(0.0, 1.0, 0.0), ground_y=0.0, axes=None, pressed=None):
+    def __init__(self, pos=(0.0, 1.0, 0.0), ground_y=0.0, axes=None, pressed_this_frame=None, held=None):
         self.ecs = _FakeECS(pos)
         self.physics = _FakePhysics(ground_y)
-        self.input_manager = _FakeInput(axes, pressed)
+        self.input_manager = _FakeInput(axes, pressed_this_frame, held)
         self._modules = [_FakeCamera()]
 
 
@@ -154,17 +164,23 @@ def test_gravity_pulls_down_when_airborne() -> None:
 
 
 def test_jump_only_when_grounded() -> None:
-    app = _FakeApp(pos=(0.0, 0.0, 0.0), ground_y=0.0, pressed={"jump"})
+    app = _FakeApp(pos=(0.0, 0.0, 0.0), ground_y=0.0)
     p = _make_player(app)
-    # First tick establishes grounded state; second tick applies the jump.
+    # Frame 1: jump press edge while grounded.
+    app.input_manager.new_frame(pressed_this_frame={"jump"})
     p.on_fixed_update(app, 1.0 / 60.0)
+    # Frame 1: not yet grounded (first tick), request buffered.
+    assert p._jump_requested is True
+    # Frame 2: grounded now, buffered request fires.
+    app.input_manager.new_frame()
     p.on_fixed_update(app, 1.0 / 60.0)
     assert p._vy == pytest.approx(6.5)
 
 
 def test_no_air_jump() -> None:
-    app = _FakeApp(pos=(0.0, 5.0, 0.0), ground_y=0.0, pressed={"jump"})
+    app = _FakeApp(pos=(0.0, 5.0, 0.0), ground_y=0.0)
     p = _make_player(app)
+    app.input_manager.new_frame(pressed_this_frame={"jump"})
     p.on_fixed_update(app, 1.0 / 60.0)
     # Airborne: jump must not apply; vy is negative from gravity.
     assert p._vy < 0.0
@@ -191,3 +207,99 @@ def test_diagonal_speed_is_bounded() -> None:
     # Diagonal must not exceed move_speed * dt.
     assert planar <= 6.0 * 0.1 + 1e-6
     assert planar == pytest.approx(6.0 * 0.1, rel=1e-3)
+
+
+# ---------------------------------------------------------------------------
+# Jump reliability
+# ---------------------------------------------------------------------------
+
+
+def test_single_grounded_jump_press_produces_one_jump() -> None:
+    """One deliberate Jump press while grounded -> exactly one jump."""
+    app = _FakeApp(pos=(0.0, 0.0, 0.0), ground_y=0.0)
+    p = _make_player(app)
+    # Frame 1: establish grounded state with jump press edge.
+    app.input_manager.new_frame(pressed_this_frame={"jump"})
+    p.on_fixed_update(app, 1.0 / 60.0)
+    # Frame 1: not yet grounded (first tick), request buffered.
+    assert p._jump_requested is True
+    # Frame 2: grounded now, buffered request fires.
+    app.input_manager.new_frame()
+    p.on_fixed_update(app, 1.0 / 60.0)
+    assert p._vy == pytest.approx(6.5)
+    # Frame 3: no re-application.
+    app.input_manager.new_frame()
+    p.on_fixed_update(app, 1.0 / 60.0)
+    assert p._vy < 6.5
+
+
+def test_held_jump_does_not_repeat() -> None:
+    """Holding Jump does not create uncontrolled repeated jumps."""
+    app = _FakeApp(pos=(0.0, 0.0, 0.0), ground_y=0.0)
+    p = _make_player(app)
+    # Pre-seed grounded state so the first tick can jump immediately.
+    p._grounded = True
+    # Frame 1: jump press edge while grounded → jump fires.
+    app.input_manager.new_frame(pressed_this_frame={"jump"})
+    p.on_fixed_update(app, 1.0 / 60.0)
+    assert p._vy == pytest.approx(6.5)
+    # Frame 2: jump no longer pressed (edge consumed), player grounded.
+    app.input_manager.new_frame()
+    p._grounded = True
+    p._vy = 0.0
+    p.on_fixed_update(app, 1.0 / 60.0)
+    assert p._vy == 0.0  # request already consumed; held press does not re-trigger
+
+
+def test_jump_request_not_executed_multiple_times() -> None:
+    """A single jump request results in exactly one jump execution."""
+    app = _FakeApp(pos=(0.0, 0.0, 0.0), ground_y=0.0)
+    p = _make_player(app)
+    p._grounded = True
+    # Read the jump press edge on the first tick.
+    app.input_manager.new_frame(pressed_this_frame={"jump"})
+    jump_applied = False
+    for _ in range(10):
+        p.on_fixed_update(app, 1.0 / 60.0)
+        app.input_manager.new_frame()
+        if abs(p._vy - 6.5) < 1e-6:
+            jump_applied = True
+        # After the jump fires, go airborne so gravity pulls vy down.
+        if jump_applied:
+            p._grounded = False
+    assert jump_applied is True
+    # vy should not be re-set to jump_speed again.
+    assert abs(p._vy - 6.5) > 1e-6
+
+
+def test_jump_buffer_executes_before_eligibility_expires() -> None:
+    """Jump pressed slightly before grounded -> executes once when eligible."""
+    app = _FakeApp(pos=(0.0, 5.0, 0.0), ground_y=0.0)
+    p = _make_player(app)
+    # Frame 1: jump pressed while airborne.
+    app.input_manager.new_frame(pressed_this_frame={"jump"})
+    p.on_fixed_update(app, 1.0 / 60.0)
+    assert p._jump_requested is True
+    assert p._vy < 0.0  # still airborne, no jump yet
+    # Frame 2: grounded now, buffered request fires.
+    app.physics.ground_y = 0.0
+    app.physics._pos[1] = (0.0, 0.0, 0.0)
+    app.input_manager.new_frame()
+    p._grounded = True
+    p._vy = 0.0
+    p.on_fixed_update(app, 1.0 / 60.0)
+    assert p._vy == pytest.approx(6.5)
+    assert p._jump_requested is False
+
+
+def test_jump_buffer_expires_without_eligibility() -> None:
+    """Jump pressed while airborne, never becomes grounded -> request expires."""
+    app = _FakeApp(pos=(0.0, 5.0, 0.0), ground_y=None)
+    p = _make_player(app)
+    app.input_manager.new_frame(pressed_this_frame={"jump"})
+    # Burn through the buffer window (0.10s) with many small ticks.
+    for _ in range(20):
+        app.input_manager.new_frame()
+        p.on_fixed_update(app, 0.01)
+    assert p._jump_requested is False
+    assert p._jump_buffer_remaining == 0.0

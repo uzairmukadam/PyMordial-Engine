@@ -9,6 +9,7 @@ Exposes:
 - DebugToast: On-screen notification toasts
 """
 
+from engine.debug.collision_debug import CollisionDebugRenderer
 from engine.debug.debug_draw import DebugDraw
 from engine.debug.debug_menu import DebugMenu
 from engine.debug.engine_tweaks import EngineTweaks, GBufferDebugMode
@@ -27,4 +28,5 @@ __all__ = [
     "DebugDraw",
     "DebugMenu",
     "DebugToast",
+    "CollisionDebugRenderer",
 ]

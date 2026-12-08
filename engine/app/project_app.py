@@ -61,6 +61,7 @@ class ProjectApp:
         "game_tweaks",
         "debug_toast",
         "debug_menu",
+        "_collision_debug",
         "_modules",
         "_module_host",
         "_static_draw_batches",
@@ -137,10 +138,12 @@ class ProjectApp:
         self.game_tweaks = None
         self.debug_toast = None
         self.debug_menu = None
+        self._collision_debug = None
 
         if self.config.enable_debug and not self.config.headless:
             try:
                 from engine.debug import (
+                    CollisionDebugRenderer,
                     DebugMenu,
                     DebugToast,
                     EngineTweaks,
@@ -150,6 +153,7 @@ class ProjectApp:
 
                 self.system_monitor = SystemMonitor()
                 self.engine_tweaks = EngineTweaks()
+                self._collision_debug = CollisionDebugRenderer()
                 self.engine_tweaks.vsync_enabled = self.config.vsync
                 self.engine_tweaks.on_vsync_changed(
                     lambda enabled: self.render_ctx.window.set_vsync(VSyncMode.ON if enabled else VSyncMode.OFF)
@@ -425,6 +429,16 @@ class ProjectApp:
             # 3. Synchronize live graphical tweaks to render pipeline
             if self.engine_tweaks is not None:
                 self.engine_tweaks.apply_to_pipeline(self.pipeline)
+
+            # 3b. Collision Geometry debug overlay (visualization only).
+            # Draws the ACTUAL runtime physical collider geometry into the
+            # pipeline's DebugDraw buffer. Never modifies physics or map state.
+            if (
+                self._collision_debug is not None
+                and self.engine_tweaks is not None
+                and getattr(self.engine_tweaks, "show_physics_colliders", False)
+            ):
+                self._collision_debug.render(self.pipeline.debug, self.physics)
 
             # 4. Sun & lighting parameters
             sun_dir = getattr(self.pipeline.environment, "sun_direction", (0.35, -0.85, 0.40))

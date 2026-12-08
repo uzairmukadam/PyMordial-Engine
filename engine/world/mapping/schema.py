@@ -27,7 +27,11 @@ class MappingSchemaError(ValueError):
 
 
 VALID_BODY_TYPES = frozenset({"fixed", "dynamic", "kinematic_position", "kinematic_velocity"})
-VALID_PRIMITIVE_SHAPES = frozenset(
+
+# Visual shapes supported by the renderer. These may be high-level/procedural
+# categories (ramp, stairs, pyramid, arch, pipe, etc.) that do not map 1:1 to
+# a single Rapier primitive collider.
+VALID_VISUAL_SHAPES = frozenset(
     {
         "box",
         "cube",
@@ -46,12 +50,44 @@ VALID_PRIMITIVE_SHAPES = frozenset(
         "pipe",
     }
 )
+
+# Explicitly authored collision shapes that the runtime collision dispatcher
+# can actually construct. Visual-only shapes (ramp, stairs, pyramid, arch,
+# pipe, etc.) are intentionally excluded here; they work through
+# auto-derivation in resolved_collision(), not through explicit declaration.
+VALID_EXPLICIT_COLLISION_SHAPES = frozenset(
+    {
+        "box",
+        "cube",
+        "sphere",
+        "capsule",
+        "cylinder",
+        "cone",
+        "plane",
+        "round_box",
+    }
+)
+
 VALID_STREAMING_MODES = frozenset({"monolithic", "linear_triggers", "spatial_grid"})
 
-# W2A2: authored collision types. Primitives plus explicit mesh/compound/none.
-VALID_COLLISION_TYPES = VALID_PRIMITIVE_SHAPES | frozenset({"none", "convex", "trimesh", "compound"})
+# W2A2: authored collision types. Explicitly constructible primitives plus
+# explicit mesh/compound/none. Visual-only shapes are not included.
+VALID_COLLISION_TYPES = VALID_EXPLICIT_COLLISION_SHAPES | frozenset({"none", "convex", "trimesh", "compound"})
 # Only inline geometry is implemented in W2A2; other sources fail clearly.
 VALID_COLLISION_SOURCES = frozenset({"inline"})
+
+# Expected dimensions arity per explicitly constructible collision shape.
+# These match the runtime dispatcher in engine/physics/rapier_world.py.
+COLLISION_DIMENSIONS_ARITY: dict[str, tuple[int, ...]] = {
+    "box": (3,),
+    "cube": (3,),
+    "sphere": (1,),
+    "capsule": (2,),
+    "cylinder": (2,),
+    "cone": (2,),
+    "plane": (3,),
+    "round_box": (3,),
+}
 
 
 def _to_tuple_floats(val: Any, expected_len: int, name: str) -> tuple[float, ...]:
@@ -146,8 +182,8 @@ class VisualDef:
         shape_norm = self.shape.lower()
         if shape_norm == "wedge":
             shape_norm = "ramp"
-        if shape_norm not in VALID_PRIMITIVE_SHAPES and self.mesh_path is None:
-            raise ValueError(f"Unknown visual shape '{self.shape}'. Expected one of {sorted(VALID_PRIMITIVE_SHAPES)}")
+        if shape_norm not in VALID_VISUAL_SHAPES and self.mesh_path is None:
+            raise ValueError(f"Unknown visual shape '{self.shape}'. Expected one of {sorted(VALID_VISUAL_SHAPES)}")
         object.__setattr__(self, "shape", shape_norm)
         object.__setattr__(self, "color", _to_tuple_floats(self.color, 3, "color"))
         object.__setattr__(self, "roughness", float(self.roughness))
@@ -226,6 +262,16 @@ class SubColliderDef:
         dim_floats = tuple(float(x) for x in self.dimensions)
         if not dim_floats or any(x < 0.0 for x in dim_floats):
             raise ValueError(f"Sub-collider dimensions must be non-empty non-negative: {dim_floats}")
+
+        # Validate dimensions arity against the explicitly constructible shape.
+        if shape_norm in COLLISION_DIMENSIONS_ARITY:
+            allowed = COLLISION_DIMENSIONS_ARITY[shape_norm]
+            if len(dim_floats) not in allowed:
+                expected = " or ".join(str(n) for n in allowed)
+                raise ValueError(
+                    f"Invalid dimensions for sub-collider shape '{shape_norm}': "
+                    f"expected [{expected} values], received {len(dim_floats)}: {dim_floats}"
+                )
         object.__setattr__(self, "dimensions", dim_floats)
         object.__setattr__(self, "friction", float(self.friction))
         object.__setattr__(self, "restitution", float(self.restitution))
@@ -315,6 +361,17 @@ class CollisionDef:
         dim_floats = tuple(float(x) for x in self.dimensions)
         if any(x < 0.0 for x in dim_floats):
             raise ValueError(f"Collider dimensions must be non-negative: {dim_floats}")
+
+        # Validate dimensions arity against the explicitly constructible shape.
+        # Convex/trimesh/compound/none define geometry through other fields.
+        if shape_norm in COLLISION_DIMENSIONS_ARITY:
+            allowed = COLLISION_DIMENSIONS_ARITY[shape_norm]
+            if len(dim_floats) not in allowed:
+                expected = " or ".join(str(n) for n in allowed)
+                raise ValueError(
+                    f"Invalid dimensions for collision shape '{shape_norm}': "
+                    f"expected [{expected} values], received {len(dim_floats)}: {dim_floats}"
+                )
         object.__setattr__(self, "dimensions", dim_floats)
 
         object.__setattr__(self, "enabled", bool(self.enabled))
@@ -690,7 +747,7 @@ class EntityDef:
             # Derive dimensions if not explicitly set
             if self.physics.dimensions is not None:
                 dim = self.physics.dimensions
-            elif self.visual is not None and self.visual.shape in VALID_PRIMITIVE_SHAPES:
+            elif self.visual is not None and self.visual.shape in VALID_VISUAL_SHAPES:
                 sx, sy, sz = self.transform.scale
                 if shape in ("box", "cube"):
                     dim = (sx * 0.5, sy * 0.5, sz * 0.5)
@@ -721,7 +778,7 @@ class EntityDef:
             )
 
         # Fallback: if visual exists without explicit collision/physics, auto-derive default fixed collider matching visual
-        if self.visual is not None and self.visual.shape in VALID_PRIMITIVE_SHAPES:
+        if self.visual is not None and self.visual.shape in VALID_VISUAL_SHAPES:
             sx, sy, sz = self.transform.scale
             v_shape = self.visual.shape.lower()
             if v_shape in ("ramp", "wedge", "stairs"):
@@ -825,7 +882,7 @@ class EntityDef:
                 dimensions=self.collision.dimensions,
                 is_sensor=self.collision.is_sensor,
             )
-        if self.visual is not None and self.visual.shape in VALID_PRIMITIVE_SHAPES:
+        if self.visual is not None and self.visual.shape in VALID_VISUAL_SHAPES:
             return PhysicsDef(role=PhysicsRole.STATIC, shape=self.visual.shape)
         return None
 
@@ -870,6 +927,10 @@ class EntityDef:
         col_data = data.get("collision")
         collision = CollisionDef.from_dict(col_data) if isinstance(col_data, dict) else None
 
+        # Physics
+        phys_data = data.get("physics")
+        physics = PhysicsDef.from_dict(phys_data) if isinstance(phys_data, dict) else None
+
         # Properties
         properties = dict(data.get("properties", {}))
 
@@ -894,6 +955,7 @@ class EntityDef:
             transform=transform,
             visual=visual,
             collision=collision,
+            physics=physics,
             properties=properties,
             scripts=scripts,
             trigger=trigger,
