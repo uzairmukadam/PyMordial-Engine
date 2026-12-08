@@ -45,6 +45,11 @@ class Player(ProjectModule):
         # execute once eligibility is reached within the buffer window.
         self._jump_requested = False
         self._jump_buffer_remaining = 0.0
+        # Jump input trace (temporary diagnostic)
+        self._jump_trace_enabled = False
+        self._jump_trace_log: list[str] = []
+        # Jump press detected during variable update (runs every frame)
+        self._jump_pressed_this_frame = False
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -80,15 +85,14 @@ class Player(ProjectModule):
             return
 
         # ---- Vertical velocity (gravity + jump) ----
-        # Record a jump request while the buffer window is open.
-        if app.input_manager.is_action_pressed("jump"):
-            self._jump_requested = True
-            self._jump_buffer_remaining = self.config.jump_buffer_seconds
+        # Jump request is now created in on_update (runs every frame).
+        # Here we only handle execution and buffer expiration.
 
         if self._grounded:
             if self._vy < 0.0:
                 self._vy = 0.0
             if self._jump_requested:
+                self._jump_trace("JUMP_EXECUTED", app, dt)
                 self._vy = self.config.jump_speed
                 self._jump_requested = False
                 self._jump_buffer_remaining = 0.0
@@ -98,6 +102,7 @@ class Player(ProjectModule):
             if self._jump_requested:
                 self._jump_buffer_remaining -= dt
                 if self._jump_buffer_remaining <= 0.0:
+                    self._jump_trace("JUMP_REQUEST_EXPIRED", app, dt)
                     self._jump_requested = False
                     self._jump_buffer_remaining = 0.0
 
@@ -129,6 +134,22 @@ class Player(ProjectModule):
         tx, ty, tz, _qx, _qy, _qz, _qw = app.physics.get_transform(self._entity_id)
         proxy = app.ecs.get_transform_proxy(self._entity_id)
         proxy.position = (tx, ty, tz)
+
+    def on_update(self, app: "ProjectApp", dt: float) -> None:
+        """Variable update: runs every frame. Detect jump presses here so they
+        are captured even on frames where no fixed update runs."""
+        if not self._attached or self._entity_id is None:
+            return
+        
+        # Detect jump press during variable update (runs every frame)
+        if app.input_manager.is_action_pressed("jump"):
+            if not self._jump_requested:
+                self._jump_trace("JUMP_REQUEST_CREATED", app, 0.0, reason="pressed_in_update")
+            self._jump_requested = True
+            self._jump_buffer_remaining = self.config.jump_buffer_seconds
+            self._jump_pressed_this_frame = True
+        else:
+            self._jump_pressed_this_frame = False
 
     def on_detach(self, app: "ProjectApp") -> None:
         if self._entity_id is not None:
@@ -164,6 +185,32 @@ class Player(ProjectModule):
             return cam.get_horizontal_right()
         return (1.0, 0.0, 0.0)
 
+    def _jump_trace(self, event: str, app: "ProjectApp", dt: float, reason: str = "") -> None:
+        """Emit a jump trace event for diagnostics."""
+        if not self._jump_trace_enabled:
+            return
+        engine_loop = getattr(app, "engine_loop", None)
+        frame = getattr(engine_loop, "total_frames", 0) if engine_loop else 0
+        fixed = getattr(engine_loop, "fixed_tick_count", 0) if engine_loop else 0
+        grounded = self._grounded
+        requested = self._jump_requested
+        buffer = self._jump_buffer_remaining
+        vy = self._vy
+        self._jump_trace_log.append(
+            f"[JumpTrace] frame={frame} fixed={fixed} event={event} "
+            f"grounded={grounded} requested={requested} buffer={buffer:.3f} vy={vy:.3f} reason={reason}"
+        )
+
+    def enable_jump_trace(self, enabled: bool = True) -> None:
+        """Enable or disable jump input tracing."""
+        self._jump_trace_enabled = enabled
+        if enabled:
+            self._jump_trace_log.clear()
+
+    def get_jump_trace(self) -> list[str]:
+        """Return the collected jump trace log."""
+        return list(self._jump_trace_log)
+
     @staticmethod
     def _find_camera_module(app: "ProjectApp"):
         """Locate the attached Camera Module by its public capability, if present."""
@@ -171,6 +218,22 @@ class Player(ProjectModule):
             if hasattr(module, "get_horizontal_forward") and hasattr(module, "get_horizontal_right"):
                 return module
         return None
+
+    def on_update(self, app: "ProjectApp", dt: float) -> None:
+        """Variable update: runs every frame. Detect jump presses here so they
+        are captured even on frames where no fixed update runs."""
+        if not self._attached or self._entity_id is None:
+            return
+        
+        # Detect jump press during variable update (runs every frame)
+        if app.input_manager.is_action_pressed("jump"):
+            if not self._jump_requested:
+                self._jump_trace("JUMP_REQUEST_CREATED", app, 0.0, reason="pressed_in_update")
+            self._jump_requested = True
+            self._jump_buffer_remaining = self.config.jump_buffer_seconds
+            self._jump_pressed_this_frame = True
+        else:
+            self._jump_pressed_this_frame = False
 
 
 __all__ = ["Player", "PlayerConfig"]
