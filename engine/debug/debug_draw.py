@@ -559,8 +559,7 @@ class DebugDraw:
             center[1] - axis[1] * half_height,
             center[2] - axis[2] * half_height,
         )
-        # Two rings perpendicular to the axis + connecting struts.
-        # Build two orthonormal basis vectors perpendicular to the axis.
+        # Orthonormal basis perpendicular to the capsule axis.
         ax = np.array(axis, dtype=np.float32)
         ref = np.array([1.0, 0.0, 0.0], dtype=np.float32)
         if abs(float(np.dot(ax, ref))) > 0.9:
@@ -568,28 +567,66 @@ class DebugDraw:
         u = np.cross(ax, ref)
         u /= max(float(np.linalg.norm(u)), 1e-8)
         v = np.cross(ax, u)
+
+        def ring_point(cx, cy, cz, radial, ang):
+            c, s = math.cos(ang) * radial, math.sin(ang) * radial
+            return (
+                cx + u[0] * c + v[0] * s,
+                cy + u[1] * c + v[1] * s,
+                cz + u[2] * c + v[2] * s,
+            )
+
         step = 2.0 * math.pi / segments
+        # Cylinder side: two rings at the cap centers plus connecting struts.
         for i in range(segments):
             a0, a1 = i * step, (i + 1) * step
-            c0, s0 = math.cos(a0) * radius, math.sin(a0) * radius
-            c1, s1 = math.cos(a1) * radius, math.sin(a1) * radius
-            for ring_center in (top, bot):
-                p0 = (
-                    ring_center[0] + u[0] * c0 + v[0] * s0,
-                    ring_center[1] + u[1] * c0 + v[1] * s0,
-                    ring_center[2] + u[2] * c0 + v[2] * s0,
+            for cap in (top, bot):
+                self.draw_line(
+                    ring_point(cap[0], cap[1], cap[2], radius, a0),
+                    ring_point(cap[0], cap[1], cap[2], radius, a1),
+                    color=color,
+                    duration=duration,
                 )
-                p1 = (
-                    ring_center[0] + u[0] * c1 + v[0] * s1,
-                    ring_center[1] + u[1] * c1 + v[1] * s1,
-                    ring_center[2] + u[2] * c1 + v[2] * s1,
+        for k in range(4):
+            ang = k * math.pi * 0.5
+            self.draw_line(
+                ring_point(bot[0], bot[1], bot[2], radius, ang),
+                ring_point(top[0], top[1], top[2], radius, ang),
+                color=color,
+                duration=duration,
+            )
+
+        # Hemispherical end caps: latitude rings + meridians following the sphere.
+        dome_segs = max(2, segments // 2)
+        for cap, sign in ((top, 1.0), (bot, -1.0)):
+            for j in range(1, dome_segs):
+                theta = j * (math.pi * 0.5) / dome_segs
+                axial = radius * math.sin(theta)
+                radial = radius * math.cos(theta)
+                cx = cap[0] + axis[0] * axial * sign
+                cy = cap[1] + axis[1] * axial * sign
+                cz = cap[2] + axis[2] * axial * sign
+                for i in range(segments):
+                    a0, a1 = i * step, (i + 1) * step
+                    self.draw_line(
+                        ring_point(cx, cy, cz, radial, a0),
+                        ring_point(cx, cy, cz, radial, a1),
+                        color=color,
+                        duration=duration,
                     )
-                self.draw_line(p0, p1, color=color, duration=duration)
-        for angle in (0.0, math.pi * 0.5, math.pi, math.pi * 1.5):
-            c, s = math.cos(angle) * radius, math.sin(angle) * radius
-            p_top = (top[0] + u[0] * c + v[0] * s, top[1] + u[1] * c + v[1] * s, top[2] + u[2] * c + v[2] * s)
-            p_bot = (bot[0] + u[0] * c + v[0] * s, bot[1] + u[1] * c + v[1] * s, bot[2] + u[2] * c + v[2] * s)
-            self.draw_line(p_bot, p_top, color=color, duration=duration)
+            for k in range(4):
+                ang = k * math.pi * 0.5
+                prev = ring_point(cap[0], cap[1], cap[2], radius, ang)
+                for j in range(1, dome_segs + 1):
+                    theta = j * (math.pi * 0.5) / dome_segs
+                    axial = radius * math.sin(theta)
+                    radial = radius * math.cos(theta)
+                    cx = cap[0] + axis[0] * axial * sign
+                    cy = cap[1] + axis[1] * axial * sign
+                    cz = cap[2] + axis[2] * axial * sign
+                    cur = ring_point(cx, cy, cz, radial, ang)
+                    self.draw_line(prev, cur, color=color, duration=duration)
+                    prev = cur
 
     def draw_oriented_cylinder(
         self,
