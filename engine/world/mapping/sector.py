@@ -6,16 +6,25 @@ UNLOADED <-> LOADING <-> LOADED <-> ACTIVATING <-> ACTIVE <-> DEACTIVATING
 
 from __future__ import annotations
 
+import logging
 from enum import Enum, auto
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
 from engine.world.mapping.entity_node import MapEntityNode
 from engine.world.mapping.prefab_manager import PrefabManager
-from engine.world.mapping.schema import SectorDef, load_sector_file
+from engine.world.mapping.schema import (
+    MappingSchemaError,
+    SectorDef,
+    _validate_entity_ids,
+    load_sector_file,
+)
 
 if TYPE_CHECKING:
     from engine.app.project_app import ProjectApp
+
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class SectorState(Enum):
@@ -42,6 +51,7 @@ class SectorInstance:
         "_activation_index",
         "_on_activate_callbacks",
         "_on_deactivate_callbacks",
+        "_sector_id",
     )
 
     def __init__(
@@ -53,6 +63,7 @@ class SectorInstance:
         self.sector_def = sector_def
         self.file_path = Path(file_path) if file_path is not None else None
         self.prefab_manager = prefab_manager or PrefabManager()
+        self._sector_id = sector_def.name if sector_def is not None else None
         self.state: SectorState = SectorState.LOADED if sector_def is not None else SectorState.UNLOADED
         self.root_nodes: list[MapEntityNode] = []
         self.entity_ids: list[int] = []
@@ -62,11 +73,18 @@ class SectorInstance:
 
     @property
     def name(self) -> str:
+        if self._sector_id is not None:
+            return self._sector_id
         if self.sector_def is not None:
             return self.sector_def.name
         if self.file_path is not None:
             return self.file_path.stem
         return "unnamed_sector"
+
+    @property
+    def sector_id(self) -> str:
+        """Stable final Sector identity used by runtime world addressing."""
+        return self.name
 
     @property
     def is_active(self) -> bool:
@@ -110,6 +128,7 @@ class SectorInstance:
         self.state = SectorState.LOADING
         if self.sector_def is None and self.file_path is not None:
             self.sector_def = load_sector_file(self.file_path)
+            self._sector_id = self.sector_def.name
 
         self.state = SectorState.LOADED
 
@@ -144,17 +163,31 @@ class SectorInstance:
 
         # Staged or instantaneous entity spawning
         entities = self.sector_def.entities
+        _validate_entity_ids(entities, f"Sector '{self.sector_id}'")
         total = len(entities)
         max_to_spawn = budget if budget is not None and budget > 0 else (total - self._activation_index)
         spawned_this_frame = 0
 
         while self._activation_index < total and spawned_this_frame < max_to_spawn:
             ent_def = entities[self._activation_index]
-            node = MapEntityNode(ent_def)
-            node.spawn(app, prefab_mgr=self.prefab_manager)
+            node = MapEntityNode(ent_def, sector_id=self.sector_id)
+            # Track the node before spawn. spawn() may allocate ECS/physics/script/
+            # trigger resources and then raise; without this append, teardown could
+            # never discover the partially spawned node.
             self.root_nodes.append(node)
-            self.entity_ids.extend(node.collect_all_ecs_ids())
+            try:
+                node.spawn(app, prefab_mgr=self.prefab_manager)
+            except Exception:
+                self._rollback_activation(app)
+                raise
 
+            try:
+                self._validate_runtime_entity_namespace()
+            except Exception:
+                self._rollback_activation(app)
+                raise
+
+            self.entity_ids.extend(node.collect_all_ecs_ids())
             self._activation_index += 1
             spawned_this_frame += 1
 
@@ -166,6 +199,45 @@ class SectorInstance:
             return True
 
         return False
+
+    def _validate_runtime_entity_namespace(self) -> None:
+        """Validate the flat namespace after prefab expansion has occurred."""
+        seen: set[str] = set()
+
+        def visit(node: MapEntityNode) -> None:
+            local_id = node.id
+            if not local_id or not local_id.strip():
+                raise MappingSchemaError(
+                    f"Sector '{self.sector_id}' contains an entity with an empty id."
+                )
+            if local_id in seen:
+                raise MappingSchemaError(
+                    f"Sector '{self.sector_id}' contains duplicate entity id '{local_id}'."
+                )
+            seen.add(local_id)
+            for child in node.children:
+                visit(child)
+
+        for root in self.root_nodes:
+            visit(root)
+
+    def _rollback_activation(self, app: ProjectApp) -> None:
+        """Best-effort rollback of all nodes owned by the current activation."""
+        for node in list(self.root_nodes):
+            try:
+                node.teardown(app)
+            except Exception as exc:
+                _LOGGER.warning(
+                    "Sector '%s' activation rollback failed while tearing down node '%s'",
+                    self.name,
+                    node.id,
+                    exc_info=exc,
+                )
+
+        self.root_nodes.clear()
+        self.entity_ids.clear()
+        self._activation_index = 0
+        self.state = SectorState.LOADED
 
     def deactivate(self, app: ProjectApp) -> None:
         """Tears down live ECS entities and Rapier bodies, preserving parsed definitions."""

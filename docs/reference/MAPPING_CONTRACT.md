@@ -6,6 +6,132 @@ implemented in `engine/world/mapping/`.
 
 Status: implemented (schema version 1).
 
+## Entity identity
+
+Entity authoring IDs remain local strings and are unique across roots and
+descendants within one Sector. ECS integer IDs remain ephemeral runtime handles.
+
+World lookup supports:
+
+- `SectorInstance.find_entity("local_id")` for Sector-local lookup.
+- `MapManager.find_entity(EntityAddress(sector_id, entity_id))` for qualified lookup.
+- legacy `MapManager.find_entity("local_id")` for the compatibility case.
+
+Legacy unqualified lookup returns `None` for no active matches, returns the node
+for one match, and raises `AmbiguousEntityAddressError` for multiple active
+matches. Qualified lookup does not activate or load a Sector.
+
+## Script identity and signaling
+
+`MapEntityNode` carries the stable `sector_id` of its owning Sector as runtime
+identity metadata. Root nodes receive it from `SectorInstance.activate`, and
+child nodes inherit it during recursive spawn. It is never mutated.
+
+`ScriptRunner` registers scripts under the qualified `EntityAddress`
+(`sector_id`, `entity_id`) derived from the owning node. Identical local scripted
+IDs in different active Sectors are therefore independent registrations.
+
+Signaling supports:
+
+- `signal_entity(EntityAddress(sector_id, entity_id), ...)` targets exactly one
+  address bucket and never falls back to another Sector.
+- legacy `signal_entity("local_id", ...)` resolves only when exactly one
+  registered address matches that local ID.
+- zero matching addresses preserve the existing no-target result (`0`).
+- multiple matching addresses raise `AmbiguousEntityAddressError` before any
+  script is signaled, so ambiguity is side-effect free.
+
+Multiple scripts attached to one `EntityAddress` are not ambiguous; they all
+receive the signal. Attachment is idempotent per script object.
+
+Sector teardown detaches only the scripts owned by that Sector's nodes, so
+deactivating one Sector leaves other Sectors' scripts operational. Reactivation
+creates fresh script instances registered under the same logical address; stale
+pre-unload script objects never receive later signals. ECS IDs remain unrelated
+to logical script addressing, and no lookup or signal activates a Sector.
+
+`TriggerActionDef.target` remains a legacy mixed-purpose string and has not been
+redesigned; trigger `SIGNAL_ENTITY` dispatch continues to pass a string and
+therefore uses the unique-only compatibility behavior above.
+
+## Multi-Sector identity model (SLH-1B)
+
+The complete identity model separates four layers that must never be merged:
+
+1. **Local authoring ID** — a human-authored string (`tree_001`). It is unique
+   across one Sector's full hierarchy (roots and all descendants) and may be
+   reused freely in another Sector.
+2. **Sector identity** — the stable `SectorDef.name`. It is unique within one
+   Map's runtime Sector registry and does not change across unload/reactivation.
+3. **Qualified world address** — `EntityAddress(sector_id, entity_id)`. It is
+   immutable, hashable, and structurally comparable. It may remain meaningful
+   while the Sector is inactive, and it never activates or loads content.
+4. **ECS ID** — an ephemeral integer runtime handle. It is not a world identity
+   and may change after reactivation.
+
+### Lookup
+
+- `SectorInstance.find_entity(local_id)` searches only that Sector.
+- `MapManager.find_entity(EntityAddress(...))` resolves exactly one active
+  Sector and never falls back to another Sector.
+- `MapManager.find_entity("local_id")` returns `None` for zero active matches,
+  the node for exactly one match, and raises `AmbiguousEntityAddressError` for
+  multiple matches. It never chooses the first match and never activates a
+  Sector.
+
+### Lifecycle
+
+- Deactivation makes a Sector's runtime entities unavailable; equivalent IDs in
+  other active Sectors remain valid.
+- Reactivation recreates runtime nodes and scripts for the same logical
+  addresses. ECS IDs are not preserved.
+
+### Content author guidance
+
+- Use simple local IDs; do not globally prefix every ID.
+- Use qualified `EntityAddress` values for cross-Sector runtime operations.
+- Do not persist ECS IDs.
+- Do not assume a qualified address means the target is currently active.
+- Do not expect lookup to stream or activate content.
+
+`EntityAddress` is a runtime logical identity, not a permanent save-game ID.
+
+## World Content Lab
+
+`projects/minimal/worlds/world_content_lab.json` is a `MapDef` with two
+simultaneously active Sectors:
+
+- `workshop_west` — construction/mechanics district (arch, ramp, low ceiling,
+  full collision-station set, unique `west_landmark`).
+- `workshop_east` — raised-platform district (platform, steps, primitive
+  demonstrations, unique `east_landmark`).
+
+Both Sectors intentionally reuse the local IDs `signal_switch`, `entry_lamp`,
+`storage_crate`, and `district_marker`, and both contain a nested fixture group
+with repeated `nested_indicator` / `nested_support` descendants. This makes the
+lab a live demonstration of qualified addressing, ambiguity handling, and
+Sector-local hierarchy identity. The `entry_lamp` entities use the project-owned
+`SignalLamp` script to show qualified signal isolation.
+
+## Sector lifecycle
+
+`SectorInstance` activation is transactional from the caller's perspective:
+either activation reaches `ACTIVE`, or an entity spawn failure rolls back every
+Sector-owned runtime resource and restores `LOADED` before re-raising the
+original error.
+
+Nodes are registered as activation-owned before `MapEntityNode.spawn()` begins.
+This covers failures after ECS allocation, physics attachment, script creation,
+trigger registration, or child spawning. Rollback destroys only nodes owned by
+that Sector and does not affect other active Sectors.
+
+- `deactivate()` destroys live runtime state and retains `SectorDef` for reuse.
+- `unload()` additionally clears a file-backed cached `SectorDef`, allowing it
+  to be loaded again later.
+- `ACTIVATING` remains resumable by budgeted `activate(app, budget=N)` calls.
+- Failed staged activation rolls back nodes from all earlier chunks as well as
+  the currently failing entity.
+
 ## 1. Container structure
 
 A map file is loaded either as a `SectorDef` (via `load_sector_file`) or a

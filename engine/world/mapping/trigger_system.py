@@ -88,6 +88,11 @@ class TriggerZoneSystem:
 
     def register_trigger(self, node: MapEntityNode, trigger_def: TriggerDef) -> TriggerZone:
         zone = TriggerZone(node, trigger_def)
+        # MapEntityNode.spawn and MapManager/StreamingDirector registration can
+        # both discover the same trigger. Keep registration idempotent per node.
+        for existing in self._triggers:
+            if existing.node is node and existing.trigger_def is trigger_def:
+                return existing
         self._triggers.append(zone)
         return zone
 

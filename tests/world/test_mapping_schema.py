@@ -185,6 +185,57 @@ def test_duplicate_sector_names_rejected(tmp_path):
         load_map_file(path)
 
 
+def test_missing_sector_name_rejected(tmp_path):
+    sector = SectorDef(name="", entities=[EntityDef(id="entity")])
+    path = tmp_path / "missing-name.json"
+    save_sector_file(sector, path)
+
+    with pytest.raises(MappingSchemaError):
+        load_sector_file(path)
+
+
+@pytest.mark.parametrize(
+    "entities",
+    [
+        [
+            EntityDef(id="root_a", children=[EntityDef(id="shared")]),
+            EntityDef(id="root_b", children=[EntityDef(id="shared")]),
+        ],
+        [
+            EntityDef(id="shared"),
+            EntityDef(id="root_b", children=[EntityDef(id="shared")]),
+        ],
+        [
+            EntityDef(
+                id="root",
+                children=[
+                    EntityDef(
+                        id="branch",
+                        children=[EntityDef(id="deep_shared")],
+                    )
+                ],
+            ),
+            EntityDef(
+                id="another_root",
+                children=[
+                    EntityDef(
+                        id="branch",
+                        children=[EntityDef(id="deep_shared")],
+                    )
+                ],
+            ),
+        ],
+    ],
+)
+def test_recursive_sector_entity_id_duplicates_rejected(tmp_path, entities):
+    sector = SectorDef(name="recursive", entities=entities)
+    path = tmp_path / "recursive.json"
+    save_sector_file(sector, path)
+
+    with pytest.raises(MappingSchemaError):
+        load_sector_file(path)
+
+
 # ---------------------------------------------------------------------------
 # F. Physics parsing
 # ---------------------------------------------------------------------------

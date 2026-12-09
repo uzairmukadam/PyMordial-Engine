@@ -913,7 +913,7 @@ class EntityDef:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> EntityDef:
-        ent_id = str(data.get("id", "entity"))
+        ent_id = "" if data.get("id") is None else str(data.get("id"))
 
         # Transform
         tf_data = data.get("transform")
@@ -1025,7 +1025,7 @@ class SectorDef:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SectorDef:
-        name = str(data.get("name", "sector"))
+        name = "" if data.get("name") is None else str(data.get("name"))
         bounds_data = data.get("bounds")
         bounds = SectorBoundsDef.from_dict(bounds_data) if isinstance(bounds_data, dict) else None
         entities_data = data.get("entities", [])
@@ -1135,14 +1135,20 @@ def _migrate(data: dict[str, Any], version: int, kind: str) -> dict[str, Any]:
 
 
 def _validate_entity_ids(entities: list[EntityDef], scope: str) -> None:
-    """Validates that entity IDs are non-empty and unique within a scope."""
+    """Validates the flat, recursive entity-ID namespace within one Sector."""
     seen: set[str] = set()
-    for ent in entities:
+
+    def visit(ent: EntityDef) -> None:
         if not ent.id or not str(ent.id).strip():
             raise MappingSchemaError(f"{scope} contains an entity with an empty id.")
         if ent.id in seen:
             raise MappingSchemaError(f"{scope} contains duplicate entity id '{ent.id}'.")
         seen.add(ent.id)
+        for child in ent.children:
+            visit(child)
+
+    for ent in entities:
+        visit(ent)
 
 
 def _validate_sector(sector: SectorDef) -> None:

@@ -10,6 +10,11 @@ import importlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
+from engine.world.mapping.entity_identity import (
+    AmbiguousEntityAddressError,
+    EntityAddress,
+)
+
 if TYPE_CHECKING:
     from engine.app.project_app import ProjectApp
     from engine.world.mapping.entity_node import MapEntityNode
@@ -163,25 +168,45 @@ class ScriptRunner:
 
     def __init__(self) -> None:
         self._scripts: list[EntityScript] = []
-        self._script_by_entity: dict[str, list[EntityScript]] = {}
+        self._script_by_entity: dict[EntityAddress, list[EntityScript]] = {}
+
+    @staticmethod
+    def _address_for_script(script: EntityScript) -> EntityAddress | None:
+        """Derives the qualified address of a script from its owning node."""
+        node = script.node
+        if node is None or node.sector_id is None:
+            return None
+        return EntityAddress(sector_id=node.sector_id, entity_id=node.id)
 
     def attach_script(self, script: EntityScript) -> None:
         """Registers an active script instance with the runner."""
-        if script not in self._scripts:
-            self._scripts.append(script)
-            if script.node is not None:
-                ent_id = script.node.id
-                if ent_id not in self._script_by_entity:
-                    self._script_by_entity[ent_id] = []
-                self._script_by_entity[ent_id].append(script)
-
-    def detach_script(self, script: EntityScript) -> None:
-        """Removes a script from active ticking and triggers on_despawn."""
         if script in self._scripts:
-            self._scripts.remove(script)
-            if script.node is not None and script.node.id in self._script_by_entity:
-                self._script_by_entity[script.node.id].remove(script)
-            script.on_despawn()
+            return
+        self._scripts.append(script)
+        address = self._address_for_script(script)
+        if address is not None:
+            bucket = self._script_by_entity.get(address)
+            if bucket is None:
+                bucket = []
+                self._script_by_entity[address] = bucket
+            bucket.append(script)
+
+    def detach_script(self, script: EntityScript) -> bool:
+        """Removes a script from active ticking and invokes on_despawn once."""
+        if script not in self._scripts:
+            return False
+        # Capture the address before on_despawn() clears script.node.
+        address = self._address_for_script(script)
+        self._scripts.remove(script)
+        if address is not None:
+            bucket = self._script_by_entity.get(address)
+            if bucket is not None:
+                if script in bucket:
+                    bucket.remove(script)
+                if not bucket:
+                    del self._script_by_entity[address]
+        script.on_despawn()
+        return True
 
     def on_fixed_update(self, dt: float) -> None:
         """Dispatches fixed physics tick to all active scripts with zero allocations."""
@@ -189,11 +214,38 @@ class ScriptRunner:
             if script.is_active:
                 script.on_fixed_update(dt)
 
-    def signal_entity(self, target_id: str, signal: str, payload: Any = None) -> int:
-        """Delivers a signal to all scripts attached to a target entity."""
-        scripts = self._script_by_entity.get(target_id)
-        if not scripts:
+    def signal_entity(
+        self,
+        target: EntityAddress | str,
+        signal: str,
+        payload: Any = None,
+    ) -> int:
+        """Delivers a signal to scripts attached to a qualified or unique local target."""
+        if isinstance(target, EntityAddress):
+            scripts = self._script_by_entity.get(target)
+            if not scripts:
+                return 0
+            return self._deliver(scripts, signal, payload)
+
+        if not isinstance(target, str):
+            raise TypeError("signal_entity expects EntityAddress or a local string entity ID.")
+
+        matches = [
+            address
+            for address in self._script_by_entity
+            if address.entity_id == target
+        ]
+        if not matches:
             return 0
+        if len(matches) > 1:
+            raise AmbiguousEntityAddressError(
+                target,
+                tuple(sorted(address.sector_id for address in matches)),
+            )
+        return self._deliver(self._script_by_entity[matches[0]], signal, payload)
+
+    @staticmethod
+    def _deliver(scripts: list[EntityScript], signal: str, payload: Any) -> int:
         delivered = 0
         for script in scripts:
             if script.is_active:

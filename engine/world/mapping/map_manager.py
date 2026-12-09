@@ -10,8 +10,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from engine.world.mapping.prefab_manager import PrefabManager
+from engine.world.mapping.entity_identity import (
+    AmbiguousEntityAddressError,
+    EntityAddress,
+)
 from engine.world.mapping.schema import (
     MapDef,
+    MappingSchemaError,
     SectorDef,
     load_map_file,
 )
@@ -55,7 +60,19 @@ class MapManager:
 
     def register_sector(self, sector: SectorInstance) -> None:
         """Registers a sector instance and hooks it into streaming and triggers."""
-        self.active_sectors[sector.name] = sector
+        if sector.is_unloaded:
+            sector.load(self.app)
+
+        sector_id = sector.sector_id
+        if not sector_id or not sector_id.strip():
+            raise MappingSchemaError("Sector identity must be a non-empty name.")
+        existing = self.active_sectors.get(sector_id)
+        if existing is not None and existing is not sector:
+            raise MappingSchemaError(
+                f"Cannot register two Sectors with the same identity '{sector_id}'."
+            )
+
+        self.active_sectors[sector_id] = sector
         self.streaming_director.register_sector(sector)
 
         # If already active, register its triggers and scripts
@@ -103,17 +120,46 @@ class MapManager:
 
         return self.active_map
 
-    def find_entity(self, target_id: str) -> MapEntityNode | None:
-        """Searches across all active sectors for an entity by ID."""
-        for sector in self.active_sectors.values():
-            found = sector.find_entity(target_id)
-            if found is not None:
-                return found
-        return None
+    def find_entity(
+        self,
+        target: EntityAddress | str,
+    ) -> MapEntityNode | None:
+        """Resolves a qualified address or a legacy unqualified local entity ID."""
+        if isinstance(target, EntityAddress):
+            sector = self.active_sectors.get(target.sector_id)
+            if sector is None or not sector.is_active:
+                return None
+            return sector.find_entity(target.entity_id)
 
-    def signal_entity(self, target_id: str, signal: str, payload: Any = None) -> int:
-        """Delivers a named signal to all scripts attached to a target entity."""
-        return self.script_runner.signal_entity(target_id, signal, payload)
+        if not isinstance(target, str):
+            raise TypeError("find_entity expects EntityAddress or a local string entity ID.")
+
+        matches: list[tuple[str, MapEntityNode]] = []
+        for sector_id, sector in self.active_sectors.items():
+            if not sector.is_active:
+                continue
+            found = sector.find_entity(target)
+            if found is not None:
+                matches.append((sector_id, found))
+
+        if not matches:
+            return None
+        if len(matches) == 1:
+            return matches[0][1]
+
+        raise AmbiguousEntityAddressError(
+            target,
+            tuple(sorted(sector_id for sector_id, _node in matches)),
+        )
+
+    def signal_entity(
+        self,
+        target: EntityAddress | str,
+        signal: str,
+        payload: Any = None,
+    ) -> int:
+        """Delivers a named signal to scripts attached to a qualified or unique target."""
+        return self.script_runner.signal_entity(target, signal, payload)
 
     def on_fixed_update(self, dt: float) -> None:
         """Fixed simulation step: updates kinematic scripts, triggers, and streaming."""
@@ -128,9 +174,10 @@ class MapManager:
 
     def teardown(self) -> None:
         """Cleans up all active sectors, scripts, triggers, and streaming state."""
-        self.script_runner.clear()
-        self.trigger_system.clear()
+        self.streaming_director.clear()
         for sector in self.active_sectors.values():
             sector.unload(self.app)
         self.active_sectors.clear()
+        self.script_runner.clear()
+        self.trigger_system.clear()
         self.active_map = None

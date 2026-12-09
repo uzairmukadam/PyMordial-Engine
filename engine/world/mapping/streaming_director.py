@@ -95,3 +95,8 @@ class StreamingDirector:
         # Children
         for child in node.children:
             self._register_node_components(child)
+
+    def clear(self) -> None:
+        """Clear all Sector and staged-operation references owned by this director."""
+        self._staged_queue.clear()
+        self._sectors.clear()

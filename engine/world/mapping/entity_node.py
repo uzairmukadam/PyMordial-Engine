@@ -6,6 +6,7 @@ PyMordial's contiguous ECS tables and Rapier3D physics simulation.
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 
 from engine.world.mapping.schema import CollisionDef, EntityDef, TransformDef
@@ -16,11 +17,15 @@ if TYPE_CHECKING:
     from engine.world.mapping.prefab_manager import PrefabManager
 
 
+_LOGGER = logging.getLogger(__name__)
+
+
 class MapEntityNode:
     """Runtime node binding an EntityDef to its ECS entity ID and Rapier physics body."""
 
     __slots__ = (
         "entity_def",
+        "sector_id",
         "world_transform",
         "ecs_id",
         "has_rigid_body",
@@ -30,8 +35,9 @@ class MapEntityNode:
         "scripts",
     )
 
-    def __init__(self, entity_def: EntityDef) -> None:
+    def __init__(self, entity_def: EntityDef, sector_id: str | None = None) -> None:
         self.entity_def = entity_def
+        self.sector_id: str | None = sector_id
         self.world_transform: TransformDef = entity_def.transform
         self.ecs_id: int | None = None
         self.has_rigid_body: bool = False
@@ -185,10 +191,14 @@ class MapEntityNode:
             cls = get_script_class(script_def.script_type, app=app)
             if cls is not None:
                 instance = cls()
-                instance.on_spawn(self, app, script_def.params)
                 self.scripts.append(instance)
-                if hasattr(app, "map_manager") and app.map_manager is not None:
-                    app.map_manager.script_runner.attach_script(instance)
+                try:
+                    instance.on_spawn(self, app, script_def.params)
+                    if hasattr(app, "map_manager") and app.map_manager is not None:
+                        app.map_manager.script_runner.attach_script(instance)
+                except Exception:
+                    # Re-raise so Sector-level activation rollback owns cleanup.
+                    raise
 
         # 7. Register trigger zone if defined or auto-derived from SENSOR role
         trigger_def = self.entity_def.trigger
@@ -208,9 +218,9 @@ class MapEntityNode:
 
         # 8. Recursively spawn children
         for child_def in self.entity_def.children:
-            child_node = MapEntityNode(child_def)
-            child_node.spawn(app, parent_transform=self.world_transform, prefab_mgr=prefab_mgr)
+            child_node = MapEntityNode(child_def, sector_id=self.sector_id)
             self.children.append(child_node)
+            child_node.spawn(app, parent_transform=self.world_transform, prefab_mgr=prefab_mgr)
 
         return self
 
@@ -312,36 +322,96 @@ class MapEntityNode:
         """Tears down all children and destroys ECS entities and Rapier bodies."""
         # 1. Teardown children first
         for child in self.children:
-            child.teardown(app)
+            try:
+                child.teardown(app)
+            except Exception as exc:
+                _LOGGER.warning(
+                    "Failed to teardown child node '%s'",
+                    child.id,
+                    exc_info=exc,
+                )
         self.children.clear()
 
         # 2. Detach scripts and trigger zones
         if hasattr(app, "map_manager") and app.map_manager is not None:
             for script in self.scripts:
-                app.map_manager.script_runner.detach_script(script)
+                try:
+                    detached = app.map_manager.script_runner.detach_script(script)
+                    if not detached:
+                        # A script that failed during on_spawn may never have been
+                        # attached to the runner, but it is still owned by this node.
+                        script.on_despawn()
+                except Exception as exc:
+                    _LOGGER.warning(
+                        "Failed to detach script '%s'",
+                        type(script).__name__,
+                        exc_info=exc,
+                    )
             if self.entity_def.trigger is not None:
-                app.map_manager.trigger_system.unregister_node_triggers(self)
-
-        for script in self.scripts:
-            script.on_despawn()
+                try:
+                    app.map_manager.trigger_system.unregister_node_triggers(self)
+                except Exception as exc:
+                    _LOGGER.warning(
+                        "Failed to unregister triggers for node '%s'",
+                        self.id,
+                        exc_info=exc,
+                    )
+        else:
+            for script in self.scripts:
+                try:
+                    script.on_despawn()
+                except Exception as exc:
+                    _LOGGER.warning(
+                        "Failed to call on_despawn for script '%s'",
+                        type(script).__name__,
+                        exc_info=exc,
+                    )
         self.scripts.clear()
 
         # 3. Unregister dynamic prop and remove Rapier physics body + compound bodies
         for sub_eid in self.compound_body_ids:
-            app.physics.remove_body(sub_eid)
-            if app.ecs.is_alive(sub_eid):
-                app.ecs.destroy_entity(sub_eid)
+            try:
+                app.physics.remove_body(sub_eid)
+            except Exception as exc:
+                _LOGGER.warning(
+                    "Failed to remove compound physics body %d",
+                    sub_eid,
+                    exc_info=exc,
+                )
+            try:
+                if app.ecs.is_alive(sub_eid):
+                    app.ecs.destroy_entity(sub_eid)
+            except Exception as exc:
+                _LOGGER.warning(
+                    "Failed to destroy compound ECS entity %d",
+                    sub_eid,
+                    exc_info=exc,
+                )
         self.compound_body_ids.clear()
 
         if self.ecs_id is not None:
             if self.has_rigid_body:
-                app.physics.remove_body(self.ecs_id)
+                try:
+                    app.physics.remove_body(self.ecs_id)
+                except Exception as exc:
+                    _LOGGER.warning(
+                        "Failed to remove physics body %d",
+                        self.ecs_id,
+                        exc_info=exc,
+                    )
                 self.has_rigid_body = False
 
         # 4. Destroy ECS entity
         if self.ecs_id is not None:
-            if app.ecs.is_alive(self.ecs_id):
-                app.ecs.destroy_entity(self.ecs_id)
+            try:
+                if app.ecs.is_alive(self.ecs_id):
+                    app.ecs.destroy_entity(self.ecs_id)
+            except Exception as exc:
+                _LOGGER.warning(
+                    "Failed to destroy ECS entity %d",
+                    self.ecs_id,
+                    exc_info=exc,
+                )
             self.ecs_id = None
 
     def collect_all_ecs_ids(self) -> list[int]:

@@ -7,6 +7,10 @@ trigger zones, and seamless level streaming.
 
 from __future__ import annotations
 
+from engine.world.mapping.entity_identity import (
+    AmbiguousEntityAddressError,
+    EntityAddress,
+)
 from engine.world.mapping.entity_node import MapEntityNode
 from engine.world.mapping.map_manager import MapManager
 from engine.world.mapping.prefab_manager import PrefabManager
@@ -51,6 +55,8 @@ from engine.world.mapping.trigger_system import TriggerZone, TriggerZoneSystem
 from engine.world.mapping.world_builder import MapWorldBuilder
 
 __all__ = [
+    "EntityAddress",
+    "AmbiguousEntityAddressError",
     "CURRENT_MAP_VERSION",
     "LEGACY_UNVERSIONED_VERSION",
     "MappingSchemaError",
