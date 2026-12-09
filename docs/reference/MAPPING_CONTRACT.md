@@ -6,6 +6,48 @@ implemented in `engine/world/mapping/`.
 
 Status: implemented (schema version 1).
 
+## Runtime ownership layers
+
+Runtime state is split into four layers with distinct lifetimes. Do not merge
+them.
+
+### Sector-owned runtime state
+
+Ordinary world content created by `SectorInstance.activate` and destroyed by
+`SectorInstance.deactivate`: geometry, collision, props, local lights, triggers,
+and entity scripts. Lifetime is exactly one Sector activation.
+
+### Map-bounded Module runtime state
+
+State owned by a `ProjectModule` for the current Map/world. The Player runtime
+entity is the reference case: the Module creates its own ECS entity and
+character controller from the authored descriptor, and that runtime survives
+individual Sector activation/deactivation. It is destroyed on `on_map_end` and
+recreated on `on_map_start`, so it never outlives its Map.
+
+Modules receive Map lifecycle notifications through `ProjectModule.on_map_start`
+and `ProjectModule.on_map_end`, invoked by `ProjectApp.notify_map_start` /
+`notify_map_end` (wired from `MapManager.load_map` / `teardown`). These hooks are
+idempotent and are the only Map-bound lifecycle boundary; there is no generic
+persistent-entity registry.
+
+### Project/service runtime state
+
+Objects owned above the Map: `ProjectModule` instances, `CameraManager` and its
+`VirtualCamera`s, the `EarthSky` Module, and the render pipeline environment
+provider. Their internal Map-bound bindings may have narrower lifetimes.
+
+### Authored configuration anchors
+
+`player`, `main_camera`, and `earth_sky` authored entities are configuration /
+spawn descriptors. They set `"runtime": false` so Sector activation does not
+instantiate a runtime ECS node for them; the owning Project/Module creates the
+runtime object. Authored location does not imply runtime ownership.
+
+`EntityAddress` addresses Sector-owned world content only. It is not used as a
+fake identity for Module-owned runtime state. ECS IDs remain ephemeral runtime
+handles and are never saved identity.
+
 ## Entity identity
 
 Entity authoring IDs remain local strings and are unique across roots and
@@ -161,6 +203,7 @@ A map file is loaded either as a `SectorDef` (via `load_sector_file`) or a
 | `trigger` | No | `TriggerDef` | none | Trigger zone registration. |
 | `prefab` | No | str | none | Prefab template reference. |
 | `children` | No | list | `[]` | Child entity definitions, spawned recursively. |
+| `runtime` | No | bool | `true` | When `false`, this entry is a configuration/spawn descriptor only: Sector activation does not instantiate a runtime node for it. The owning Project/Module creates any runtime object it describes. |
 
 ## 2. Transform convention
 

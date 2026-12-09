@@ -82,7 +82,7 @@ class ThirdPersonCamera(ProjectModule):
         self.config = config if config is not None else ThirdPersonCameraConfig()
         self._camera: VirtualCamera | None = None
         self._actions: InputActions | None = None
-        self._target_id: int | None = None
+        self._target_provider = None
         self._yaw = self.config.yaw
         self._pitch = self.config.pitch
         self._attached = False
@@ -91,19 +91,17 @@ class ThirdPersonCamera(ProjectModule):
     # -- lifecycle ---------------------------------------------------------
 
     def on_attach(self, app: "ProjectApp") -> None:
-        """Bind to the active camera, resolve the target entity, bind actions."""
+        """Bind to the active camera and resolve the runtime player target provider."""
         cam = app.camera_manager.active_camera
         if cam is None:
             raise RuntimeError("ThirdPersonCamera requires an active VirtualCamera")
         self._camera = cam
         self._actions = app.input_actions
 
-        node = app.map_manager.find_entity(self.config.target_entity_id)
-        if node is None or node.ecs_id is None:
-            raise RuntimeError(
-                f"ThirdPersonCamera target '{self.config.target_entity_id}' not found in the scene"
-            )
-        self._target_id = node.ecs_id
+        # The target provider (Player Module) is resolved lazily so module
+        # attach order does not matter and Map-bounded player recreation is
+        # picked up automatically.
+        self._target_provider = self._find_player_module(app)
 
         self._acquire_mouse_grab(app)
         self._attached = True
@@ -157,8 +155,16 @@ class ThirdPersonCamera(ProjectModule):
         self._release_mouse_grab(app)
         self._camera = None
         self._actions = None
-        self._target_id = None
+        self._target_provider = None
         self._attached = False
+
+    @staticmethod
+    def _find_player_module(app: "ProjectApp"):
+        """Locate the Player Module that provides runtime player state."""
+        for module in getattr(app, "_modules", ()):
+            if hasattr(module, "get_position") and hasattr(module, "entity_id"):
+                return module
+        return None
 
     # -- public API --------------------------------------------------------
 
@@ -209,10 +215,15 @@ class ThirdPersonCamera(ProjectModule):
 
     def _apply_orbit(self, app: "ProjectApp") -> None:
         """Position the camera at ``distance`` behind the target pivot and look at it."""
-        if self._camera is None or self._target_id is None:
+        if self._camera is None:
             return
-        proxy = app.ecs.get_transform_proxy(self._target_id)
-        pos = proxy.position
+        if self._target_provider is None:
+            self._target_provider = self._find_player_module(app)
+        if self._target_provider is None:
+            return
+        pos = self._target_provider.get_position()
+        if pos is None:
+            return
         pivot = np.array(
             [float(pos[0]), float(pos[1]) + self.config.target_height, float(pos[2])],
             dtype=np.float32,

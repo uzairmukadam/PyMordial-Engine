@@ -39,6 +39,23 @@ class ProjectModule:
         """Called for polled window/input events. Returns True if consumed."""
         return False
 
+    def on_map_start(self, app: ProjectApp) -> None:
+        """Called after a Map/world becomes authoritative.
+
+        Modules whose runtime state is bounded to the current Map (for example a
+        persistent player entity) create or bind that state here. Called once per
+        Map load, after Sectors are registered and activated.
+        """
+        pass
+
+    def on_map_end(self, app: ProjectApp) -> None:
+        """Called before the current Map/world is torn down or replaced.
+
+        Modules release Map-bounded runtime state here (destroy owned ECS
+        entities, remove controllers, clear cached IDs). Must be idempotent.
+        """
+        pass
+
     def on_detach(self, app: ProjectApp) -> None:
         """Called when the module is detached or project is shutting down."""
         pass

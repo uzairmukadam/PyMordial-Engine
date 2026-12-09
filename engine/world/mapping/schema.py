@@ -709,6 +709,10 @@ class EntityDef:
     prefab: str | None = None
     property_overrides: dict[str, Any] = field(default_factory=dict)
     children: list[EntityDef] = field(default_factory=list)
+    # When False, this authored entry is a configuration/spawn descriptor only:
+    # Sector activation does not instantiate a runtime ECS node for it. The
+    # owning Project/Module is responsible for any runtime object it describes.
+    runtime: bool = True
 
     @property
     def is_compound(self) -> bool:
@@ -909,6 +913,8 @@ class EntityDef:
             d["property_overrides"] = self.property_overrides
         if self.children:
             d["children"] = [c.to_dict() for c in self.children]
+        if not self.runtime:
+            d["runtime"] = False
         return d
 
     @classmethod
@@ -950,6 +956,8 @@ class EntityDef:
         raw_children = data.get("children", [])
         children = [EntityDef.from_dict(c) for c in raw_children if isinstance(c, dict)]
 
+        runtime = bool(data.get("runtime", True))
+
         return cls(
             id=ent_id,
             transform=transform,
@@ -962,6 +970,7 @@ class EntityDef:
             prefab=prefab,
             property_overrides=property_overrides,
             children=children,
+            runtime=runtime,
         )
 
 

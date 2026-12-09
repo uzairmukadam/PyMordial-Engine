@@ -236,6 +236,30 @@ class ProjectApp:
             module.on_detach(self)
             self._modules.remove(module)
 
+    # ---------------- Map-Bounded Module Lifecycle ----------------
+
+    def notify_map_start(self) -> None:
+        """Notifies modules that a Map/world is now authoritative.
+
+        Called after a Map is loaded and its Sectors are registered/activated.
+        Modules create or bind Map-bounded runtime state here.
+        """
+        for m in self._modules:
+            hook = getattr(m, "on_map_start", None)
+            if callable(hook):
+                hook(self)
+
+    def notify_map_end(self) -> None:
+        """Notifies modules that the current Map/world is ending or being replaced.
+
+        Called before Map teardown. Modules release Map-bounded runtime state
+        here. Hooks must be idempotent.
+        """
+        for m in self._modules:
+            hook = getattr(m, "on_map_end", None)
+            if callable(hook):
+                hook(self)
+
     # ---------------- Project Root ----------------
 
     @property

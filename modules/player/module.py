@@ -7,10 +7,13 @@ A small, reusable player built on public Core APIs only:
 - the Camera Module's public API for camera-relative movement direction
 
 The Module owns its configuration schema (``PlayerConfig``) and lifecycle. The
-Project chooses configuration values and whether to load the Module. The player
-entity is declared in world data (a ``player`` capability entity) and bound here
-by id, following the "scene declares WHAT exists; a Module supplies HOW it
-behaves" pattern.
+Project chooses configuration values and whether to load the Module.
+
+Ownership model (SLH-1C): the authored ``player`` entity is a *spawn/config
+descriptor* only. The Player Module creates and owns the actual runtime ECS
+entity for the current Map, so the runtime player survives individual Sector
+activation/deactivation. The runtime player is Map-bounded: it is destroyed on
+``on_map_end`` and recreated on ``on_map_start``.
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ class Player(ProjectModule):
 
     name = "Player"
 
-    # Entity id declared in world data for the player.
+    # Authored descriptor id used to read spawn/config data from the Map.
     _ENTITY_ID = "player"
 
     def __init__(self, config: PlayerConfig | None = None) -> None:
@@ -50,24 +53,65 @@ class Player(ProjectModule):
         self._jump_trace_log: list[str] = []
         # Jump press detected during variable update (runs every frame)
         self._jump_pressed_this_frame = False
+        self._app: "ProjectApp | None" = None
 
     # -- lifecycle ---------------------------------------------------------
 
     def on_attach(self, app: "ProjectApp") -> None:
-        """Bind to the declared player entity and attach a kinematic capsule body."""
-        node = app.map_manager.find_entity(self._ENTITY_ID)
-        if node is None or node.ecs_id is None:
-            raise RuntimeError(
-                f"Player Module requires a '{self._ENTITY_ID}' entity with a visual in the scene"
-            )
+        """Attach the Module. Runtime player creation is Map-bounded.
 
-        entity_id = node.ecs_id
+        If a Map is already authoritative when the Module attaches, create the
+        runtime player immediately; otherwise ``on_map_start`` will do it.
+        """
+        self._app = app
+        self._attached = True
+        if app.map_manager.active_sectors:
+            self._create_runtime_player(app)
+
+    def on_map_start(self, app: "ProjectApp") -> None:
+        """Create the current-Map runtime player from the authored descriptor."""
+        self._create_runtime_player(app)
+
+    def on_map_end(self, app: "ProjectApp") -> None:
+        """Destroy the current-Map runtime player. Idempotent."""
+        self._destroy_runtime_player(app)
+
+    def _spawn_descriptor(self, app: "ProjectApp"):
+        """Return the authored player descriptor EntityDef, if present."""
+        for sector in app.map_manager.active_sectors.values():
+            sector_def = getattr(sector, "sector_def", None)
+            if sector_def is None:
+                continue
+            for entity in sector_def.entities:
+                if entity.id == self._ENTITY_ID and entity.get_property("capability") == "player":
+                    return entity
+        return None
+
+    def _create_runtime_player(self, app: "ProjectApp") -> None:
+        """Create the Module-owned runtime player ECS entity + controller."""
+        if self._entity_id is not None:
+            return
+
+        descriptor = self._spawn_descriptor(app)
+        if descriptor is None:
+            return
+
+        pos = tuple(float(c) for c in descriptor.transform.position)
+        rot = tuple(float(c) for c in descriptor.transform.rotation)
+        scale = tuple(float(c) for c in descriptor.transform.scale)
+
+        entity_id = app.ecs.create_entity(
+            position=pos,
+            rotation=rot,
+            scale=scale,
+            shape="capsule",
+            color=(0.25, 0.55, 0.95),
+            roughness=0.45,
+            metallic=0.0,
+            is_static=False,
+        )
         self._entity_id = entity_id
 
-        proxy = app.ecs.get_transform_proxy(entity_id)
-        pos = (float(proxy.position[0]), float(proxy.position[1]), float(proxy.position[2]))
-
-        # Collision-aware kinematic character controller (capsule body + KCC).
         app.physics.create_character_controller(
             entity_id,
             half_height=self.config.capsule_half_height,
@@ -77,7 +121,26 @@ class Player(ProjectModule):
             snap_to_ground=0.2,
             position=pos,
         )
-        self._attached = True
+
+    def _destroy_runtime_player(self, app: "ProjectApp") -> None:
+        """Destroy the Module-owned runtime player and reset movement state."""
+        entity_id = self._entity_id
+        self._entity_id = None
+        self._grounded = False
+        self._vy = 0.0
+        self._jump_requested = False
+        self._jump_buffer_remaining = 0.0
+        if entity_id is None:
+            return
+        try:
+            app.physics.remove_body(entity_id)
+        except Exception:
+            pass
+        try:
+            if app.ecs.is_alive(entity_id):
+                app.ecs.destroy_entity(entity_id)
+        except Exception:
+            pass
 
     def on_fixed_update(self, app: "ProjectApp", dt: float) -> None:
         """Apply gravity, ground detection, and camera-relative movement."""
@@ -152,15 +215,8 @@ class Player(ProjectModule):
             self._jump_pressed_this_frame = False
 
     def on_detach(self, app: "ProjectApp") -> None:
-        if self._entity_id is not None:
-            try:
-                app.physics.remove_body(self._entity_id)
-            except Exception:
-                pass
-        self._entity_id = None
+        self._destroy_runtime_player(app)
         self._attached = False
-        self._grounded = False
-        self._vy = 0.0
 
     # -- public API --------------------------------------------------------
 
@@ -168,6 +224,22 @@ class Player(ProjectModule):
     def grounded(self) -> bool:
         """True when the player was grounded on the last fixed tick."""
         return self._grounded
+
+    @property
+    def entity_id(self) -> int | None:
+        """Current-Map runtime player ECS ID (ephemeral), or None."""
+        return self._entity_id
+
+    def get_position(self) -> tuple[float, float, float] | None:
+        """Current runtime player world position, or None when no player exists."""
+        if self._entity_id is None or self._app is None:
+            return None
+        try:
+            proxy = self._app.ecs.get_transform_proxy(self._entity_id)
+        except Exception:
+            return None
+        p = proxy.position
+        return (float(p[0]), float(p[1]), float(p[2]))
 
     # -- helpers -----------------------------------------------------------
 

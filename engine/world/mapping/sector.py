@@ -170,6 +170,12 @@ class SectorInstance:
 
         while self._activation_index < total and spawned_this_frame < max_to_spawn:
             ent_def = entities[self._activation_index]
+            if not ent_def.runtime:
+                # Configuration/spawn descriptor only: the owning Project/Module
+                # creates any runtime object it describes. No Sector node is made.
+                self._activation_index += 1
+                spawned_this_frame += 1
+                continue
             node = MapEntityNode(ent_def, sector_id=self.sector_id)
             # Track the node before spawn. spawn() may allocate ECS/physics/script/
             # trigger resources and then raise; without this append, teardown could

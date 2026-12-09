@@ -32,25 +32,15 @@ class _FakeProxy:
         self._pos = [float(val[0]), float(val[1]), float(val[2])]
 
 
-class _FakeNode:
-    def __init__(self, ecs_id):
-        self.ecs_id = ecs_id
+class _FakePlayerModule:
+    """Stand-in for the Player Module's runtime target provider."""
 
-
-class _FakeECS:
     def __init__(self, pos):
-        self.proxy = _FakeProxy(pos)
+        self._pos = list(pos)
+        self.entity_id = 42
 
-    def get_transform_proxy(self, entity_id):
-        return self.proxy
-
-
-class _FakeMapManager:
-    def __init__(self, ecs_id):
-        self._node = _FakeNode(ecs_id)
-
-    def find_entity(self, target_id):
-        return self._node
+    def get_position(self):
+        return (float(self._pos[0]), float(self._pos[1]), float(self._pos[2]))
 
 
 class _FakeApp:
@@ -61,8 +51,8 @@ class _FakeApp:
         self.input_manager = InputManager(register_defaults=True)
         self.input_actions = InputActions(self.input_manager)
         self.input_actions.add_context(build_camera_actions())
-        self.ecs = _FakeECS(target_pos)
-        self.map_manager = _FakeMapManager(ecs_id=42)
+        self.player = _FakePlayerModule(target_pos)
+        self._modules = [self.player]
 
 
 def _mouse_motion(rel_x: int, rel_y: int, app: _FakeApp) -> None:
@@ -87,7 +77,7 @@ def test_attach_binds_camera_and_target(camera: VirtualCamera, app: _FakeApp) ->
     cam = ThirdPersonCamera()
     cam.on_attach(app)
     assert cam._camera is camera
-    assert cam._target_id == 42
+    assert cam._target_provider is app.player
     assert cam._attached is True
     cam.on_detach(app)
     assert cam._camera is None
@@ -102,12 +92,15 @@ def test_requires_active_camera() -> None:
         cam.on_attach(app)
 
 
-def test_requires_target_entity(camera: VirtualCamera) -> None:
+def test_no_player_provider_is_safe(camera: VirtualCamera) -> None:
+    """Without a Player Module the camera attaches but does not orbit."""
     app = _FakeApp(camera)
-    app.map_manager = type("MM", (), {"find_entity": lambda self, tid: None})()
+    app._modules = []
     cam = ThirdPersonCamera()
-    with pytest.raises(RuntimeError):
-        cam.on_attach(app)
+    cam.on_attach(app)
+    assert cam._target_provider is None
+    cam.on_update(app, 1.0 / 60.0)  # must not raise
+    cam.on_detach(app)
 
 
 def test_camera_follows_target_translation(camera: VirtualCamera, app: _FakeApp) -> None:
@@ -116,7 +109,7 @@ def test_camera_follows_target_translation(camera: VirtualCamera, app: _FakeApp)
     cam.on_attach(app)
     start_cam = camera.position.copy()
 
-    app.ecs.proxy.position = (10.0, 1.0, 0.0)
+    app.player._pos = [10.0, 1.0, 0.0]
     cam.on_update(app, 1.0 / 60.0)
 
     delta = camera.position - start_cam

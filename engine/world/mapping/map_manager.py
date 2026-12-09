@@ -42,6 +42,7 @@ class MapManager:
         "active_sectors",
         "active_map",
         "_observer_position",
+        "_notify_map_start_pending",
     )
 
     def __init__(self, app: ProjectApp) -> None:
@@ -53,6 +54,7 @@ class MapManager:
         self.active_sectors: dict[str, SectorInstance] = {}
         self.active_map: MapDef | None = None
         self._observer_position: tuple[float, float, float] = (0.0, 0.0, 0.0)
+        self._notify_map_start_pending = False
 
     def set_observer_position(self, pos: tuple[float, float, float]) -> None:
         """Updates the primary observer position (player/camera) for trigger and streaming checks."""
@@ -91,6 +93,7 @@ class MapManager:
     def load_map(self, map_source: str | Path | MapDef) -> MapDef:
         """Loads and activates a MapDef (monolithic, linear triggers, or multi-sector)."""
         self.teardown()
+        self._notify_map_start_pending = True
 
         if isinstance(map_source, MapDef):
             self.active_map = map_source
@@ -118,7 +121,17 @@ class MapManager:
             if init_target:
                 self.streaming_director.request_stream(init_target, mode="ACTIVATE")
 
+        self._notify_map_start()
         return self.active_map
+
+    def _notify_map_start(self) -> None:
+        """Notify modules that the Map is authoritative (once per load)."""
+        if not getattr(self, "_notify_map_start_pending", False):
+            return
+        self._notify_map_start_pending = False
+        notify = getattr(self.app, "notify_map_start", None)
+        if callable(notify):
+            notify()
 
     def find_entity(
         self,
@@ -174,6 +187,10 @@ class MapManager:
 
     def teardown(self) -> None:
         """Cleans up all active sectors, scripts, triggers, and streaming state."""
+        # Let modules release Map-bounded runtime state before Sectors vanish.
+        notify = getattr(self.app, "notify_map_end", None)
+        if callable(notify):
+            notify()
         self.streaming_director.clear()
         for sector in self.active_sectors.values():
             sector.unload(self.app)
