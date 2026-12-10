@@ -707,7 +707,7 @@ class ProjectApp:
 
         if hasattr(self, "audio") and self.audio is not None:
             try:
-                self.audio.stop_all()
+                self.audio.shutdown()
             except Exception:
                 pass
 

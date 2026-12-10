@@ -32,15 +32,20 @@ class AudioListener:
         camera_position: tuple[float, float, float] | np.ndarray,
         forward_vec: tuple[float, float, float] | np.ndarray,
     ) -> None:
-        """Aligns listener position and orientation with the active 3D camera."""
-        self.position[0] = float(camera_position[0])
-        self.position[1] = float(camera_position[1])
-        self.position[2] = float(camera_position[2])
+        """Aligns listener position and orientation with the active 3D camera.
+
+        Invalid (NaN/inf) position or zero-length forward vectors are ignored
+        so the listener never enters an undefined state.
+        """
+        pos = np.array(camera_position, dtype=np.float32)
+        if not np.all(np.isfinite(pos)):
+            return
+        self.position[:] = pos
 
         fwd = np.array(forward_vec, dtype=np.float32)
         norm = np.linalg.norm(fwd)
-        if norm > 1e-6:
-            self.forward = fwd / norm
+        if norm > 1e-6 and np.all(np.isfinite(fwd)):
+            self.forward[:] = fwd / norm
 
 
 def calculate_spatial_pan_and_attenuation(

@@ -8,7 +8,12 @@ from engine.audio.spatial import (
     AudioListener,
     calculate_spatial_pan_and_attenuation,
 )
-from engine.audio.voice_pool import ActiveVoice, VoicePool
+from engine.audio.voice_pool import (
+    ActiveVoice,
+    PlaybackHandle,
+    PlaybackState,
+    VoicePool,
+)
 
 __all__ = [
     "AudioBus",
@@ -20,6 +25,8 @@ __all__ = [
     "ProceduralSoundSynthesizer",
     "VoicePool",
     "ActiveVoice",
+    "PlaybackHandle",
+    "PlaybackState",
     "AudioEngine",
     "get_audio_engine",
 ]

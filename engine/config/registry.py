@@ -92,6 +92,7 @@ class CVarRegistry:
         self.register(CVar("snd_music_volume", 0.8, "Music bus volume", min_val=0.0, max_val=1.0))
         self.register(CVar("snd_voice_volume", 1.0, "Dialogue and voice volume", min_val=0.0, max_val=1.0))
         self.register(CVar("snd_ui_volume", 1.0, "UI sound effects volume", min_val=0.0, max_val=1.0))
+        self.register(CVar("snd_ambient_volume", 0.7, "Ambient/environmental audio volume", min_val=0.0, max_val=1.0))
         self.register(CVar("snd_spatial_enabled", True, "3D spatial audio listener calculations toggle"))
 
         # Input
