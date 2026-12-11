@@ -232,3 +232,5 @@ imgui.ini
 # Projects
 projects/
 
+# Backup
+backup/

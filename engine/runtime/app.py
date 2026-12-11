@@ -1,0 +1,144 @@
+"""The Application: composition root of the engine core.
+
+Owns config, time, event bus, logger, diagnostics, task system, module host,
+and engine loop. Holds no references to future subsystems (graphics, physics,
+audio, input, world, resources, ECS).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from engine.shared.config import CVar, ConfigRegistry
+from engine.shared.diagnostics import Diagnostics
+from engine.shared.events import EventBus
+from engine.shared.logging import LogLevel, Logger
+from engine.shared.time import Time
+from engine.tasks.system import TaskSystem
+from engine.runtime.modules import ModuleHost
+from engine.runtime.loop import EngineLoop
+
+
+class AppConfig:
+    """Strongly typed application configuration for NC-1.
+
+    Only settings the kernel itself requires. Future subsystems register their
+    own configuration through the shared ConfigRegistry.
+    """
+
+    def __init__(
+        self,
+        name: str = "PyMordial",
+        fixed_hz: float = 60.0,
+        max_delta_time: float = 0.20,
+        max_frames: int | None = None,
+        headless: bool = False,
+        debug: bool = False,
+    ) -> None:
+        if fixed_hz <= 0.0 or fixed_hz > 1000.0:
+            raise ValueError("fixed_hz must be in (0, 1000]")
+        if max_delta_time <= 0.0:
+            raise ValueError("max_delta_time must be positive")
+        if max_frames is not None and max_frames < 0:
+            raise ValueError("max_frames must be non-negative or None")
+
+        self.name = name
+        self.fixed_hz = fixed_hz
+        self.max_delta_time = max_delta_time
+        self.max_frames = max_frames
+        self.headless = headless
+        self.debug = debug
+
+
+class Application:
+    """Composition root owning all NC-1 shared services and the module host."""
+
+    def __init__(self, config: AppConfig | None = None) -> None:
+        self.config = config if config is not None else AppConfig()
+        self.time = Time(fixed_dt=1.0 / self.config.fixed_hz, max_delta_time=self.config.max_delta_time)
+        self.events = EventBus()
+        self.logging = Logger(
+            console=True,
+            ring_buffer=True,
+            min_level=LogLevel.DEBUG if self.config.debug else LogLevel.WARN,
+        )
+        self.diagnostics = Diagnostics(enabled=True)
+        self.config_registry = ConfigRegistry()
+        self.tasks = TaskSystem()
+        self.modules = ModuleHost()
+        self.loop = EngineLoop(self)
+
+        # Register NC-1 core configuration variables.
+        self.config_registry.register(CVar("engine.fixed_hz", self.config.fixed_hz, "Fixed simulation frequency in Hz"))
+        self.config_registry.register(CVar("engine.max_delta_time", self.config.max_delta_time, "Maximum frame delta clamp in seconds"))
+        self.config_registry.register(CVar("engine.debug", self.config.debug, "Debug/development flag"))
+
+        self._started = False
+        self._stopping = False
+
+    @property
+    def is_running(self) -> bool:
+        return self.loop.is_running
+
+    @property
+    def logger(self) -> Logger:
+        return self.logging
+
+    def add_module(self, module_id: str, factory, manifest=None) -> Any:
+        """Register a module factory and return the registry record."""
+        return self.modules.registry.register(module_id, factory, manifest)
+
+    def add_module_instance(self, instance: Any, module_id: str | None = None) -> Any:
+        """Register an already-constructed module instance."""
+        return self.modules.registry.register_instance(instance, module_id)
+
+    def get_module(self, module_id: str) -> Any:
+        """Look up an attached module instance by id. Returns None if not attached."""
+        record = self.modules.registry.get(module_id)
+        return record.instance if record is not None else None
+
+    def has_module(self, module_id: str) -> bool:
+        record = self.modules.registry.get(module_id)
+        return record is not None and record.instance is not None
+
+    def start(self) -> None:
+        """Initialize shared services and attach all registered modules."""
+        if self._started:
+            return
+        self._started = True
+        self.logger.info("engine", f"Starting {self.config.name}")
+        self.tasks.start()
+        self.modules.attach_all(self)
+
+    def step(self, frame_time: float | None = None) -> int:
+        """Execute a single engine frame. Returns the number of fixed ticks."""
+        if not self._started:
+            raise RuntimeError("Application.start() must be called before stepping the loop")
+        return self.loop.step_frame(frame_time)
+
+    def run(self) -> None:
+        """Run the engine loop until stopped or max_frames is reached."""
+        self.start()
+        try:
+            self.loop.run(max_frames=self.config.max_frames)
+        finally:
+            self.shutdown()
+
+    def stop(self) -> None:
+        """Request a clean stop of the frame loop."""
+        self._stopping = True
+        self.loop.stop()
+
+    def shutdown(self) -> None:
+        """Deterministic shutdown: stop loop, tasks, detach modules, finalize services."""
+        if self._stopping:
+            return
+        self._stopping = True
+        self.loop.stop()
+        self.tasks.shutdown(wait=True)
+        self.modules.detach_all(self)
+        self.logging.shutdown()
+        self.logger.info("engine", "Shutdown complete")
+
+
+__all__ = ["AppConfig", "Application"]

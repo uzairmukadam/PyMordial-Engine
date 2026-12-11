@@ -1,78 +1,59 @@
-"""PyMordial Game Engine (Alpha).
+"""PyMordial Engine Core (NC-1).
 
-A high-performance, modular 3D game engine built in Python 3.11+, ModernGL,
-Rapier3D physics, and PyGame-CE. Designed for zero-allocation runtime performance
-and clean isolation between core engine infrastructure and project-specific gameplay logic.
+Top-level public surface is intentionally small: only stable concepts actually
+implemented in NC-1. Internal executor/queue implementation classes are not
+exported.
+
+Dependency direction: Project -> Modules -> Core. Core never imports Modules or
+Projects.
 """
 
-from engine.app.config import ProjectConfig
-from engine.app.module import ProjectModule
-from engine.app.project_app import ProjectApp
-from engine.audio import AudioEngine, SoundCue, get_audio_engine
-from engine.camera.camera import VirtualCamera
-from engine.core.ecs import ENTITY_SHAPES, EntityManager
-from engine.core.state import GameState, GameStateManager
-from engine.gfx.context import RenderContext
-from engine.gfx.pipeline import RenderPipeline
-from engine.gfx.quality_presets import GraphicsQuality, RenderConfig, get_quality_preset
-from engine.input import InputManager
-from engine.physics.rapier_world import PhysicsManager
-from engine.ui import (
-    UIButton,
-    UIImage,
-    UILabel,
-    UIManager,
-    UIPanel,
-    UIScreen,
-    UISegmentGroup,
-    UISlider,
-    UIStyle,
-    UITheme,
-)
-from engine.window.window import VSyncMode, WindowMode
+from engine.runtime.app import AppConfig, Application
+from engine.runtime.loop import EngineLoop
+from engine.runtime.manifest import MODULE_API_VERSION, ModuleManifest, build_manifest, validate_manifest
+from engine.runtime.module import Module
+from engine.runtime.modules import ModuleHost, ModuleRegistry
+from engine.shared.config import CVar, ConfigRegistry
+from engine.shared.diagnostics import Diagnostics
+from engine.shared.events import Event, EventBus
+from engine.shared.logging import Logger, LogLevel
+from engine.shared.time import Stopwatch, Time
+from engine.tasks.handles import CancelledError, TaskHandle, TaskState
+from engine.tasks.system import CancellationToken, TaskSystem
 
-__version__ = "0.1.0a1"
-
-#: Public Core API compatibility identifier.
-#:
-#: Modules and Projects may declare the Core API version they were authored
-#: against. ``CORE_API_VERSION`` is incremented only for breaking changes to
-#: the public Core surface (see docs/reference/CORE_ARCHITECTURE.md). Additive,
-#: backward-compatible changes do NOT increment it.
-CORE_API_VERSION = 1
+# Engine / Core API version for this reset. Not preserved from the legacy engine.
+ENGINE_API_VERSION = "1.0.0-nc1"
 
 __all__ = [
-    "__version__",
-    "CORE_API_VERSION",
-    "ProjectApp",
-    "ProjectConfig",
-    "ProjectModule",
-    "WindowMode",
-    "VSyncMode",
-    "GraphicsQuality",
-    "RenderConfig",
-    "get_quality_preset",
-    "RenderContext",
-    "RenderPipeline",
-    "EntityManager",
-    "ENTITY_SHAPES",
-    "VirtualCamera",
-    "PhysicsManager",
-    "AudioEngine",
-    "get_audio_engine",
-    "SoundCue",
-    "InputManager",
-    "GameState",
-    "GameStateManager",
-    "UIManager",
-    "UIScreen",
-    "UITheme",
-    "UIStyle",
-    "UIButton",
-    "UIPanel",
-    "UILabel",
-    "UISlider",
-    "UISegmentGroup",
-    "UIImage",
+    # version
+    "ENGINE_API_VERSION",
+    # application
+    "AppConfig",
+    "Application",
+    "EngineLoop",
+    # module
+    "Module",
+    "ModuleHost",
+    "ModuleRegistry",
+    # manifest
+    "MODULE_API_VERSION",
+    "ModuleManifest",
+    "build_manifest",
+    "validate_manifest",
+    # shared
+    "CVar",
+    "ConfigRegistry",
+    "Diagnostics",
+    "Event",
+    "EventBus",
+    "Logger",
+    "LogLevel",
+    "Stopwatch",
+    "Time",
+    # tasks
+    "CancellationToken",
+    "CancelledError",
+    "TaskHandle",
+    "TaskState",
+    "TaskSystem",
 ]
-
