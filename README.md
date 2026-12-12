@@ -16,60 +16,43 @@ a small, shallow Core with reusable Modules layered on top.
   main-thread finalization are shallow, predictable, and low-allocation.
 - **Explicit lifecycle**: deterministic start, step, run, stop, and shutdown.
 
-## Current status: NC-1 — Core Kernel (implemented)
+## Current status: NC-2 — Data Foundation (implemented)
 
-The repository currently implements **NC-1 — Core Kernel**, the first stage of
-the reconstruction. It contains a small but real engine kernel capable of:
-
-1. starting cleanly
-2. running fixed and variable update cycles
-3. attaching Modules
-4. resolving Module dependencies
-5. dispatching lifecycle callbacks
-6. processing generic events
-7. managing configuration
-8. logging
-9. managing time
-10. collecting lightweight profiling/diagnostic data
-11. running background tasks
-12. returning task results/failures
-13. supporting cooperative cancellation
-14. finalizing thread-affine work on the main thread
-15. shutting down deterministically
+The repository currently implements **NC-1 — Core Kernel** and **NC-2 — Data
+Foundation**, the first two stages of the reconstruction.
 
 ### Current (implemented)
 
-- Application composition root (`engine.Application`)
-- Fixed-accumulator engine loop (`engine.EngineLoop`)
-- Module base contract, manifest, registry, and host
-- Generic event system (`EventBus`)
-- Typed config/CVar system
-- Structured logger (`Logger`)
-- Time system (`Time`, `Stopwatch`)
-- Lightweight diagnostics/profiling (`Diagnostics`)
-- Background task system (`TaskSystem`) with main-thread finalization and
-  cooperative cancellation
+Everything in NC-1, plus:
+
+- Resources / VFS: normalized virtual identity, directory mounts, generic
+  loaders, sync + async (TaskSystem-based) loading, main-thread finalization,
+  handles/states, cancellation, unload/reload, runtime-generated resources
+- ECS: generational entity handles, sparse/dense allocation, generic component
+  storage, queries, contiguous Transform storage with batch access
+- CPU mesh and texture representations (no GPU objects)
 
 ### Planned (not yet implemented)
 
-- NC-2 — Data Foundation: Resources/VFS + ECS
 - NC-3 — Graphics Core: 2D + 3D + batching + rendering extension API
 - NC-4 — Game Core Services: Physics + Input + World/Mapping + Audio
 - NC-5 — Optimize + Validate + Freeze
 
-No rendering, ECS, resources, physics, input, mapping, or audio exists yet.
+No rendering, GPU objects, physics, input, mapping/world, or audio exists yet.
 Those belong to later stages.
 
 ## Repository structure (after NC-1)
 
 ```
 PyMordial-Engine/
-├── engine/              # Core kernel (NC-1)
+├── engine/              # Core kernel (NC-1 + NC-2)
 │   ├── __init__.py
 │   ├── runtime/         # Application, loop, modules, manifest
 │   ├── shared/          # Events, config, logging, time, diagnostics
-│   └── tasks/           # Task system
-├── tests/               # shared, runtime, tasks, integration
+│   ├── tasks/           # Task system
+│   ├── resources/       # VFS, identity, manager, handles, CPU mesh/texture
+│   └── ecs/             # Entity, components, transforms, world
+├── tests/               # shared, runtime, tasks, resources, ecs, integration, benchmarks
 ├── docs/                # architecture, guides, reference
 ├── backup/              # Reference implementation (do not restore)
 ├── pyproject.toml

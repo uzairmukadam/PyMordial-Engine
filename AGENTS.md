@@ -12,6 +12,14 @@ and `docs/reference/NC1_PUBLIC_API.md`. Code and docs must agree.
 - **Modules → Core only.**
 - **Projects → Modules/Core.**
 
+## NC-2 scope
+
+Resources owns CPU resource lifetime; Graphics will later own GPU objects. ECS
+owns generic entity/component/transform data — no render/physics/world state.
+Use TaskSystem for background work; never mutate live ECS from workers.
+Resources and ECS are main-thread-owned for mutation; workers prepare data and
+main-thread finalizers install it.
+
 ## NC-1 scope
 
 Do not implement future NC stages opportunistically: no ECS, Resources/VFS,

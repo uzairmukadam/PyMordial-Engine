@@ -1,8 +1,7 @@
 """The Application: composition root of the engine core.
 
 Owns config, time, event bus, logger, diagnostics, task system, module host,
-and engine loop. Holds no references to future subsystems (graphics, physics,
-audio, input, world, resources, ECS).
+engine loop, resources, and ECS.
 """
 
 from __future__ import annotations
@@ -17,6 +16,10 @@ from engine.shared.time import Time
 from engine.tasks.system import TaskSystem
 from engine.runtime.modules import ModuleHost
 from engine.runtime.loop import EngineLoop
+from engine.resources.manager import ResourceManager
+from engine.resources.vfs import VFS
+from engine.resources.format_loaders import register_builtin_loaders
+from engine.ecs.world import World
 
 
 class AppConfig:
@@ -67,11 +70,16 @@ class Application:
         self.tasks = TaskSystem()
         self.modules = ModuleHost()
         self.loop = EngineLoop(self)
+        self.resources = ResourceManager(vfs=VFS(), tasks=self.tasks)
+        self.ecs = World()
 
         # Register NC-1 core configuration variables.
         self.config_registry.register(CVar("engine.fixed_hz", self.config.fixed_hz, "Fixed simulation frequency in Hz"))
         self.config_registry.register(CVar("engine.max_delta_time", self.config.max_delta_time, "Maximum frame delta clamp in seconds"))
         self.config_registry.register(CVar("engine.debug", self.config.debug, "Debug/development flag"))
+
+        # Register built-in CPU resource format loaders.
+        register_builtin_loaders(self.resources)
 
         self._started = False
         self._stopping = False
@@ -130,13 +138,16 @@ class Application:
         self.loop.stop()
 
     def shutdown(self) -> None:
-        """Deterministic shutdown: stop loop, tasks, detach modules, finalize services."""
+        """Deterministic shutdown: stop loop, resources, tasks, detach modules, finalize services."""
         if self._stopping:
             return
         self._stopping = True
         self.loop.stop()
+        # Resources stop accepting requests before Tasks shut down.
+        self.resources.shutdown()
         self.tasks.shutdown(wait=True)
         self.modules.detach_all(self)
+        self.ecs.clear()
         self.logging.shutdown()
         self.logger.info("engine", "Shutdown complete")
 

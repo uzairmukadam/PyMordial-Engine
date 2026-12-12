@@ -63,10 +63,12 @@ The `Application` is the composition root and owns only:
 - `tasks` (`TaskSystem`)
 - `modules` (`ModuleHost`)
 - `loop` (`EngineLoop`)
+- `resources` (`ResourceManager`, NC-2)
+- `ecs` (`World`, NC-2)
 
-It intentionally holds no references to future subsystems (graphics, physics,
-audio, input, world, resources, ECS). Later stages extend the composition
-cleanly.
+It intentionally holds no references to future subsystems beyond Resources and
+ECS (graphics, physics, audio, input, world). Later stages extend the
+composition cleanly.
 
 ## Frame / fixed loop
 
@@ -144,16 +146,17 @@ safe.
 ## Shutdown order
 
 1. Stop the frame loop
-2. Stop accepting new task submissions
-3. Cancel pending tasks; let running tasks finish (`wait=True`)
+2. Resources stop accepting requests; pending work is cancelled/resolved per documented policy
+3. Stop accepting new task submissions; cancel pending tasks; let running tasks finish (`wait=True`)
 4. Drain/discard main-thread finalizers
 5. Detach Modules (reverse attach order)
-6. Shut down shared services (logging, etc.)
+6. ECS cleared
+7. Shut down shared services (logging, etc.)
 
 ## What is deliberately not implemented yet
 
-No ECS, no Resources/VFS, no Graphics, no Physics, no Input, no World/Mapping,
-no Audio, no UI. Those belong to NC-2 through NC-4.
+No Graphics, no Physics, no Input, no World/Mapping, no Audio, no UI. Those
+belong to NC-3 through NC-4. Resources/VFS and ECS are implemented in NC-2.
 
 ## Future NC stages
 

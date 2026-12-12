@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pymordial-engine"
-version = "1.0.0-nc1"
-description = "PyMordial Engine Core Kernel (NC-1): runtime, modules, shared services, and tasks"
+version = "1.0.0-nc2"
+description = "PyMordial Engine Core (NC-1 + NC-2): runtime, modules, shared services, tasks, resources/VFS, and ECS"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -21,7 +21,9 @@ classifiers = [
     "Topic :: Games/Entertainment",
     "Topic :: Software Development :: Libraries",
 ]
-dependencies = []
+dependencies = [
+    "numpy>=2.0.0",
+]
 
 [project.optional-dependencies]
 dev = [
