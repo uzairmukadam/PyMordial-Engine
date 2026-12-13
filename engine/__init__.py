@@ -29,9 +29,46 @@ from engine.resources.texture import CpuTexture
 from engine.ecs.world import World
 from engine.ecs.entity import Entity
 from engine.ecs.transforms import TransformStorage, TransformView
+from engine.graphics.graphics import Graphics
+from engine.graphics.device import GraphicsDevice, GraphicsDeviceError
+from engine.graphics.handles import (
+    BufferHandle,
+    MeshHandle,
+    NULL_HANDLE,
+    RenderTargetHandle,
+    SamplerHandle,
+    ShaderHandle,
+    TextureHandle,
+)
+from engine.graphics.types import (
+    BlendMode,
+    BlendFactor,
+    BufferType,
+    BufferUsage,
+    CullMode,
+    DepthCompare,
+    GraphicsCapabilities,
+    PrimitiveTopology,
+    ShaderStage,
+    TextureFormat,
+    TextureUsage,
+    VertexAttribute,
+    VertexFormat,
+    VertexLayout,
+)
+from engine.graphics.materials import Material, default_unlit_material, default_lit_material
+from engine.graphics.cameras import PerspectiveCamera, OrthographicCamera
+from engine.graphics.lights import DirectionalLight, PointLight, SpotLight
+from engine.graphics.renderer3d import ForwardRenderer3D, RenderItem, RenderQueue
+from engine.graphics.renderer2d import ForwardRenderer2D, SpriteItem
+from engine.graphics.render_graph import RenderPass, RenderGraph, RenderGraphError, RenderGraphReport
+from engine.graphics.features import RenderFeature, RenderFeatureRegistry
+from engine.graphics.render_targets import RenderTarget, RenderTargetManager
+from engine.graphics.culling import FrustumCuller
+from engine.graphics.shaders import ShaderSource, ShaderCompiler, ShaderIncludeError
 
 # Engine / Core API version for this reset. Not preserved from the legacy engine.
-ENGINE_API_VERSION = "1.0.0-nc2"
+ENGINE_API_VERSION = "1.0.0-nc3"
 
 __all__ = [
     # version
@@ -79,4 +116,54 @@ __all__ = [
     "Entity",
     "TransformStorage",
     "TransformView",
+    # graphics
+    "Graphics",
+    "GraphicsDevice",
+    "GraphicsDeviceError",
+    "BufferHandle",
+    "MeshHandle",
+    "NULL_HANDLE",
+    "RenderTargetHandle",
+    "SamplerHandle",
+    "ShaderHandle",
+    "TextureHandle",
+    "BlendMode",
+    "BlendFactor",
+    "BufferType",
+    "BufferUsage",
+    "CullMode",
+    "DepthCompare",
+    "GraphicsCapabilities",
+    "PrimitiveTopology",
+    "ShaderStage",
+    "TextureFormat",
+    "TextureUsage",
+    "VertexAttribute",
+    "VertexFormat",
+    "VertexLayout",
+    "Material",
+    "default_unlit_material",
+    "default_lit_material",
+    "PerspectiveCamera",
+    "OrthographicCamera",
+    "DirectionalLight",
+    "PointLight",
+    "SpotLight",
+    "ForwardRenderer3D",
+    "RenderItem",
+    "RenderQueue",
+    "ForwardRenderer2D",
+    "SpriteItem",
+    "RenderPass",
+    "RenderGraph",
+    "RenderGraphError",
+    "RenderGraphReport",
+    "RenderFeature",
+    "RenderFeatureRegistry",
+    "RenderTarget",
+    "RenderTargetManager",
+    "FrustumCuller",
+    "ShaderSource",
+    "ShaderCompiler",
+    "ShaderIncludeError",
 ]

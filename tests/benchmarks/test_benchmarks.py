@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import time
 
+import numpy as np
+
 import engine
 
 
@@ -150,3 +152,60 @@ def test_benchmarks(tmp_path):
     bench_component_add_get_remove()
     bench_component_query()
     bench_resource_resident_lookup(tmp_path)
+    bench_graphics_mesh_upload()
+    bench_graphics_sprite_batch()
+    bench_graphics_culling()
+
+
+def bench_graphics_mesh_upload():
+    g = engine.Graphics(headless=True)
+    g.start()
+    from engine.resources.mesh_format import build_cpu_mesh
+    mesh = build_cpu_mesh(
+        positions=[[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+        normals=[[0, 0, 1], [0, 0, 1], [0, 0, 1]],
+        uvs=[[0, 0], [1, 0], [0, 1]],
+    )
+    n = 1_000
+    start = _timer()
+    handles = []
+    for _ in range(n):
+        handles.append(g.create_mesh_from_cpu(mesh))
+    elapsed = _timer() - start
+    for h in handles:
+        g.destroy_mesh(h)
+    print(f"[graphics] mesh upload {n}: {elapsed*1000:.3f} ms")
+    g.shutdown()
+
+
+def bench_graphics_sprite_batch():
+    g = engine.Graphics(headless=True)
+    g.start()
+    renderer = engine.ForwardRenderer2D(g.device)
+    tex = g.device.create_texture(engine.TextureFormat.RGBA8_UNORM, 1, 1, data=b"\xff\xff\xff\xff")
+    n = 10_000
+    for i in range(n):
+        renderer.submit_sprite(tex, rect=np.array([float(i), 0, 1, 1], dtype=np.float32))
+    start = _timer()
+    metrics = renderer.render()
+    elapsed = _timer() - start
+    print(f"[graphics] sprite batch {n} sprites -> {metrics['draw_calls']} draw calls: {elapsed*1000:.3f} ms")
+    g.device.destroy_texture(tex)
+    g.shutdown()
+
+
+def bench_graphics_culling():
+    g = engine.Graphics(headless=True)
+    g.start()
+    culler = engine.FrustumCuller()
+    vp = np.eye(4, dtype=np.float32)
+    culler.extract_planes(vp)
+    n = 10_000
+    aabbs = np.zeros((n, 6), dtype=np.float32)
+    aabbs[:, 0:3] = np.random.uniform(-5, 5, size=(n, 3)).astype(np.float32)
+    aabbs[:, 3:6] = 0.5
+    start = _timer()
+    mask = culler.cull_aabbs(aabbs, n)
+    elapsed = _timer() - start
+    print(f"[graphics] cull {n} AABBs: {elapsed*1000:.3f} ms, visible={int(np.count_nonzero(mask))}")
+    g.shutdown()

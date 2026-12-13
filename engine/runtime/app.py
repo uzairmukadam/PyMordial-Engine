@@ -6,7 +6,7 @@ engine loop, resources, and ECS.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
 from engine.shared.config import CVar, ConfigRegistry
 from engine.shared.diagnostics import Diagnostics
@@ -20,6 +20,8 @@ from engine.resources.manager import ResourceManager
 from engine.resources.vfs import VFS
 from engine.resources.format_loaders import register_builtin_loaders
 from engine.ecs.world import World
+from engine.graphics.graphics import Graphics
+from engine.graphics.resource_integration import bind_gpu_finalization
 
 
 class AppConfig:
@@ -72,6 +74,8 @@ class Application:
         self.loop = EngineLoop(self)
         self.resources = ResourceManager(vfs=VFS(), tasks=self.tasks)
         self.ecs = World()
+        self.graphics: Optional[Graphics] = None
+        self._gpu_cache = None
 
         # Register NC-1 core configuration variables.
         self.config_registry.register(CVar("engine.fixed_hz", self.config.fixed_hz, "Fixed simulation frequency in Hz"))
@@ -109,6 +113,15 @@ class Application:
         record = self.modules.registry.get(module_id)
         return record is not None and record.instance is not None
 
+    def start_graphics(self, width: int = 1280, height: int = 720, headless: bool = False) -> Graphics:
+        """Initialize Graphics and wire CPU->GPU resource finalization."""
+        if self.graphics is not None:
+            return self.graphics
+        self.graphics = Graphics(width=width, height=height, headless=headless)
+        self.graphics.start()
+        self._gpu_cache = bind_gpu_finalization(self.resources, self.graphics)
+        return self.graphics
+
     def start(self) -> None:
         """Initialize shared services and attach all registered modules."""
         if self._started:
@@ -138,11 +151,15 @@ class Application:
         self.loop.stop()
 
     def shutdown(self) -> None:
-        """Deterministic shutdown: stop loop, resources, tasks, detach modules, finalize services."""
+        """Deterministic shutdown: stop loop, graphics, resources, tasks, detach modules, finalize services."""
         if self._stopping:
             return
         self._stopping = True
         self.loop.stop()
+        # Graphics destroys GPU resources before backend/context shutdown.
+        if self.graphics is not None:
+            self.graphics.shutdown()
+            self.graphics = None
         # Resources stop accepting requests before Tasks shut down.
         self.resources.shutdown()
         self.tasks.shutdown(wait=True)

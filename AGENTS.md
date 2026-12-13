@@ -12,13 +12,20 @@ and `docs/reference/NC1_PUBLIC_API.md`. Code and docs must agree.
 - **Modules → Core only.**
 - **Projects → Modules/Core.**
 
-## NC-2 scope
+## NC-3 scope
 
-Resources owns CPU resource lifetime; Graphics will later own GPU objects. ECS
-owns generic entity/component/transform data — no render/physics/world state.
+Graphics Core adds a backend-neutral Graphics API with an OpenGL/ModernGL
+backend, GPU resource lifecycle, shader system, default 2D/3D renderers,
+batching, culling, render targets, offscreen/readback, compute, RenderGraph,
+and RenderFeature extension API.
+
+Graphics owns GPU objects. Resources owns CPU resource lifetime. ECS owns
+generic entity/component/transform data — no render/physics/world state.
 Use TaskSystem for background work; never mutate live ECS from workers.
 Resources and ECS are main-thread-owned for mutation; workers prepare data and
 main-thread finalizers install it.
+
+Graphics must not import optional Modules. Core must never import Projects.
 
 ## NC-1 scope
 

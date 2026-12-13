@@ -65,9 +65,10 @@ The `Application` is the composition root and owns only:
 - `loop` (`EngineLoop`)
 - `resources` (`ResourceManager`, NC-2)
 - `ecs` (`World`, NC-2)
+- `graphics` (`Graphics`, NC-3)
 
-It intentionally holds no references to future subsystems beyond Resources and
-ECS (graphics, physics, audio, input, world). Later stages extend the
+It intentionally holds no references to future subsystems beyond Resources,
+ECS, and Graphics (physics, audio, input, world). Later stages extend the
 composition cleanly.
 
 ## Frame / fixed loop
@@ -146,12 +147,13 @@ safe.
 ## Shutdown order
 
 1. Stop the frame loop
-2. Resources stop accepting requests; pending work is cancelled/resolved per documented policy
-3. Stop accepting new task submissions; cancel pending tasks; let running tasks finish (`wait=True`)
-4. Drain/discard main-thread finalizers
-5. Detach Modules (reverse attach order)
-6. ECS cleared
-7. Shut down shared services (logging, etc.)
+2. Graphics destroys GPU resources before backend/context shutdown
+3. Resources stop accepting requests; pending work is cancelled/resolved per documented policy
+4. Stop accepting new task submissions; cancel pending tasks; let running tasks finish (`wait=True`)
+5. Drain/discard main-thread finalizers
+6. Detach Modules (reverse attach order)
+7. ECS cleared
+8. Shut down shared services (logging, etc.)
 
 ## What is deliberately not implemented yet
 
@@ -160,7 +162,8 @@ belong to NC-3 through NC-4. Resources/VFS and ECS are implemented in NC-2.
 
 ## Future NC stages
 
-- NC-2 — Data Foundation: Resources/VFS + ECS
-- NC-3 — Graphics Core: 2D + 3D + batching + rendering extension API
+- NC-1 — Core Kernel: Runtime + Modules + Shared + Tasks (implemented)
+- NC-2 — Data Foundation: Resources/VFS + ECS (implemented)
+- NC-3 — Graphics Core: 2D + 3D + batching + rendering extension API (implemented)
 - NC-4 — Game Core Services: Physics + Input + World/Mapping + Audio
 - NC-5 — Optimize + Validate + Freeze

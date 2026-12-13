@@ -39,7 +39,7 @@ def serialize_texture(texture: CpuTexture) -> bytes:
     ]
     for mip in texture.mip_levels:
         data = np.ascontiguousarray(mip.data, dtype=np.uint8)
-        parts.append(struct.pack("<III", mip.width, mip.height, len(data)))
+        parts.append(struct.pack("<III", mip.width, mip.height, data.nbytes))
         parts.append(data.tobytes())
     return b"".join(parts)
 
@@ -54,16 +54,16 @@ def deserialize_texture(data: bytes | memoryview, key) -> CpuTexture:
     if len(mv) < 20:
         raise ValueError("CPU texture data smaller than minimum header")
 
-    magic, version, width, height, fmt_len, mip_count = struct.unpack("<4sIIIHI", mv[:20])
+    magic, version, width, height, fmt_len, mip_count = struct.unpack("<4sIIIHI", mv[:22])
     if magic != CPU_TEXTURE_MAGIC:
         raise ValueError(f"Invalid CPU texture magic: {magic!r}")
     if version != CPU_TEXTURE_VERSION:
         raise ValueError(f"Unsupported CPU texture version: {version}")
 
-    pos = 20
+    pos = 22
     if pos + fmt_len > len(mv):
         raise ValueError("Truncated CPU texture format string")
-    fmt = mv[pos : pos + fmt_len].decode("utf-8")
+    fmt = bytes(mv[pos : pos + fmt_len]).decode("utf-8")
     pos += fmt_len
 
     mip_levels = []
@@ -77,15 +77,17 @@ def deserialize_texture(data: bytes | memoryview, key) -> CpuTexture:
         raw = mv[pos : pos + byte_len]
         pos += byte_len
         # Determine channels from byte length and dimensions
-        channels = len(fmt)
-        if mip_w * mip_h * channels != byte_len:
-            # Try common channel counts
-            for c in (1, 2, 3, 4):
-                if mip_w * mip_h * c == byte_len:
-                    channels = c
-                    break
-            else:
-                raise ValueError(f"Cannot determine channel count for mip {i}")
+        channels = None
+        if mip_w * mip_h * 4 == byte_len:
+            channels = 4
+        elif mip_w * mip_h * 3 == byte_len:
+            channels = 3
+        elif mip_w * mip_h * 2 == byte_len:
+            channels = 2
+        elif mip_w * mip_h * 1 == byte_len:
+            channels = 1
+        if channels is None:
+            raise ValueError(f"Cannot determine channel count for mip {i}")
         arr = np.frombuffer(raw, dtype=np.uint8).reshape(mip_h, mip_w, channels)
         mip_levels.append(MipLevel(width=mip_w, height=mip_h, data=np.array(arr, copy=True)))
 

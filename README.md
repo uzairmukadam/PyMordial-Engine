@@ -16,43 +16,48 @@ a small, shallow Core with reusable Modules layered on top.
   main-thread finalization are shallow, predictable, and low-allocation.
 - **Explicit lifecycle**: deterministic start, step, run, stop, and shutdown.
 
-## Current status: NC-2 — Data Foundation (implemented)
+## Current status: NC-3 — Graphics Core (implemented)
 
-The repository currently implements **NC-1 — Core Kernel** and **NC-2 — Data
-Foundation**, the first two stages of the reconstruction.
+The repository currently implements **NC-1 — Core Kernel**, **NC-2 — Data
+Foundation**, and **NC-3 — Graphics Core**, the first three stages of the
+reconstruction.
 
 ### Current (implemented)
 
-Everything in NC-1, plus:
+Everything in NC-1 and NC-2, plus:
 
-- Resources / VFS: normalized virtual identity, directory mounts, generic
-  loaders, sync + async (TaskSystem-based) loading, main-thread finalization,
-  handles/states, cancellation, unload/reload, runtime-generated resources
-- ECS: generational entity handles, sparse/dense allocation, generic component
-  storage, queries, contiguous Transform storage with batch access
-- CPU mesh and texture representations (no GPU objects)
+- Graphics Core: backend-neutral Graphics API with OpenGL/ModernGL backend
+- GPU resource lifecycle: buffers, textures, samplers, shaders, render targets, meshes
+- CPU -> GPU conversion: NC-2 CpuMesh/CpuTexture to GPU handles
+- Shader system: GLSL, includes, namespace separation (Core/Module/Project), generated shaders
+- Materials, cameras, lights
+- Default batched forward 3D renderer and batched 2D sprite renderer
+- Frustum culling, render targets, offscreen rendering, readback
+- Compute shaders
+- RenderGraph + RenderFeature extension API
+- Resource -> GPU finalization integration (main-thread upload)
 
 ### Planned (not yet implemented)
 
-- NC-3 — Graphics Core: 2D + 3D + batching + rendering extension API
 - NC-4 — Game Core Services: Physics + Input + World/Mapping + Audio
 - NC-5 — Optimize + Validate + Freeze
 
-No rendering, GPU objects, physics, input, mapping/world, or audio exists yet.
-Those belong to later stages.
+No physics, input, mapping/world, or audio exists yet. Those belong to later
+stages.
 
 ## Repository structure (after NC-1)
 
 ```
 PyMordial-Engine/
-├── engine/              # Core kernel (NC-1 + NC-2)
+├── engine/              # Core kernel (NC-1 + NC-2 + NC-3)
 │   ├── __init__.py
 │   ├── runtime/         # Application, loop, modules, manifest
 │   ├── shared/          # Events, config, logging, time, diagnostics
 │   ├── tasks/           # Task system
 │   ├── resources/       # VFS, identity, manager, handles, CPU mesh/texture
-│   └── ecs/             # Entity, components, transforms, world
-├── tests/               # shared, runtime, tasks, resources, ecs, integration, benchmarks
+│   ├── ecs/             # Entity, components, transforms, world
+│   └── graphics/        # Graphics Core: API, device, backend, renderers, shaders
+├── tests/               # shared, runtime, tasks, resources, ecs, graphics, integration, benchmarks
 ├── docs/                # architecture, guides, reference
 ├── backup/              # Reference implementation (do not restore)
 ├── pyproject.toml
