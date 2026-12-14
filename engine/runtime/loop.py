@@ -69,7 +69,7 @@ class EngineLoop:
         # Input: begin frame and process pending backend events.
         if self.app.input is not None:
             self.app.input.begin_frame()
-            for event in self._poll_input_events():
+            for event in self.app.input.poll_events():
                 self.app.input.process_event(event)
 
         sub_ticks = 0
@@ -142,18 +142,6 @@ class EngineLoop:
 
     def stop(self) -> None:
         self.is_running = False
-
-    # ------------------------------------------------------------------ input polling
-    def _poll_input_events(self):
-        """Yield pending backend input events for the input device.
-
-        Uses pygame.event.get() so the backend event queue is drained each
-        frame and does not grow unboundedly.
-        """
-        import pygame
-
-        for event in pygame.event.get():
-            yield event
 
     # ------------------------------------------------------------------ physics sync
     def _sync_ecs_to_physics(self) -> None:

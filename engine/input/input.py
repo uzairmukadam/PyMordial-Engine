@@ -32,8 +32,10 @@ class Input:
     buttons are referenced through backend-neutral identifiers.
     """
 
-    def __init__(self) -> None:
-        self._device: InputDevice = PygameInputDevice()
+    def __init__(self, device: Optional[InputDevice] = None) -> None:
+        if device is not None and not isinstance(device, InputDevice):
+            raise TypeError("Input device must implement InputDevice")
+        self._device: InputDevice = device if device is not None else PygameInputDevice()
         self._started = False
 
     # ------------------------------------------------------------------ lifecycle
@@ -57,6 +59,10 @@ class Input:
     def begin_frame(self) -> None:
         """Reset transient per-frame state. Called once per frame before events."""
         self._device.begin_frame()
+
+    def poll_events(self) -> tuple[object, ...]:
+        """Return native/backend events translated only by the input device."""
+        return tuple(self._device.poll_events())
 
     def end_frame(self) -> None:
         """Finalize per-frame state. Called once per frame after events."""

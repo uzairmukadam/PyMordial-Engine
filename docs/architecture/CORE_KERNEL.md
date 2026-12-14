@@ -185,6 +185,37 @@ belong to NC-3 through NC-4. Resources/VFS and ECS are implemented in NC-2.
 - NC-5 — Optimize + Validate + Freeze (implemented)
 - NC-6 — Final Core Validation, Contract Definition & Freeze Candidate (this stage)
 
+## CBM-1 Composition and Ownership
+
+`Application` is the composition root for optional Core subsystems. The existing
+default implementations remain in place, but each high-level subsystem accepts
+an implementation through its existing Core device contract:
+
+- `Physics` accepts `PhysicsDevice`
+- `Input` accepts `InputDevice`
+- `Audio` accepts `AudioDevice`
+- `Graphics` accepts `GraphicsDevice`
+
+Injection is explicit and occurs during subsystem initialization. Standard
+`start_physics()`, `start_input()`, `start_audio()`, and `start_graphics()`
+calls continue to use the current default implementations. This is dependency
+inversion only: CBM-1 does not physically extract provider implementations.
+
+The `Application` ECS is the authoritative entity universe. `GameWorld`
+references that ECS when constructed through `Application`; standalone
+`World()` instances continue to own and clear their own ECS. World shutdown
+does not clear a shared Application ECS because Application performs that
+cleanup during its own shutdown.
+
+`EngineLoop` owns input frame timing but no longer polls a native event library.
+The active `Input` implementation owns backend event polling and translation.
+`Input.poll_events()` is the event-ingestion boundary used by the frame loop.
+
+Provider initialization and shutdown remain owned by `Application`. Providers
+are initialized once and shut down through the subsystem lifecycle. An
+explicitly invalid injected implementation fails with a `TypeError`; unused
+optional subsystems remain uninitialized.
+
 ## Core Invariants
 
 These invariants define the contract future Modules, providers, and

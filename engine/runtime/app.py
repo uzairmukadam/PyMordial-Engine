@@ -79,7 +79,7 @@ class Application:
         self.loop = EngineLoop(self)
         self.resources = ResourceManager(vfs=VFS(), tasks=self.tasks)
         self.ecs = EcsWorld()
-        self.world = World()
+        self.world = World(ecs=self.ecs)
         self.graphics: Optional[Graphics] = None
         self._gpu_cache = None
         self.physics: Optional[Physics] = None
@@ -123,31 +123,40 @@ class Application:
         record = self.modules.registry.get(module_id)
         return record is not None and record.instance is not None
 
-    def start_graphics(self, width: int = 1280, height: int = 720, headless: bool = False) -> Graphics:
+    def start_graphics(
+        self,
+        width: int = 1280,
+        height: int = 720,
+        headless: bool = False,
+        device=None,
+    ) -> Graphics:
         """Initialize Graphics and wire CPU->GPU resource finalization."""
         if self.graphics is not None:
             return self.graphics
-        self.graphics = Graphics(width=width, height=height, headless=headless)
-        self.graphics.start()
+        graphics = Graphics(width=width, height=height, headless=headless, device=device)
+        graphics.start()
+        self.graphics = graphics
         self._gpu_cache = bind_gpu_finalization(self.resources, self.graphics)
         return self.graphics
 
-    def start_physics(self) -> Physics:
+    def start_physics(self, device=None) -> Physics:
         """Initialize the physics simulation world (optional; lazy)."""
         if self.physics is not None:
             return self.physics
-        self.physics = Physics()
-        self.physics.start()
+        physics = Physics(device=device)
+        physics.start()
+        self.physics = physics
         self.physics_sync = PhysicsSync(self.physics.device)
-        self.world.bind_physics(self.physics)
+        self.world.bind_physics(self.physics, self.physics_sync)
         return self.physics
 
-    def start_input(self) -> Input:
+    def start_input(self, device=None) -> Input:
         """Initialize the input device (optional; lazy)."""
         if self.input is not None:
             return self.input
-        self.input = Input()
-        self.input.start()
+        input_service = Input(device=device)
+        input_service.start()
+        self.input = input_service
         return self.input
 
     def start_world(self) -> World:
@@ -157,12 +166,13 @@ class Application:
         self.world.activate()
         return self.world
 
-    def start_audio(self) -> Audio:
+    def start_audio(self, device=None) -> Audio:
         """Initialize the audio device (optional; lazy)."""
         if self.audio is not None:
             return self.audio
-        self.audio = Audio()
-        self.audio.start()
+        audio = Audio(device=device)
+        audio.start()
+        self.audio = audio
         return self.audio
 
     def start(self) -> None:

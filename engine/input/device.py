@@ -45,6 +45,14 @@ class InputDevice:
         """Reset transient per-frame state (pressed/released/scroll/delta)."""
         raise NotImplementedError
 
+    def poll_events(self) -> tuple[object, ...]:
+        """Poll and return backend events for the current frame.
+
+        The backend owns native event queue/window interaction. Runtime must
+        not interpret or import backend event objects.
+        """
+        return ()
+
     def end_frame(self) -> None:
         """Finalize per-frame state after events have been processed."""
         raise NotImplementedError

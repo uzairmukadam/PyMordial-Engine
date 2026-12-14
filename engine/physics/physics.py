@@ -39,9 +39,13 @@ class Physics:
     handles stored on ECS entities.
     """
 
-    def __init__(self, use_rapier: bool = True) -> None:
-        if use_rapier:
-            self._device: PhysicsDevice = RapierPhysicsBackend()
+    def __init__(self, use_rapier: bool = True, device: Optional[PhysicsDevice] = None) -> None:
+        if device is not None:
+            if not isinstance(device, PhysicsDevice):
+                raise TypeError("Physics device must implement PhysicsDevice")
+            self._device: PhysicsDevice = device
+        elif use_rapier:
+            self._device = RapierPhysicsBackend()
         else:
             self._device = PurePhysicsBackend()
         self._started = False

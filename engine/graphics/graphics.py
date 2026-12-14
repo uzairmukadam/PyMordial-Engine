@@ -45,8 +45,19 @@ class Graphics:
     NC-2 CPU resources (CpuMesh, CpuTexture) to GPU handles.
     """
 
-    def __init__(self, width: int = 1280, height: int = 720, headless: bool = False) -> None:
-        self._device: GraphicsDevice = OpenGLBackend(width=width, height=height, headless=headless)
+    def __init__(
+        self,
+        width: int = 1280,
+        height: int = 720,
+        headless: bool = False,
+        device: Optional[GraphicsDevice] = None,
+    ) -> None:
+        if device is not None and not isinstance(device, GraphicsDevice):
+            raise TypeError("Graphics device must implement GraphicsDevice")
+        self._device: GraphicsDevice = (
+            device if device is not None
+            else OpenGLBackend(width=width, height=height, headless=headless)
+        )
         self._width = width
         self._height = height
         self._headless = headless

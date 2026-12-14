@@ -21,6 +21,7 @@ from engine.ecs.world import World as EcsWorld
 from engine.physics.handles import BodyHandle, ColliderHandle, NULL_HANDLE
 from engine.physics.physics import Physics
 from engine.physics.types import BodyDescription, BodyType, ColliderDescription, ColliderShape
+from engine.physics.ecs_sync import PhysicsSync
 
 
 class World:
@@ -31,10 +32,12 @@ class World:
     participation, and safe cleanup of world-owned runtime resources.
     """
 
-    def __init__(self, name: str = "world") -> None:
+    def __init__(self, name: str = "world", ecs: Optional[EcsWorld] = None) -> None:
         self.name = name
-        self._ecs = EcsWorld()
+        self._ecs = ecs if ecs is not None else EcsWorld()
+        self._owns_ecs = ecs is None
         self._physics: Optional[Physics] = None
+        self._physics_sync: Optional[PhysicsSync] = None
         self._active = False
         # entity index -> (body handle, collider handle) owned by this world.
         self._physics_bindings: dict[int, tuple[BodyHandle, ColliderHandle]] = {}
@@ -58,9 +61,10 @@ class World:
         self._active = False
 
     # ------------------------------------------------------------------ physics wiring
-    def bind_physics(self, physics: Physics) -> None:
+    def bind_physics(self, physics: Physics, physics_sync: Optional[PhysicsSync] = None) -> None:
         """Associate this world with a physics service for body/collider ownership."""
         self._physics = physics
+        self._physics_sync = physics_sync
 
     # ------------------------------------------------------------------ entities
     def create_entity(self) -> Entity:
@@ -72,6 +76,8 @@ class World:
     def destroy_entity(self, entity: Entity) -> bool:
         """Destroy an entity and its world-owned physics body/collider."""
         binding = self._physics_bindings.pop(entity.index, None)
+        if self._physics_sync is not None:
+            self._physics_sync.unregister(entity)
         if binding is not None:
             body, collider = binding
             if self._physics is not None:
@@ -109,6 +115,8 @@ class World:
         if collider is not None:
             collider_handle = self._physics.create_collider(body, collider)
         self._physics_bindings[entity.index] = (body, collider_handle)
+        if self._physics_sync is not None:
+            self._physics_sync.register(entity, body, description.body_type)
         return body
 
     def body_for_entity(self, entity: Entity) -> Optional[BodyHandle]:
@@ -137,7 +145,11 @@ class World:
                 if not body.is_null:
                     self._physics.destroy_body(body)
         self._physics_bindings.clear()
-        self._ecs.clear()
+        if self._physics_sync is not None:
+            self._physics_sync.clear()
+            self._physics_sync = None
+        if self._owns_ecs:
+            self._ecs.clear()
         self._physics = None
 
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Optional
 
 from engine.audio.backend.pygame import PygameAudioDevice
+from engine.audio.device import AudioDevice
 
 
 class Audio:
@@ -20,8 +21,10 @@ class Audio:
     are referenced through backend-neutral identifiers.
     """
 
-    def __init__(self) -> None:
-        self._device: AudioDevice = PygameAudioDevice()
+    def __init__(self, device: Optional[AudioDevice] = None) -> None:
+        if device is not None and not isinstance(device, AudioDevice):
+            raise TypeError("Audio device must implement AudioDevice")
+        self._device: AudioDevice = device if device is not None else PygameAudioDevice()
         self._started = False
 
     # ------------------------------------------------------------------ lifecycle

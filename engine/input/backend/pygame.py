@@ -212,6 +212,10 @@ class PygameInputDevice(InputDevice):
         self._mouse_scroll_x = 0.0
         self._mouse_scroll_y = 0.0
 
+    def poll_events(self) -> tuple[object, ...]:
+        """Drain pygame's event queue for the Runtime's input frame."""
+        return tuple(pygame.event.get())
+
     def end_frame(self) -> None:
         # Nothing to finalize; transient state is reset at begin_frame.
         return None
