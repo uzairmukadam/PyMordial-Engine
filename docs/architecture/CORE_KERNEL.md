@@ -175,4 +175,83 @@ belong to NC-3 through NC-4. Resources/VFS and ECS are implemented in NC-2.
 - NC-3 — Graphics Core: 2D + 3D + batching + rendering extension API (implemented)
 - NC-4A — Physics Core: rigid bodies, colliders, queries, ECS sync (implemented)
 - NC-4B — Remaining Essential Core Services: Input + Async + World + Audio (implemented)
-- NC-5 — Optimize + Validate + Freeze
+## Future NC stages
+
+- NC-1 — Core Kernel: Runtime + Modules + Shared + Tasks (implemented)
+- NC-2 — Data Foundation: Resources/VFS + ECS (implemented)
+- NC-3 — Graphics Core: 2D + 3D + batching + rendering extension API (implemented)
+- NC-4A — Physics Core: rigid bodies, colliders, queries, ECS sync (implemented)
+- NC-4B — Remaining Essential Core Services: Input + Async + World + Audio (implemented)
+- NC-5 — Optimize + Validate + Freeze (implemented)
+- NC-6 — Final Core Validation, Contract Definition & Freeze Candidate (this stage)
+
+## Core Invariants
+
+These invariants define the contract future Modules, providers, and
+implementations must respect when integrating with PyMordial Core.
+
+### Lifecycle ownership
+
+The `Application` coordinates engine lifecycle. Core subsystems (Graphics,
+Physics, Input, World, Audio, Resources, Tasks) integrate through the
+Application rather than inventing unrelated global ownership. Each subsystem
+owns its own resources and is responsible for cleaning them up during
+`Application.shutdown()`.
+
+### ECS identity
+
+Entity identity and ownership follow established NC-2 ECS semantics.
+Providers and Modules must not invent incompatible entity identity systems
+merely to integrate with Core.
+
+### Backend isolation
+
+Ordinary game code interacts with PyMordial concepts rather than backend
+implementation objects. In particular, game code must not reach for:
+
+- Rapier implementation objects
+- pygame/pygame.mixer implementation objects
+- raw Graphics backend implementation objects
+- executor/thread implementation objects
+
+### Safe async integration
+
+Worker tasks must not arbitrarily mutate thread-sensitive engine state.
+Background work returns to the main thread through the established
+`finalize_on_main` / `finalize_main_thread` completion mechanism.
+
+### Optional capabilities
+
+A subsystem being available in Core does not mean it must perform expensive
+initialization when unused. Graphics, Physics, Input, World, and Audio are all
+optional and lazy: `app.start_*()` initializes them only when needed.
+
+### Resource ownership
+
+Ownership and shutdown responsibilities are explicit. An owner that creates a
+resource is responsible for destroying it; `Application.shutdown()` destroys
+subsystems in a deterministic order so that dependent resources are released
+before their backend.
+
+### Stale resources
+
+Handles/resources fail safely after destruction. Stale handles cannot address
+a resurrected resource.
+
+### Provider transparency
+
+Where providers are eventually supported, replacing an implementation should
+not unnecessarily require ordinary game logic to change. The Core contract
+governs observable engine semantics; internal implementation strategy may
+differ.
+
+### Python-facing stability
+
+Native/accelerated implementations preserve appropriate Python-facing
+semantics rather than exposing implementation complexity to normal users.
+
+### Batched crossings
+
+Performance-sensitive implementations prefer meaningful batched/data-oriented
+crossings over thousands of tiny Python/native/backend calls where applicable.
+
