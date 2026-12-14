@@ -5,7 +5,7 @@ from engine.audio.device import AudioDevice
 from engine.graphics.device import GraphicsDevice
 from engine.graphics.types import GraphicsCapabilities
 from engine.input.device import InputDevice
-from engine.physics.backend.pure import PurePhysicsBackend
+from providers.physics.reference import PurePhysicsBackend
 
 
 def test_application_world_share_authoritative_ecs():

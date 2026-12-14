@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from typing import Optional
 
-from engine.input.backend.pygame import PygameInputDevice
 from engine.input.device import InputDevice
 from engine.input.types import (
     InputState,
@@ -35,7 +34,11 @@ class Input:
     def __init__(self, device: Optional[InputDevice] = None) -> None:
         if device is not None and not isinstance(device, InputDevice):
             raise TypeError("Input device must implement InputDevice")
-        self._device: InputDevice = device if device is not None else PygameInputDevice()
+        if device is None:
+            from providers.input.composition import create_default_input_device
+
+            device = create_default_input_device()
+        self._device: InputDevice = device
         self._started = False
 
     # ------------------------------------------------------------------ lifecycle

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from typing import Optional
 
-from engine.graphics.backend.opengl import OpenGLBackend
 from engine.graphics.device import GraphicsDevice
 from engine.graphics.handles import (
     MeshHandle,
@@ -54,10 +53,11 @@ class Graphics:
     ) -> None:
         if device is not None and not isinstance(device, GraphicsDevice):
             raise TypeError("Graphics device must implement GraphicsDevice")
-        self._device: GraphicsDevice = (
-            device if device is not None
-            else OpenGLBackend(width=width, height=height, headless=headless)
-        )
+        if device is None:
+            from providers.graphics.composition import create_default_graphics_device
+
+            device = create_default_graphics_device(width=width, height=height, headless=headless)
+        self._device: GraphicsDevice = device
         self._width = width
         self._height = height
         self._headless = headless

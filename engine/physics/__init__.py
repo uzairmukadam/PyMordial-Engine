@@ -1,8 +1,7 @@
 """Physics Core (NC-4A).
 
-High-level Physics API plus a backend-neutral PhysicsDevice contract. The
-pure-Python reference backend lives in engine.physics.backend.pure; a Rapier
-backend can be added later behind the same boundary.
+High-level Physics API plus a backend-neutral PhysicsDevice contract.
+Concrete implementations live in the first-party providers package.
 
 Physics owns the simulation world. Core Resources/ECS must not import Physics.
 Application owns both and wires physics into the fixed-step lifecycle.

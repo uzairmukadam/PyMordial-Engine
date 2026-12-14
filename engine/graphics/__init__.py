@@ -1,8 +1,7 @@
 """Graphics Core (NC-3).
 
-High-level Graphics API plus a backend-neutral GraphicsDevice contract. The
-OpenGL/ModernGL backend lives in engine.graphics.backend.opengl and is private
-to the backend boundary.
+High-level Graphics API plus a backend-neutral GraphicsDevice contract.
+Concrete implementations live in the first-party providers package.
 
 Graphics owns GPU resource lifetime. Core Resources owns CPU resource lifetime.
 Resources must not import Graphics.

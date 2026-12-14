@@ -216,6 +216,23 @@ are initialized once and shut down through the subsystem lifecycle. An
 explicitly invalid injected implementation fails with a `TypeError`; unused
 optional subsystems remain uninitialized.
 
+## CBM-2 Provider Location
+
+Concrete first-party implementations live under `providers/`, outside the
+minimal `engine/` package. The providers depend on the corresponding Core
+device contracts and do not add provider dependencies to Core modules.
+
+- `providers/input/pygame/` implements `InputDevice`
+- `providers/audio/pygame/` implements `AudioDevice`
+- `providers/physics/rapier/` implements `PhysicsDevice`
+- `providers/physics/reference/` implements the pure-Python `PhysicsDevice`
+- `providers/graphics/opengl/` implements `GraphicsDevice`
+
+Small explicit composition modules under `providers/*/composition.py` resolve
+the standard implementations when ordinary `start_*()` or default subsystem
+construction is used. Core does not scan, rank, discover, or hot-swap providers.
+Advanced callers may continue supplying a device explicitly.
+
 ## Core Invariants
 
 These invariants define the contract future Modules, providers, and

@@ -14,8 +14,6 @@ from __future__ import annotations
 
 from typing import Optional
 
-from engine.physics.backend.rapier import RapierPhysicsBackend
-from engine.physics.backend.pure import PurePhysicsBackend
 from engine.physics.device import PhysicsDevice
 from engine.physics.handles import BodyHandle, ColliderHandle, NULL_HANDLE
 from engine.physics.types import (
@@ -44,10 +42,17 @@ class Physics:
             if not isinstance(device, PhysicsDevice):
                 raise TypeError("Physics device must implement PhysicsDevice")
             self._device: PhysicsDevice = device
-        elif use_rapier:
-            self._device = RapierPhysicsBackend()
         else:
-            self._device = PurePhysicsBackend()
+            from providers.physics.composition import (
+                create_default_physics_device,
+                create_reference_physics_device,
+            )
+
+            self._device = (
+                create_default_physics_device()
+                if use_rapier
+                else create_reference_physics_device()
+            )
         self._started = False
 
     # ------------------------------------------------------------------ lifecycle

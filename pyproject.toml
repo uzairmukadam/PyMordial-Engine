@@ -34,7 +34,7 @@ dev = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["engine*"]
+include = ["engine*", "providers*"]
 
 [tool.setuptools.package-data]
 "engine" = ["py.typed"]

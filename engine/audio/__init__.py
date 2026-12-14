@@ -1,15 +1,13 @@
 """Audio Core (NC-4B).
 
-High-level Audio API plus a backend-neutral AudioDevice contract. The pygame
-mixer backend lives in engine.audio.backend.pygame and is private to the
-backend boundary.
+High-level Audio API plus a backend-neutral AudioDevice contract.
+Concrete implementations live in the first-party providers package.
 
 Audio owns audio playback resources. Application owns Audio and wires it into
 the frame loop. Audio is optional and lazy: app.start_audio() initializes it
 only when needed.
 """
 
-from engine.audio.backend.pygame import PygameAudioDevice
 from engine.audio.device import AudioDevice, AudioDeviceError
 from engine.audio.audio import Audio
 from engine.audio.types import (
@@ -27,7 +25,6 @@ __all__ = [
     # high-level
     "Audio",
     # backend
-    "PygameAudioDevice",
     # types
     "ListenerState",
     "NULL_PLAYBACK",
