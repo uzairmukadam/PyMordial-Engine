@@ -155,6 +155,195 @@ def test_benchmarks(tmp_path):
     bench_graphics_mesh_upload()
     bench_graphics_sprite_batch()
     bench_graphics_culling()
+    bench_physics_step()
+    bench_physics_body_creation()
+    bench_physics_raycast()
+    bench_physics_ecs_sync()
+    bench_physics_step_at_scale()
+    bench_physics_body_creation_at_scale()
+    bench_physics_raycast_at_scale()
+
+
+def bench_physics_step():
+    import engine
+    from engine.physics import Physics, BodyDescription, BodyType, ColliderDescription, ColliderShape
+
+    physics = Physics()
+    physics.start()
+    physics.set_gravity(0.0, -9.81, 0.0)
+    bodies = []
+    for _ in range(20):
+        desc = BodyDescription(body_type=BodyType.DYNAMIC, position=(0.0, 10.0, 0.0))
+        b = physics.create_body(desc)
+        physics.create_collider(
+            b,
+            ColliderDescription(shape=ColliderShape.BOX, dimensions=(0.5, 0.5, 0.5)),
+        )
+        bodies.append(b)
+    start = _timer()
+    for _ in range(30):
+        physics.step(1.0 / 60.0)
+    elapsed = _timer() - start
+    print(f"[physics] step 20 bodies x30: {elapsed*1000:.3f} ms")
+    for b in bodies:
+        physics.destroy_body(b)
+    physics.shutdown()
+
+
+def bench_physics_body_creation():
+    import engine
+    from engine.physics import Physics, BodyDescription, BodyType
+
+    physics = Physics()
+    physics.start()
+    n = 10_000
+    start = _timer()
+    bodies = []
+    for _ in range(n):
+        desc = BodyDescription(body_type=BodyType.DYNAMIC)
+        bodies.append(physics.create_body(desc))
+    elapsed = _timer() - start
+    print(f"[physics] create {n} bodies: {elapsed*1000:.3f} ms")
+    start = _timer()
+    for b in bodies:
+        physics.destroy_body(b)
+    elapsed = _timer() - start
+    print(f"[physics] destroy {n} bodies: {elapsed*1000:.3f} ms")
+    physics.shutdown()
+
+
+def bench_physics_raycast():
+    import engine
+    from engine.physics import Physics, BodyDescription, BodyType, ColliderDescription, ColliderShape
+
+    physics = Physics()
+    physics.start()
+    physics.set_gravity(0.0, 0.0, 0.0)
+    # Static floor.
+    floor = physics.create_body(BodyDescription(body_type=BodyType.STATIC))
+    physics.create_collider(
+        floor,
+        ColliderDescription(shape=ColliderShape.BOX, dimensions=(100.0, 0.5, 100.0)),
+    )
+    n = 1000
+    start = _timer()
+    for i in range(n):
+        physics.raycast((0.0, 10.0, 0.0), (0.0, -1.0, 0.0))
+    elapsed = _timer() - start
+    print(f"[physics] raycast {n}: {elapsed*1000:.3f} ms")
+    physics.destroy_body(floor)
+    physics.shutdown()
+
+
+def bench_physics_ecs_sync():
+    import engine
+    from engine.physics import Physics, BodyDescription, BodyType, PhysicsSync
+
+    app = engine.Application(engine.AppConfig(name="bench", max_frames=0, headless=True))
+    physics = app.start_physics()
+    sync = app.physics_sync
+    world = app.ecs
+
+    n = 100
+    entities = []
+    bodies = []
+    for _ in range(n):
+        e = world.create_entity()
+        world.add_transform(e)
+        world.set_trs(e, (0.0, 10.0, 0.0), (0, 0, 0, 1), (1.0, 1.0, 1.0))
+        b = physics.create_body(BodyDescription(body_type=BodyType.DYNAMIC))
+        sync.register(e, b, BodyType.DYNAMIC)
+        entities.append(e)
+        bodies.append(b)
+
+    positions = world.positions_view()
+    rotations = world.rotations_view()
+    entities_list = world.active_transform_entities()
+    entity_to_slot = {e.index: i for i, e in enumerate(entities_list)}
+    entity_indices = [e.index for e in entities_list]
+
+    start = _timer()
+    for _ in range(60):
+        sync.sync_to_physics(positions, rotations, entity_indices, entity_to_slot)
+        physics.step(1.0 / 60.0)
+        sync.sync_to_ecs(positions, rotations, entity_indices, entity_to_slot)
+    elapsed = _timer() - start
+    print(f"[physics] ECS sync {n} bodies x60: {elapsed*1000:.3f} ms")
+
+    for b in bodies:
+        physics.destroy_body(b)
+    app.shutdown()
+
+
+def bench_physics_step_at_scale():
+    import engine
+    from engine.physics import Physics, BodyDescription, BodyType, ColliderDescription, ColliderShape
+
+    for n in (100, 500):
+        physics = Physics()
+        physics.start()
+        physics.set_gravity(0.0, -9.81, 0.0)
+        bodies = []
+        for _ in range(n):
+            desc = BodyDescription(body_type=BodyType.DYNAMIC, position=(0.0, 10.0, 0.0))
+            b = physics.create_body(desc)
+            physics.create_collider(
+                b,
+                ColliderDescription(shape=ColliderShape.BOX, dimensions=(0.5, 0.5, 0.5)),
+            )
+            bodies.append(b)
+        start = _timer()
+        for _ in range(30):
+            physics.step(1.0 / 60.0)
+        elapsed = _timer() - start
+        print(f"[physics] step {n} bodies x30: {elapsed*1000:.3f} ms")
+        for b in bodies:
+            physics.destroy_body(b)
+        physics.shutdown()
+
+
+def bench_physics_body_creation_at_scale():
+    import engine
+    from engine.physics import Physics, BodyDescription, BodyType
+
+    physics = Physics()
+    physics.start()
+    for n in (100, 1_000, 10_000):
+        start = _timer()
+        bodies = []
+        for _ in range(n):
+            desc = BodyDescription(body_type=BodyType.DYNAMIC)
+            bodies.append(physics.create_body(desc))
+        elapsed = _timer() - start
+        print(f"[physics] create {n} bodies: {elapsed*1000:.3f} ms")
+        start = _timer()
+        for b in bodies:
+            physics.destroy_body(b)
+        elapsed = _timer() - start
+        print(f"[physics] destroy {n} bodies: {elapsed*1000:.3f} ms")
+    physics.shutdown()
+
+
+def bench_physics_raycast_at_scale():
+    import engine
+    from engine.physics import Physics, BodyDescription, BodyType, ColliderDescription, ColliderShape
+
+    physics = Physics()
+    physics.start()
+    physics.set_gravity(0.0, 0.0, 0.0)
+    floor = physics.create_body(BodyDescription(body_type=BodyType.STATIC))
+    physics.create_collider(
+        floor,
+        ColliderDescription(shape=ColliderShape.BOX, dimensions=(100.0, 0.5, 100.0)),
+    )
+    for n in (100, 1_000, 10_000):
+        start = _timer()
+        for _ in range(n):
+            physics.raycast((0.0, 10.0, 0.0), (0.0, -1.0, 0.0))
+        elapsed = _timer() - start
+        print(f"[physics] raycast {n}: {elapsed*1000:.3f} ms")
+    physics.destroy_body(floor)
+    physics.shutdown()
 
 
 def bench_graphics_mesh_upload():

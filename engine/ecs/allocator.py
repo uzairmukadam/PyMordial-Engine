@@ -86,6 +86,12 @@ class EntityAllocator:
             return -1
         return slot
 
+    def generation(self, index: int) -> int:
+        """Return the current generation for an entity index."""
+        if not (0 <= index < self._capacity):
+            return 0
+        return self._generation[index]
+
     @property
     def active_count(self) -> int:
         return self._active_count

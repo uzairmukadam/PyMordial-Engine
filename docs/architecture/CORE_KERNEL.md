@@ -66,9 +66,10 @@ The `Application` is the composition root and owns only:
 - `resources` (`ResourceManager`, NC-2)
 - `ecs` (`World`, NC-2)
 - `graphics` (`Graphics`, NC-3)
+- `physics` (`Physics`, NC-4A)
 
 It intentionally holds no references to future subsystems beyond Resources,
-ECS, and Graphics (physics, audio, input, world). Later stages extend the
+ECS, Graphics, and Physics (audio, input, world). Later stages extend the
 composition cleanly.
 
 ## Frame / fixed loop
@@ -148,12 +149,13 @@ safe.
 
 1. Stop the frame loop
 2. Graphics destroys GPU resources before backend/context shutdown
-3. Resources stop accepting requests; pending work is cancelled/resolved per documented policy
-4. Stop accepting new task submissions; cancel pending tasks; let running tasks finish (`wait=True`)
-5. Drain/discard main-thread finalizers
-6. Detach Modules (reverse attach order)
-7. ECS cleared
-8. Shut down shared services (logging, etc.)
+3. Physics destroys simulation resources before shutdown
+4. Resources stop accepting requests; pending work is cancelled/resolved per documented policy
+5. Stop accepting new task submissions; cancel pending tasks; let running tasks finish (`wait=True`)
+6. Drain/discard main-thread finalizers
+7. Detach Modules (reverse attach order)
+8. ECS cleared
+9. Shut down shared services (logging, etc.)
 
 ## What is deliberately not implemented yet
 
@@ -165,5 +167,8 @@ belong to NC-3 through NC-4. Resources/VFS and ECS are implemented in NC-2.
 - NC-1 — Core Kernel: Runtime + Modules + Shared + Tasks (implemented)
 - NC-2 — Data Foundation: Resources/VFS + ECS (implemented)
 - NC-3 — Graphics Core: 2D + 3D + batching + rendering extension API (implemented)
-- NC-4 — Game Core Services: Physics + Input + World/Mapping + Audio
+- NC-4A — Physics Core: rigid bodies, colliders, queries, ECS sync (implemented)
+- NC-4B — Input
+- NC-4C — World
+- NC-4D — Audio
 - NC-5 — Optimize + Validate + Freeze

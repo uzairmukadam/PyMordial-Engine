@@ -152,5 +152,16 @@ class World:
             if all(s.has(entity) for s in needed):
                 yield (entity,)
 
+    # ------------------------------------------------------------------ transform slot access (for physics sync)
+    def active_transform_entities(self) -> list[Entity]:
+        """Return entities with transforms in dense slot order.
+
+        Slot i corresponds to row i of positions_view()/rotations_view().
+        """
+        return [
+            Entity(index=index, generation=self._allocator.generation(index))
+            for index in self._transforms.active_entity_slots()
+        ]
+
 
 __all__ = ["World"]

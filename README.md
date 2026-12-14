@@ -16,48 +16,50 @@ a small, shallow Core with reusable Modules layered on top.
   main-thread finalization are shallow, predictable, and low-allocation.
 - **Explicit lifecycle**: deterministic start, step, run, stop, and shutdown.
 
-## Current status: NC-3 — Graphics Core (implemented)
+## Current status: NC-4A — Physics Core (implemented)
 
 The repository currently implements **NC-1 — Core Kernel**, **NC-2 — Data
-Foundation**, and **NC-3 — Graphics Core**, the first three stages of the
-reconstruction.
+Foundation**, **NC-3 — Graphics Core**, and **NC-4A — Physics Core**, the first
+four stages of the reconstruction.
 
 ### Current (implemented)
 
-Everything in NC-1 and NC-2, plus:
+Everything in NC-1, NC-2, and NC-3, plus:
 
-- Graphics Core: backend-neutral Graphics API with OpenGL/ModernGL backend
-- GPU resource lifecycle: buffers, textures, samplers, shaders, render targets, meshes
-- CPU -> GPU conversion: NC-2 CpuMesh/CpuTexture to GPU handles
-- Shader system: GLSL, includes, namespace separation (Core/Module/Project), generated shaders
-- Materials, cameras, lights
-- Default batched forward 3D renderer and batched 2D sprite renderer
-- Frustum culling, render targets, offscreen rendering, readback
-- Compute shaders
-- RenderGraph + RenderFeature extension API
-- Resource -> GPU finalization integration (main-thread upload)
+- Physics Core: backend-neutral Physics API with a pure-Python reference backend (Rapier backend pluggable later)
+- Rigid bodies: static, dynamic, kinematic
+- Colliders: box, sphere, capsule, convex hull, triangle mesh
+- Collision filtering (layers/mask), sensors
+- Collision start/stop and sensor start/stop events
+- Spatial queries: raycast, point overlap, shape overlap
+- Forces, impulses, velocity, damping, gravity scale, sleep/wake, CCD config
+- Fixed-step integration with the NC-1 engine loop
+- Batch ECS <-> Physics transform synchronization (transform ownership by body type)
+- Deterministic lifecycle and shutdown
 
 ### Planned (not yet implemented)
 
-- NC-4 — Game Core Services: Physics + Input + World/Mapping + Audio
+- NC-4B — Input
+- NC-4C — World
+- NC-4D — Audio
 - NC-5 — Optimize + Validate + Freeze
 
-No physics, input, mapping/world, or audio exists yet. Those belong to later
-stages.
+No input, world/mapping, or audio exists yet. Those belong to later stages.
 
 ## Repository structure (after NC-1)
 
 ```
 PyMordial-Engine/
-├── engine/              # Core kernel (NC-1 + NC-2 + NC-3)
+├── engine/              # Core kernel (NC-1 + NC-2 + NC-3 + NC-4A)
 │   ├── __init__.py
 │   ├── runtime/         # Application, loop, modules, manifest
 │   ├── shared/          # Events, config, logging, time, diagnostics
 │   ├── tasks/           # Task system
 │   ├── resources/       # VFS, identity, manager, handles, CPU mesh/texture
 │   ├── ecs/             # Entity, components, transforms, world
-│   └── graphics/        # Graphics Core: API, device, backend, renderers, shaders
-├── tests/               # shared, runtime, tasks, resources, ecs, graphics, integration, benchmarks
+│   ├── graphics/        # Graphics Core: API, device, backend, renderers, shaders
+│   └── physics/         # Physics Core: API, device, backend, ECS sync
+├── tests/               # shared, runtime, tasks, resources, ecs, graphics, physics, integration, benchmarks
 ├── docs/                # architecture, guides, reference
 ├── backup/              # Reference implementation (do not restore)
 ├── pyproject.toml

@@ -12,6 +12,18 @@ and `docs/reference/NC1_PUBLIC_API.md`. Code and docs must agree.
 - **Modules → Core only.**
 - **Projects → Modules/Core.**
 
+## NC-4A scope
+
+Physics Core adds a backend-neutral rigid-body physics API with a pure-Python
+reference backend (Rapier backend pluggable later). It provides bodies
+(static/dynamic/kinematic), colliders (box/sphere/capsule/convex/trimesh),
+collision filtering, sensors, collision/sensor events, spatial queries
+(raycast/overlap), forces/impulses, fixed-step integration with the NC-1
+engine loop, and batch ECS <-> Physics transform synchronization.
+
+Physics owns the simulation world. Core Resources/ECS must not import Physics.
+Application owns both and wires physics into the fixed-step lifecycle.
+
 ## NC-3 scope
 
 Graphics Core adds a backend-neutral Graphics API with an OpenGL/ModernGL

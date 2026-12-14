@@ -22,6 +22,8 @@ from engine.resources.format_loaders import register_builtin_loaders
 from engine.ecs.world import World
 from engine.graphics.graphics import Graphics
 from engine.graphics.resource_integration import bind_gpu_finalization
+from engine.physics.physics import Physics
+from engine.physics.ecs_sync import PhysicsSync
 
 
 class AppConfig:
@@ -76,6 +78,8 @@ class Application:
         self.ecs = World()
         self.graphics: Optional[Graphics] = None
         self._gpu_cache = None
+        self.physics: Optional[Physics] = None
+        self.physics_sync: Optional[PhysicsSync] = None
 
         # Register NC-1 core configuration variables.
         self.config_registry.register(CVar("engine.fixed_hz", self.config.fixed_hz, "Fixed simulation frequency in Hz"))
@@ -122,6 +126,15 @@ class Application:
         self._gpu_cache = bind_gpu_finalization(self.resources, self.graphics)
         return self.graphics
 
+    def start_physics(self) -> Physics:
+        """Initialize the physics simulation world (optional; lazy)."""
+        if self.physics is not None:
+            return self.physics
+        self.physics = Physics()
+        self.physics.start()
+        self.physics_sync = PhysicsSync(self.physics.device)
+        return self.physics
+
     def start(self) -> None:
         """Initialize shared services and attach all registered modules."""
         if self._started:
@@ -160,6 +173,10 @@ class Application:
         if self.graphics is not None:
             self.graphics.shutdown()
             self.graphics = None
+        # Physics destroys simulation resources before shutdown.
+        if self.physics is not None:
+            self.physics.shutdown()
+            self.physics = None
         # Resources stop accepting requests before Tasks shut down.
         self.resources.shutdown()
         self.tasks.shutdown(wait=True)

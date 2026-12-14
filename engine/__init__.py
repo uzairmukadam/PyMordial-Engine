@@ -66,9 +66,26 @@ from engine.graphics.features import RenderFeature, RenderFeatureRegistry
 from engine.graphics.render_targets import RenderTarget, RenderTargetManager
 from engine.graphics.culling import FrustumCuller
 from engine.graphics.shaders import ShaderSource, ShaderCompiler, ShaderIncludeError
+from engine.physics.device import PhysicsDevice, PhysicsDeviceError
+from engine.physics.ecs_sync import PhysicsBody, PhysicsSync
+from engine.physics.handles import BodyHandle, ColliderHandle, NULL_HANDLE
+from engine.physics.physics import Physics
+from engine.physics.types import (
+    BodyDescription,
+    BodyType,
+    ColliderDescription,
+    ColliderShape,
+    CollisionFilter,
+    CollisionLayer,
+    CollisionEvent,
+    OverlapResult,
+    RayHit,
+    SensorEvent,
+    PhysicsCapabilities,
+)
 
 # Engine / Core API version for this reset. Not preserved from the legacy engine.
-ENGINE_API_VERSION = "1.0.0-nc3"
+ENGINE_API_VERSION = "1.0.0-nc4a"
 
 __all__ = [
     # version
@@ -166,4 +183,24 @@ __all__ = [
     "ShaderSource",
     "ShaderCompiler",
     "ShaderIncludeError",
+    # physics
+    "Physics",
+    "PhysicsDevice",
+    "PhysicsDeviceError",
+    "BodyHandle",
+    "ColliderHandle",
+    "NULL_HANDLE",
+    "BodyDescription",
+    "BodyType",
+    "ColliderDescription",
+    "ColliderShape",
+    "CollisionFilter",
+    "CollisionLayer",
+    "CollisionEvent",
+    "OverlapResult",
+    "RayHit",
+    "SensorEvent",
+    "PhysicsCapabilities",
+    "PhysicsBody",
+    "PhysicsSync",
 ]

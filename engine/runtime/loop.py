@@ -69,6 +69,9 @@ class EngineLoop:
         sub_ticks = 0
         # Fixed updates: as many fixed_dt steps as fit in the accumulator.
         while self._accumulator >= self.fixed_dt:
+            # Pre-physics sync: ECS-owned transforms (static/kinematic) -> Physics.
+            if self.app.physics is not None:
+                self._sync_ecs_to_physics()
             for record in self.app.modules.attached:
                 module = record.instance
                 if module is None or not getattr(module, "enabled", True):
@@ -76,6 +79,12 @@ class EngineLoop:
                 hook = getattr(module, "on_fixed_update", None)
                 if callable(hook):
                     hook(self.app, self.fixed_dt)
+            # Physics simulation step.
+            if self.app.physics is not None:
+                self.app.physics.step(self.fixed_dt)
+            # Post-physics sync: Physics-owned dynamic transforms -> ECS.
+            if self.app.physics is not None:
+                self._sync_physics_to_ecs()
             self.time.step_fixed_tick()
             sub_ticks += 1
             self._accumulator -= self.fixed_dt
@@ -116,6 +125,33 @@ class EngineLoop:
 
     def stop(self) -> None:
         self.is_running = False
+
+    # ------------------------------------------------------------------ physics sync
+    def _sync_ecs_to_physics(self) -> None:
+        """Write ECS-owned transforms (static/kinematic bodies) to Physics."""
+        physics = self.app.physics
+        sync = self.app.physics_sync
+        if physics is None or sync is None:
+            return
+        world = self.app.ecs
+        positions = world.positions_view()
+        rotations = world.rotations_view()
+        entities = world.active_transform_entities()
+        entity_to_slot = {e.index: i for i, e in enumerate(entities)}
+        sync.sync_to_physics(positions, rotations, [e.index for e in entities], entity_to_slot)
+
+    def _sync_physics_to_ecs(self) -> None:
+        """Write Physics-owned dynamic body transforms to ECS."""
+        physics = self.app.physics
+        sync = self.app.physics_sync
+        if physics is None or sync is None:
+            return
+        world = self.app.ecs
+        positions = world.positions_view()
+        rotations = world.rotations_view()
+        entities = world.active_transform_entities()
+        entity_to_slot = {e.index: i for i, e in enumerate(entities)}
+        sync.sync_to_ecs(positions, rotations, [e.index for e in entities], entity_to_slot)
 
 
 __all__ = ["EngineLoop"]
