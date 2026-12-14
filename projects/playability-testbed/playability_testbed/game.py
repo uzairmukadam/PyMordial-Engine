@@ -20,6 +20,14 @@ from pymordial_gameplay import (
     PlayerControllerModule,
 )
 from pymordial_level import LevelManager
+from pymordial_renderer import (
+    FirstPartyRenderer,
+    RendererMaterial,
+    RendererSettings,
+    ShadingModel,
+    AlphaMode,
+    RenderLight,
+)
 
 from .levels import LevelLayout, build_level_a, build_level_b
 from .test_state import TestState
@@ -157,6 +165,8 @@ class PlayabilityTestbed:
         self.motor = None
         self.level_entities = []
         self.last_scheme = "KeyboardMouse"
+        self.renderer = None
+        self.renderer_box_mesh = None
 
     def start(self) -> None:
         self.app.start_input()
@@ -176,7 +186,31 @@ class PlayabilityTestbed:
         self.app.start()
 
         self.camera.aspect = self.gfx.width / self.gfx.height
-        self._create_shader_resources()
+        self.renderer = FirstPartyRenderer(
+            self.gfx,
+            self.app.world.ecs,
+            RendererSettings(
+                shadow_resolution=1024,
+                exposure=1.2,
+                fxaa_enabled=True,
+            ),
+        )
+        self.renderer_box_mesh = self.renderer.create_box_mesh()
+        self.renderer.register_scene_light(RenderLight(
+            kind="directional",
+            direction=(0.35, -1.0, 0.25),
+            color=(1.0, 0.94, 0.82),
+            intensity=3.0,
+            cast_shadow=True,
+        ))
+        self.renderer.register_scene_light(RenderLight(
+            kind="point",
+            position=(8.0, 4.0, -4.0),
+            color=(0.45, 0.65, 1.0),
+            intensity=2.0,
+            radius=12.0,
+        ))
+        self.renderer.initialize()
         self.layout_a.level.activate(self.app)
         self.level_manager.current = self.layout_a.level
         self._install_layout(self.layout_a)
@@ -223,6 +257,17 @@ class PlayabilityTestbed:
                 ),
             )
             self.level_entities.append((entity, block.tint, block.half_size))
+            metallic = 0.75 if "narrow_walkway" in block.name or "raised_platform" in block.name else 0.05
+            roughness = 0.25 if metallic > 0.5 else 0.72
+            material = RendererMaterial(
+                name=f"level_{block.name}",
+                shading_model=ShadingModel.STANDARD_PBR,
+                alpha_mode=AlphaMode.OPAQUE,
+                base_color=block.tint,
+                metallic=metallic,
+                roughness=roughness,
+            )
+            self.renderer.register_entity(entity, self.renderer_box_mesh, material, cast_shadow=True)
 
     def _create_player(self, spawn) -> None:
         if spawn is None:
@@ -269,6 +314,15 @@ class PlayabilityTestbed:
         self.player_module.bind_motor(self.motor)
         self.camera_rig.set_target_entity(entity)
         self.camera_rig.snap_to_target()
+        player_material = RendererMaterial(
+            name="player_pbr",
+            shading_model=ShadingModel.STANDARD_PBR,
+            alpha_mode=AlphaMode.OPAQUE,
+            base_color=(0.95, 0.25, 0.20, 1.0),
+            metallic=0.15,
+            roughness=0.38,
+        )
+        self.renderer.register_entity(entity, self.renderer_box_mesh, player_material, cast_shadow=True)
 
     def respawn(self) -> None:
         if self.motor is None:
@@ -417,50 +471,11 @@ class PlayabilityTestbed:
         self._update_window_title()
 
     def _draw(self) -> None:
-        self.gfx.begin_frame()
-        self.gfx.clear((0.08, 0.10, 0.16, 1.0), depth=1.0)
-        self.gfx.device.begin_pass(clear=False)
-        vp = self.camera.view_projection_matrix()
-
-        for entity, tint, half_size in self.level_entities:
-            transform = self.app.world.ecs.get_transform(entity)
-            if transform is None:
-                continue
-            model = pymordial.trs_to_mat4(
-                transform.position,
-                transform.rotation,
-                np.asarray(half_size, dtype=np.float32),
-            )
-            self.gfx.device.set_uniform(self.program, "model", model)
-            self.gfx.device.set_uniform(self.program, "view_projection", vp)
-            self.gfx.device.set_uniform(self.program, "tint", tint)
-            self.gfx.device.draw_indexed(
-                mesh=self.renderer_mesh,
-                program=self.program,
-                index_count=36,
-                instance_count=1,
-            )
-
-        if self.motor is not None:
-            transform = self.app.world.ecs.get_transform(self.motor.entity)
-            if transform is not None:
-                model = pymordial.trs_to_mat4(
-                    transform.position,
-                    transform.rotation,
-                    np.asarray((0.35, 0.75, 0.25), dtype=np.float32),
-                )
-                self.gfx.device.set_uniform(self.program, "model", model)
-                self.gfx.device.set_uniform(self.program, "view_projection", vp)
-                self.gfx.device.set_uniform(self.program, "tint", (0.95, 0.25, 0.20, 1.0))
-                self.gfx.device.draw_indexed(
-                    mesh=self.renderer_mesh,
-                    program=self.program,
-                    index_count=36,
-                    instance_count=1,
-                )
-
-        self.gfx.device.end_pass()
-        self.gfx.end_frame()
+        if self.renderer is None:
+            return
+        self.renderer.extract_scene()
+        view = self.renderer.create_view(self.camera)
+        self.renderer.render_frame(view)
 
     def run(self) -> None:
         self.start()

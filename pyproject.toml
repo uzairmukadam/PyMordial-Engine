@@ -18,6 +18,7 @@ members = [
     "packages/modules/animation",
     "packages/modules/ui",
     "packages/modules/developer",
+    "packages/modules/renderer",
     "projects/playability-testbed",
     "packages/providers/physics-rapier",
     "packages/providers/physics-reference",

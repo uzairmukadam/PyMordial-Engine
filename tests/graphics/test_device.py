@@ -48,6 +48,22 @@ def test_render_target_create_resize_destroy():
     g.shutdown()
 
 
+def test_render_target_depth_and_color_attachment_handles():
+    g = engine.Graphics(headless=True)
+    g.start()
+    h = g.device.create_render_target(
+        64,
+        64,
+        engine.TextureFormat.RGBA8_UNORM,
+        engine.TextureFormat.DEPTH32_FLOAT,
+    )
+    assert h.color_texture is not None
+    assert h.depth_texture is not None
+    g.device.bind_texture(h.depth_texture, unit=0)
+    g.device.destroy_render_target(h)
+    g.shutdown()
+
+
 def test_shader_compile_and_program():
     g = engine.Graphics(headless=True)
     g.start()

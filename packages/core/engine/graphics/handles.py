@@ -71,8 +71,26 @@ class ShaderHandle(GraphicsHandle):
 
 
 class RenderTargetHandle(GraphicsHandle):
-    def __init__(self, index: int = -1, generation: int = 0) -> None:
+    __slots__ = ("_color_texture", "_depth_texture")
+
+    def __init__(
+        self,
+        index: int = -1,
+        generation: int = 0,
+        color_texture: "TextureHandle | None" = None,
+        depth_texture: "TextureHandle | None" = None,
+    ) -> None:
         super().__init__("render_target", index, generation)
+        self._color_texture = color_texture
+        self._depth_texture = depth_texture
+
+    @property
+    def color_texture(self) -> "TextureHandle | None":
+        return self._color_texture
+
+    @property
+    def depth_texture(self) -> "TextureHandle | None":
+        return self._depth_texture
 
 
 class MeshHandle(GraphicsHandle):

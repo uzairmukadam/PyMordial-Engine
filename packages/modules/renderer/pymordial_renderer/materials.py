@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+
+
+class ShadingModel(str, Enum):
+    STANDARD_PBR = "standard_pbr"
+    UNLIT = "unlit"
+    CEL = "cel"
+    CUSTOM = "custom"
+
+
+class AlphaMode(str, Enum):
+    OPAQUE = "opaque"
+    CUTOUT = "cutout"
+    BLEND = "blend"
+
+
+@dataclass(slots=True)
+class RendererMaterial:
+    name: str
+    shading_model: ShadingModel = ShadingModel.STANDARD_PBR
+    alpha_mode: AlphaMode = AlphaMode.OPAQUE
+    base_color: tuple[float, float, float, float] = (1.0, 1.0, 1.0, 1.0)
+    metallic: float = 0.0
+    roughness: float = 0.5
+    emissive: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    texture_keys: dict[str, str] = None
+    shadow_flags: int = 1
+    feature_mask: int = 0
+
+    def __post_init__(self) -> None:
+        if self.texture_keys is None:
+            self.texture_keys = {}
+
+
+@dataclass(frozen=True, slots=True)
+class ShaderVariantKey:
+    shading_model: ShadingModel
+    geometry_mode: str = "static"
+    skinning: bool = False
+    alpha_mode: AlphaMode = AlphaMode.OPAQUE
+    pass_type: str = "surface"
+
+
+class ShaderVariantCache:
+    def __init__(self) -> None:
+        self._variants: dict[ShaderVariantKey, object] = {}
+
+    def get_or_create(self, key: ShaderVariantKey, factory) -> object:
+        existing = self._variants.get(key)
+        if existing is not None:
+            return existing
+        existing = factory(key)
+        self._variants[key] = existing
+        return existing
+
+    def clear(self) -> None:
+        self._variants.clear()
+
+    def __len__(self) -> int:
+        return len(self._variants)

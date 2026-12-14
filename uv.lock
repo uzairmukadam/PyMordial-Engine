@@ -21,6 +21,7 @@ members = [
     "pymordial-provider-input-pygame",
     "pymordial-provider-physics-rapier",
     "pymordial-provider-physics-reference",
+    "pymordial-renderer",
     "pymordial-workspace",
 ]
 
@@ -498,6 +499,7 @@ dependencies = [
     { name = "pymordial-module-gameplay" },
     { name = "pymordial-module-level" },
     { name = "pymordial-module-ui" },
+    { name = "pymordial-renderer" },
 ]
 
 [package.metadata]
@@ -508,6 +510,7 @@ requires-dist = [
     { name = "pymordial-module-gameplay", editable = "packages/modules/gameplay" },
     { name = "pymordial-module-level", editable = "packages/modules/level" },
     { name = "pymordial-module-ui", editable = "packages/modules/ui" },
+    { name = "pymordial-renderer", editable = "packages/modules/renderer" },
 ]
 
 [[package]]
@@ -583,6 +586,22 @@ requires-dist = [
 name = "pymordial-provider-physics-reference"
 version = "1.0.0"
 source = { editable = "packages/providers/physics-reference" }
+dependencies = [
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "pymordial-core" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=2.0.0" },
+    { name = "pymordial-core", editable = "packages/core" },
+]
+
+[[package]]
+name = "pymordial-renderer"
+version = "1.0.0"
+source = { editable = "packages/modules/renderer" }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },

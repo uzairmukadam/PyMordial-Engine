@@ -1,5 +1,8 @@
 # PyMordial Playability Testbed
 
+The testbed now submits ECS geometry, camera and lights to
+`pymordial-renderer`. It no longer contains a project-local draw loop.
+
 Launch with:
 
 ```bash

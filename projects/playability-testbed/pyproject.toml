@@ -14,6 +14,7 @@ dependencies = [
     "pymordial-module-animation>=1.0.0",
     "pymordial-module-ui>=1.0.0",
     "pymordial-module-developer>=1.0.0",
+    "pymordial-renderer>=1.0.0",
 ]
 
 [tool.uv.sources]
@@ -23,6 +24,7 @@ pymordial-module-level = { workspace = true }
 pymordial-module-animation = { workspace = true }
 pymordial-module-ui = { workspace = true }
 pymordial-module-developer = { workspace = true }
+pymordial-renderer = { workspace = true }
 
 [tool.setuptools.packages.find]
 include = ["playability_testbed*"]

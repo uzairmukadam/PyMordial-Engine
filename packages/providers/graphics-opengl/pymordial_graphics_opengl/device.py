@@ -429,7 +429,24 @@ class OpenGLBackend(GraphicsDevice):
             depth = self._ctx.depth_texture((width, height))
         fbo = self._ctx.framebuffer(color_attachments=[color], depth_attachment=depth)
         index = self._render_targets.allocate((fbo, color, depth))
-        return RenderTargetHandle(index=index, generation=self._render_targets._generations[index])
+        color_index = self._textures.allocate(color)
+        color_handle = TextureHandle(
+            index=color_index,
+            generation=self._textures._generations[color_index],
+        )
+        depth_handle = None
+        if depth is not None:
+            depth_index = self._textures.allocate(depth)
+            depth_handle = TextureHandle(
+                index=depth_index,
+                generation=self._textures._generations[depth_index],
+            )
+        return RenderTargetHandle(
+            index=index,
+            generation=self._render_targets._generations[index],
+            color_texture=color_handle,
+            depth_texture=depth_handle,
+        )
 
     def resize_render_target(
         self,
@@ -443,17 +460,39 @@ class OpenGLBackend(GraphicsDevice):
         fbo, color, depth = entry
         comp, dtype = _TEXTURE_FORMAT_TO_MGL[TextureFormat.RGBA8_UNORM]
         # Recreate color attachment
-        color.release()
+        if handle.color_texture is not None:
+            self._textures.destroy_at(handle.color_texture.index)
         color = self._ctx.texture((width, height), components=comp, dtype=dtype)
+        color_index = self._textures.allocate(color)
+        handle._color_texture = TextureHandle(
+            index=color_index,
+            generation=self._textures._generations[color_index],
+        )
         if depth is not None:
-            depth.release()
+            if handle.depth_texture is not None:
+                self._textures.destroy_at(handle.depth_texture.index)
             depth = self._ctx.depth_texture((width, height))
+            depth_index = self._textures.allocate(depth)
+            handle._depth_texture = TextureHandle(
+                index=depth_index,
+                generation=self._textures._generations[depth_index],
+            )
         fbo.release()
         fbo = self._ctx.framebuffer(color_attachments=[color], depth_attachment=depth)
         self._render_targets._objects[handle.index] = (fbo, color, depth)
 
     def destroy_render_target(self, handle: RenderTargetHandle) -> None:
-        self._render_targets.destroy_at(handle.index)
+        if handle.color_texture is not None:
+            self._textures.destroy_at(handle.color_texture.index)
+        if handle.depth_texture is not None:
+            self._textures.destroy_at(handle.depth_texture.index)
+        entry = self._render_targets.get(handle.index, handle.generation)
+        if entry is not None:
+            fbo, color, depth = entry
+            fbo.release()
+            self._render_targets._objects[handle.index] = None
+            self._render_targets._generations[handle.index] += 1
+            self._render_targets._free.append(handle.index)
 
     # ------------------------------------------------------------------ meshes
     def create_mesh(
@@ -481,6 +520,8 @@ class OpenGLBackend(GraphicsDevice):
         vbo, ibo, vertex_count, index_count, topology, layout = mesh_entry
         active = set(program._members) if hasattr(program, "_members") else set()
         attribute_names = [attr.name for attr in layout.attributes if attr.name in active]
+        if not attribute_names:
+            return self._ctx.vertex_array(program, [], index_buffer=ibo)
         return self._ctx.simple_vertex_array(
             program,
             vbo,
@@ -684,7 +725,19 @@ class OpenGLBackend(GraphicsDevice):
             fbo, color, _depth = entry
             w = width or color.size[0]
             h = height or color.size[1]
-            return color.read()
+            previous = self._current_framebuffer
+            self._use_framebuffer(fbo)
+            try:
+                self._ctx.finish()
+            except Exception:
+                pass
+            data = fbo.read(
+                viewport=(0, 0, w, h),
+                components=4,
+                dtype="f1",
+            )
+            self._use_framebuffer(previous)
+            return data
         # Default framebuffer readback (headless: read screen directly)
         w = width or self._width
         h = height or self._height
