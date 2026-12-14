@@ -180,15 +180,15 @@ class ForwardRenderer3D:
     ) -> None:
         count = transforms.shape[0]
         vertex_count = self._device.mesh_vertex_count(mesh)
-        for i in range(count):
-            self._device.draw(
-                mesh=mesh,
-                program=program,
-                vertex_count=vertex_count,
-                instance_count=1,
-                first_vertex=0,
-                base_instance=i,
-            )
+        # Issue one instanced draw for all instances (true instancing).
+        self._device.draw(
+            mesh=mesh,
+            program=program,
+            vertex_count=vertex_count,
+            instance_count=count,
+            first_vertex=0,
+            base_instance=0,
+        )
 
 
 __all__ = ["ForwardRenderer3D", "RenderItem", "RenderQueue"]

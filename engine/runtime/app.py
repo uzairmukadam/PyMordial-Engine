@@ -203,6 +203,8 @@ class Application:
         if self.graphics is not None:
             self.graphics.shutdown()
             self.graphics = None
+        # World destroys world-owned physics bodies/colliders before Physics shuts down.
+        self.world.shutdown()
         # Physics destroys simulation resources before shutdown.
         if self.physics is not None:
             self.physics.shutdown()
@@ -211,8 +213,6 @@ class Application:
         if self.input is not None:
             self.input.shutdown()
             self.input = None
-        # World destroys world-owned runtime resources before shutdown.
-        self.world.shutdown()
         # Audio destroys audio resources before shutdown.
         if self.audio is not None:
             self.audio.shutdown()

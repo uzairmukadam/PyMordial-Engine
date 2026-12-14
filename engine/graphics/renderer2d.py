@@ -207,6 +207,11 @@ class ForwardRenderer2D:
                 self._instance_buffer, instance_data.tobytes()
             )
 
+        self._device.bind_texture(texture, unit=0)
+        if self._camera is not None:
+            vp = self._camera.view_projection_matrix()
+            self._device.set_uniform(self._sprite_program, "mvp", vp.astype(np.float32).tobytes())
+
         self._device.draw_instanced(
             mesh=self._quad_mesh,
             program=self._sprite_program,
@@ -215,11 +220,6 @@ class ForwardRenderer2D:
             vertex_count=4,
             index_count=6,
         )
-
-        self._device.bind_texture(texture, unit=0)
-        if self._camera is not None:
-            vp = self._camera.view_projection_matrix()
-            self._device.set_uniform(self._sprite_program, "mvp", vp.astype(np.float32).tobytes())
 
 
 __all__ = ["ForwardRenderer2D", "SpriteItem"]
