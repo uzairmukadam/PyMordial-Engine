@@ -1,94 +1,134 @@
 # PyMordial
 
-A Python-first game and simulation engine.
+PyMordial is a Python-first engine Core for games and interactive research,
+with backend-neutral Graphics, Physics, Input, Audio, ECS, Resources, Tasks,
+World ownership and Module extension points.
 
-PyMordial is a **game engine first**. It provides high-level APIs for graphics,
-ECS, resources, tasks, physics, input, world/mapping, and audio — built around
-a small, shallow Core with reusable Modules layered on top.
+Python is the canonical development interface. Native libraries, GPU
+implementations and custom providers can specialize or accelerate parts of the
+engine behind stable Python-facing APIs.
 
-## Design goals
+## Architecture
 
-- **Core → Modules → Projects**: Projects may call Core directly. Modules depend
-  only on Core. Core never imports Modules or Projects.
-- **Python-first**: accessible, idiomatic Python with optional native
-  performance Modules for performance-critical subsystems.
-- **Shallow hot paths**: frame loop, fixed update, module dispatch, and
-  main-thread finalization are shallow, predictable, and low-allocation.
-- **Explicit lifecycle**: deterministic start, step, run, stop, and shutdown.
-
-## Current status: NC-4A — Physics Core (implemented)
-
-The repository currently implements **NC-1 — Core Kernel**, **NC-2 — Data
-Foundation**, **NC-3 — Graphics Core**, and **NC-4A — Physics Core**, the first
-four stages of the reconstruction.
-
-### Current (implemented)
-
-Everything in NC-1, NC-2, and NC-3, plus:
-
-- Physics Core: backend-neutral Physics API with a pure-Python reference backend (Rapier backend pluggable later)
-- Rigid bodies: static, dynamic, kinematic
-- Colliders: box, sphere, capsule, convex hull, triangle mesh
-- Collision filtering (layers/mask), sensors
-- Collision start/stop and sensor start/stop events
-- Spatial queries: raycast, point overlap, shape overlap
-- Forces, impulses, velocity, damping, gravity scale, sleep/wake, CCD config
-- Fixed-step integration with the NC-1 engine loop
-- Batch ECS <-> Physics transform synchronization (transform ownership by body type)
-- Deterministic lifecycle and shutdown
-
-### Planned (not yet implemented)
-
-- NC-4B — Input
-- NC-4C — World
-- NC-4D — Audio
-- NC-5 — Optimize + Validate + Freeze
-
-No input, world/mapping, or audio exists yet. Those belong to later stages.
-
-## Repository structure (after NC-1)
-
-```
-PyMordial-Engine/
-├── engine/              # Core kernel (NC-1 + NC-2 + NC-3 + NC-4A)
-│   ├── __init__.py
-│   ├── runtime/         # Application, loop, modules, manifest
-│   ├── shared/          # Events, config, logging, time, diagnostics
-│   ├── tasks/           # Task system
-│   ├── resources/       # VFS, identity, manager, handles, CPU mesh/texture
-│   ├── ecs/             # Entity, components, transforms, world
-│   ├── graphics/        # Graphics Core: API, device, backend, renderers, shaders
-│   └── physics/         # Physics Core: API, device, backend, ECS sync
-├── tests/               # shared, runtime, tasks, resources, ecs, graphics, physics, integration, benchmarks
-├── docs/                # architecture, guides, reference
-├── backup/              # Reference implementation (do not restore)
-├── pyproject.toml
-└── README.md
+```text
+Project / Game
+      |
+      v
+Modules
+      |
+      v
+Providers  ->  Core Contracts
+      |              |
+      +------>  Core Mechanisms
 ```
 
-`backup/` contains the previous PyMordial implementation and is reference-only.
-It is not part of the shipped engine architecture and must not be restored.
+- **Core** — lifecycle authority, ECS, fixed/variable loop, Resources, Tasks,
+  shared services and stable subsystem contracts.
+- **Providers** — machine-facing implementations such as Rapier, Pygame,
+  Pygame mixer and OpenGL/ModernGL.
+- **Modules** — reusable game-facing capabilities and policy.
+- **Project/Game** — game-specific logic, content and behavior.
 
-## Development / test commands
+The standard distribution entry point is `pymordial`. The source is organized
+as workspace packages:
+
+- `packages/core/engine/` — minimal Core
+- `packages/pymordial/pymordial/` — standard distribution
+- `packages/providers/*/` — provider implementations
+
+## Getting started
 
 ```bash
-# Create and activate a virtual environment (Python 3.11+)
-python -m venv .venv
-# Windows:
-.venv\Scripts\Activate.ps1
-# Linux/macOS:
-source .venv/bin/activate
-
-# Install in editable mode with dev tools
-pip install -e .[dev]
-
-# Run the test suite
-python -m pytest tests/
-
-# Import smoke test (side-effect free: no threads, no files, no app start)
-python -c "import engine; print(engine.ENGINE_API_VERSION)"
+uv sync --all-packages
+uv run pytest
 ```
+
+Create and run a standard-distribution application:
+
+```python
+import pymordial
+
+app = pymordial.Application(pymordial.AppConfig(name="my-game"))
+
+physics = app.start_physics()
+input_device = app.start_input()
+audio = app.start_audio()
+graphics = app.start_graphics(width=1280, height=720)
+
+app.start()
+app.step(frame_time=1.0 / 60.0)
+app.shutdown()
+```
+
+Core-only development can import `engine` directly and inject implementations
+through the existing `Device` contracts.
+
+## Current capabilities
+
+- Application lifecycle and fixed-accumulator frame loop
+- Entity/component ECS and dense transform storage
+- Resource identity, VFS, loaders and asynchronous CPU loading
+- Background tasks with main-thread finalization
+- Graphics resources, render targets, compute, RenderGraph and RenderFeature APIs
+- Batched 2D/3D forward renderers, cameras, materials, lights and culling
+- Rigid-body Physics, colliders, filtering, queries, sensors and ECS sync
+- Held/pressed/released Input and mouse state
+- Sound playback, volume, looping and listener state
+- GameWorld lifecycle sharing the authoritative Application ECS
+- Module manifests, dependency resolution and lifecycle hosting
+
+## Repository layout
+
+```text
+packages/core/             Minimal Core workspace package
+packages/pymordial/       Standard-distribution workspace package
+packages/providers/       Provider workspace packages
+tests/                    Core, provider and integration tests
+docs/                     Architecture, API references and guides
+pyproject.toml            Workspace and development configuration
+uv.lock                   Shared workspace lockfile
+```
+
+For workspace development:
+
+```bash
+uv sync --all-packages
+uv run pytest
+```
+
+The standard distribution can be installed normally from the workspace as
+`pymordial`; Core and provider packages remain independently dependency-owning
+workspace members.
+
+## Documentation
+
+- [Architecture overview](docs/architecture/ARCHITECTURE.md)
+- [Application API](docs/reference/APPLICATION_API.md)
+- [Graphics API](docs/reference/GRAPHICS_API.md)
+- [Physics API](docs/reference/PHYSICS_API.md)
+- [Core/Module/Provider API](docs/reference/CORE_API.md)
+- [Feature placement guide](docs/guides/EXTENDING_PYMORDIAL.md)
+- [Provider authoring](docs/guides/PROVIDER_AUTHORING.md)
+
+## Extension placement
+
+- **Core:** universal contract or lifecycle mechanism.
+- **Provider:** GPU, physics, input or audio backend implementation.
+- **Module:** reusable game capability or policy.
+- **Project/Game:** game-specific content and behavior.
+
+Avoid exposing native/backend objects through ordinary Python APIs.
+
+## Development
+
+```bash
+uv sync --all-packages
+uv run pytest
+```
+
+Provider and Core tests are separated where practical. Read the architecture
+overview and relevant subsystem/API documentation before broad source inspection.
 
 ## License
 
-PyMordial is open-source software released under the [MIT License](LICENSE).
+MIT. See [LICENSE](LICENSE).

@@ -1,6 +1,6 @@
-# Graphics Core Architecture (NC-3)
+# Graphics Core Architecture
 
-NC-3 adds a backend-neutral Graphics Core over one renderer. It is the first
+Graphics provides a backend-neutral Core over one renderer. It is the
 stage to introduce GPU objects, but it deliberately keeps the kernel shallow
 and avoids a feature zoo.
 
@@ -22,10 +22,10 @@ Core (Graphics)
 
 Core MUST NOT import optional Modules. Core MUST NEVER import Projects.
 
-## Directory structure (NC-3)
+## Directory structure
 
 ```
-engine/
+packages/core/engine/
     graphics/
         __init__.py          # Public surface
         graphics.py          # Graphics: high-level service, CPU->GPU conversion
@@ -45,9 +45,9 @@ engine/
         loaders.py           # CPU->GPU loader finalizers
         resource_integration.py  # GpuResourceCache + bind_gpu_finalization
         shaders/             # Minimal Core shaders only
-providers/
-    graphics/
-        opengl/device.py     # OpenGL/ModernGL provider (private objects)
+packages/providers/
+    graphics-opengl/pymordial_graphics_opengl/
+        device.py            # OpenGL/ModernGL provider (private objects)
 tests/
     graphics/
     integration/
@@ -57,7 +57,7 @@ docs/
     guides/GRAPHICS.md
     guides/CUSTOM_SHADERS.md
     guides/RENDER_FEATURES.md
-    reference/NC3_PUBLIC_API.md
+    reference/GRAPHICS_API.md
 ```
 
 ## Layer boundaries
@@ -144,7 +144,7 @@ Robust backend shutdown releases all GPU resources before context release.
 
 ## CPU -> GPU integration
 
-NC-2 `CpuMesh` and `CpuTexture` are converted to GPU handles on the main thread
+Core `CpuMesh` and `CpuTexture` resources are converted to GPU handles on the main thread
 via `Graphics.create_mesh_from_cpu` / `Graphics.create_texture_from_cpu`.
 
 `Resources` must not import Graphics. `Application` owns both and wires
@@ -251,7 +251,7 @@ validates against the graph.
 
 A toy custom render feature can be added without editing renderer internals.
 
-## What NC-3 deliberately does not implement
+## What Graphics deliberately does not implement
 
 SSRT, GI, AO, screen-space reflections, refraction, transmission stack,
 volumetric fog, Earth atmosphere, sky system, water, vegetation, production

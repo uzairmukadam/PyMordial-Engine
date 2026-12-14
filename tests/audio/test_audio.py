@@ -1,4 +1,4 @@
-"""Audio Core tests (NC-4B).
+"""Audio Core tests.
 
 Tests the Audio API deterministically without requiring physical audio output.
 Playback state transitions are observable through the is_playing() API.

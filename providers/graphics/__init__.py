@@ -1,2 +1,0 @@
-"""First-party Graphics providers."""
-

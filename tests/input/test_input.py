@@ -1,4 +1,4 @@
-"""Input Core tests (NC-4B).
+"""Input Core tests.
 
 Tests the Input API without requiring a real window/display by feeding
 backend events directly through Input.process_event(). This isolates the

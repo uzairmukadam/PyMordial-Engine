@@ -1,4 +1,4 @@
-# ECS and Transforms (NC-2)
+# ECS and Transforms
 
 ECS owns generic entity/component/transform data. Future Graphics owns render
 state; future Physics owns body/collider state. ECS owns none of those.

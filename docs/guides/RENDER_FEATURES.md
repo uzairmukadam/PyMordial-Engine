@@ -1,4 +1,4 @@
-# Render Features (NC-3)
+# Render Features
 
 `RenderFeature` is the Graphics extension API. A feature contributes passes to
 a `RenderGraph` using only public Graphics APIs. It owns its shaders/resources

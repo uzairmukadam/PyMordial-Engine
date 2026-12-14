@@ -1,4 +1,4 @@
-# Custom Shaders (NC-3)
+# Custom Shaders
 
 PyMordial Graphics uses GLSL for the OpenGL backend. All shader compilation
 goes through `GraphicsDevice`/`OpenGLBackend`; Modules and Projects never call

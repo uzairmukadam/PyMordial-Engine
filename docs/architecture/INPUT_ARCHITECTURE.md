@@ -1,25 +1,25 @@
-# Input Core Architecture (NC-4B)
+# Input Core Architecture
 
-NC-4B adds a minimal engine-level input system to the PyMordial Core.
+PyMordial Core provides a minimal engine-level input system.
 
 ## Responsibility split
 
-Input owns per-frame input state and integrates with the NC-1 fixed-step
+Input owns per-frame input state and integrates with the fixed-step
 Runtime. It knows nothing about gameplay action mapping, rebinding, or
 character controllers — those belong to Modules/Projects.
 
-## Directory structure (NC-4B)
+## Directory structure
 
 ```
-engine/
+packages/core/engine/
     input/
         __init__.py          # Public surface
         input.py             # Input: high-level service
         device.py            # InputDevice contract (internal surface)
         types.py             # Backend-neutral input concepts
-providers/
-    input/
-        pygame/device.py     # Pygame input provider (private objects)
+packages/providers/
+    input-pygame/pymordial_input_pygame/
+        device.py            # Pygame input provider (private objects)
 tests/
     input/
 ```
@@ -89,10 +89,10 @@ For each key/button, three boolean states are tracked per frame:
 - Keyboard: `Key` identifiers
 - Mouse: `MouseButton` identifiers, position, delta, scroll wheel
 
-Gamepad/controller support is not implemented in NC-4B; it can be added later
+Gamepad/controller support is not implemented; it can be added later
 when a backend exposes it reliably.
 
-## What NC-4B Input does not implement
+## What Input does not implement
 
 Gameplay action mapping, rebinding UI, input configuration screens, combo
 systems, character controllers, gameplay-specific dead-zone policies,

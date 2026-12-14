@@ -1,0 +1,257 @@
+"""PyMordial Engine Core public API.
+
+Top-level public surface is intentionally small: only stable concepts actually
+implemented. Internal executor/queue implementation classes are not exported.
+
+Dependency direction: Project -> Modules -> Core. Core never imports Modules or
+Projects.
+"""
+
+from engine.runtime.app import AppConfig, Application
+from engine.runtime.loop import EngineLoop
+from engine.runtime.manifest import MODULE_API_VERSION, ModuleManifest, build_manifest, validate_manifest
+from engine.runtime.module import Module
+from engine.runtime.modules import ModuleHost, ModuleRegistry
+from engine.shared.config import CVar, ConfigRegistry
+from engine.shared.diagnostics import Diagnostics
+from engine.shared.events import Event, EventBus
+from engine.shared.logging import Logger, LogLevel
+from engine.shared.time import Stopwatch, Time
+from engine.tasks.handles import CancelledError, TaskHandle, TaskState
+from engine.tasks.system import CancellationToken, TaskSystem
+from engine.resources.manager import ResourceManager
+from engine.resources.identity import ResourceKey
+from engine.resources.handles import ResourceHandle
+from engine.resources.states import ResourceState
+from engine.resources.vfs import VFS
+from engine.resources.mesh import CpuMesh, MeshBounds
+from engine.resources.texture import CpuTexture
+from engine.ecs.world import World
+from engine.ecs.entity import Entity
+from engine.ecs.transforms import TransformStorage, TransformView
+from engine.graphics.graphics import Graphics
+from engine.graphics.device import GraphicsDevice, GraphicsDeviceError
+from engine.graphics.handles import (
+    BufferHandle,
+    MeshHandle,
+    NULL_HANDLE,
+    RenderTargetHandle,
+    SamplerHandle,
+    ShaderHandle,
+    TextureHandle,
+)
+from engine.graphics.types import (
+    BlendMode,
+    BlendFactor,
+    BufferType,
+    BufferUsage,
+    CullMode,
+    DepthCompare,
+    GraphicsCapabilities,
+    PrimitiveTopology,
+    ShaderStage,
+    TextureFormat,
+    TextureUsage,
+    VertexAttribute,
+    VertexFormat,
+    VertexLayout,
+)
+from engine.graphics.materials import Material, default_unlit_material, default_lit_material
+from engine.graphics.cameras import PerspectiveCamera, OrthographicCamera
+from engine.graphics.lights import DirectionalLight, PointLight, SpotLight
+from engine.graphics.renderer3d import ForwardRenderer3D, RenderItem, RenderQueue
+from engine.graphics.renderer2d import ForwardRenderer2D, SpriteItem
+from engine.graphics.render_graph import RenderPass, RenderGraph, RenderGraphError, RenderGraphReport
+from engine.graphics.features import RenderFeature, RenderFeatureRegistry
+from engine.graphics.render_targets import RenderTarget, RenderTargetManager
+from engine.graphics.culling import FrustumCuller
+from engine.graphics.shaders import ShaderSource, ShaderCompiler, ShaderIncludeError
+from engine.physics.device import PhysicsDevice, PhysicsDeviceError
+from engine.physics.ecs_sync import PhysicsBody, PhysicsSync
+from engine.physics.handles import BodyHandle, ColliderHandle, NULL_HANDLE
+from engine.physics.physics import Physics
+from engine.physics.types import (
+    BodyDescription,
+    BodyType,
+    ColliderDescription,
+    ColliderShape,
+    CollisionFilter,
+    CollisionLayer,
+    CollisionEvent,
+    OverlapResult,
+    RayHit,
+    SensorEvent,
+    PhysicsCapabilities,
+)
+from engine.input.input import Input
+from engine.input.device import InputDevice, InputDeviceError
+from engine.input.types import (
+    InputState,
+    Key,
+    KeyEvent,
+    KeyState,
+    MouseButton,
+    MouseButtonEvent,
+    MouseButtonState,
+    MouseMotionEvent,
+    MouseState,
+    MouseWheelEvent,
+    KeyboardState,
+)
+from engine.world.world import World as GameWorld
+from engine.audio.audio import Audio
+from engine.audio.device import AudioDevice, AudioDeviceError
+from engine.audio.types import (
+    ListenerState,
+    NULL_PLAYBACK,
+    NULL_SOUND,
+    PlaybackHandle,
+    Sound,
+)
+
+# Engine / Core API version for this reset. Not preserved from the legacy engine.
+ENGINE_API_VERSION = "1.0.0"
+
+__all__ = [
+    # version
+    "ENGINE_API_VERSION",
+    # application
+    "AppConfig",
+    "Application",
+    "EngineLoop",
+    # module
+    "Module",
+    "ModuleHost",
+    "ModuleRegistry",
+    # manifest
+    "MODULE_API_VERSION",
+    "ModuleManifest",
+    "build_manifest",
+    "validate_manifest",
+    # shared
+    "CVar",
+    "ConfigRegistry",
+    "Diagnostics",
+    "Event",
+    "EventBus",
+    "Logger",
+    "LogLevel",
+    "Stopwatch",
+    "Time",
+    # tasks
+    "CancellationToken",
+    "CancelledError",
+    "TaskHandle",
+    "TaskState",
+    "TaskSystem",
+    # resources
+    "ResourceManager",
+    "ResourceKey",
+    "ResourceHandle",
+    "ResourceState",
+    "VFS",
+    "CpuMesh",
+    "MeshBounds",
+    "CpuTexture",
+    # ecs
+    "World",
+    "Entity",
+    "TransformStorage",
+    "TransformView",
+    # graphics
+    "Graphics",
+    "GraphicsDevice",
+    "GraphicsDeviceError",
+    "BufferHandle",
+    "MeshHandle",
+    "NULL_HANDLE",
+    "RenderTargetHandle",
+    "SamplerHandle",
+    "ShaderHandle",
+    "TextureHandle",
+    "BlendMode",
+    "BlendFactor",
+    "BufferType",
+    "BufferUsage",
+    "CullMode",
+    "DepthCompare",
+    "GraphicsCapabilities",
+    "PrimitiveTopology",
+    "ShaderStage",
+    "TextureFormat",
+    "TextureUsage",
+    "VertexAttribute",
+    "VertexFormat",
+    "VertexLayout",
+    "Material",
+    "default_unlit_material",
+    "default_lit_material",
+    "PerspectiveCamera",
+    "OrthographicCamera",
+    "DirectionalLight",
+    "PointLight",
+    "SpotLight",
+    "ForwardRenderer3D",
+    "RenderItem",
+    "RenderQueue",
+    "ForwardRenderer2D",
+    "SpriteItem",
+    "RenderPass",
+    "RenderGraph",
+    "RenderGraphError",
+    "RenderGraphReport",
+    "RenderFeature",
+    "RenderFeatureRegistry",
+    "RenderTarget",
+    "RenderTargetManager",
+    "FrustumCuller",
+    "ShaderSource",
+    "ShaderCompiler",
+    "ShaderIncludeError",
+    # physics
+    "Physics",
+    "PhysicsDevice",
+    "PhysicsDeviceError",
+    "BodyHandle",
+    "ColliderHandle",
+    "NULL_HANDLE",
+    "BodyDescription",
+    "BodyType",
+    "ColliderDescription",
+    "ColliderShape",
+    "CollisionFilter",
+    "CollisionLayer",
+    "CollisionEvent",
+    "OverlapResult",
+    "RayHit",
+    "SensorEvent",
+    "PhysicsCapabilities",
+    "PhysicsBody",
+    "PhysicsSync",
+    # input
+    "Input",
+    "InputDevice",
+    "InputDeviceError",
+    "InputState",
+    "Key",
+    "KeyEvent",
+    "KeyState",
+    "MouseButton",
+    "MouseButtonEvent",
+    "MouseButtonState",
+    "MouseMotionEvent",
+    "MouseState",
+    "MouseWheelEvent",
+    "KeyboardState",
+    # world
+    "GameWorld",
+    # audio
+    "Audio",
+    "AudioDevice",
+    "AudioDeviceError",
+    "ListenerState",
+    "NULL_PLAYBACK",
+    "NULL_SOUND",
+    "PlaybackHandle",
+    "Sound",
+]

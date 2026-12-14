@@ -1,21 +1,21 @@
-# World Core Architecture (NC-4B)
+# World Core Architecture
 
-NC-4B adds a minimal World abstraction to the PyMordial Core.
+PyMordial Core provides a minimal World abstraction.
 
 ## Responsibility split
 
-World owns an NC-2 ECS world and coordinates its runtime lifecycle. It is the
+World owns ECS state and coordinates its runtime lifecycle. It is the
 minimum world abstraction: entity/transform ownership, physics body/collider
 association, deterministic update participation, and safe cleanup.
 
 World is NOT a level/map streaming system. It does not duplicate ECS
-functionality; the NC-2 ECS remains the entity universe. World adds lifecycle,
+functionality; the ECS remains the entity universe. World adds lifecycle,
 ownership, and cleanup semantics that modules and games build upon.
 
-## Directory structure (NC-4B)
+## Directory structure
 
 ```
-engine/
+packages/core/engine/
     world/
         __init__.py   # Public surface
         world.py      # World: high-level service
@@ -25,14 +25,14 @@ tests/
 
 ## Layer boundaries
 
-World sits between the Application and the NC-2 ECS / NC-4A Physics:
+World sits between Application, ECS and Physics:
 
 ```
 Application
     ->
 World (owns ECS world + physics body/collider ownership)
     ->
-ECS world (NC-2) + Physics (NC-4A)
+ECS world + Physics
 ```
 
 World does not import Graphics, Audio, or Input. It owns only ECS and physics
@@ -44,7 +44,7 @@ resources associated with its entities.
 - `create_entity()` / `destroy_entity()` — entity lifecycle; destroying an
   entity also destroys its world-owned physics body/collider.
 - `is_alive(entity)` / `active_count` — entity queries.
-- `ecs` — access to the owned NC-2 ECS world.
+- `ecs` — access to the owned ECS world.
 - `bind_physics(physics)` — associate with a physics service.
 - `create_body_for_entity(entity, description, collider)` — create a
   physics body/collider owned by this world for an entity.
@@ -55,7 +55,7 @@ resources associated with its entities.
 ## Ownership model
 
 World owns:
-- The NC-2 ECS world (entities, components, transforms).
+- The ECS world (entities, components, transforms).
 - Physics bodies/colliders created via `create_body_for_entity`.
 
 World does NOT own:
@@ -64,7 +64,7 @@ World does NOT own:
 
 ## ECS relationship
 
-World wraps an NC-2 `World` (ECS). It does not duplicate ECS functionality.
+World wraps a Core `World` (ECS). It does not duplicate ECS functionality.
 Entity creation, component storage, and transform storage all delegate to the
 owned ECS world. World adds lifecycle, physics body/collider ownership, and
 cleanup semantics.
@@ -85,7 +85,7 @@ systems (map streaming, sector loading) can integrate with: a future system
 would create/destroy World instances or entities within a World as assets load
 and unload, without redesigning World.
 
-## What NC-4B World does not implement
+## What World does not implement
 
 Map sectors, terrain streaming, open-world streaming, portals, mission systems,
 save games, serialization frameworks, procedural generation, chunks, LOD

@@ -1,7 +1,7 @@
-# Physics Core Architecture (NC-4A)
+# Physics Core Architecture
 
-NC-4A adds a lean, production-quality 3D rigid-body physics foundation to the
-PyMordial Core. It is the first of the NC-4 Game Core Services stages.
+PyMordial provides a lean, production-quality 3D rigid-body physics foundation to the
+PyMordial Core.
 
 ## Responsibility split
 
@@ -21,10 +21,10 @@ Core (Physics)
 
 Core MUST NOT import optional Modules. Core MUST NEVER import Projects.
 
-## Directory structure (NC-4A)
+## Directory structure
 
 ```
-engine/
+packages/core/engine/
     physics/
         __init__.py          # Public surface
         physics.py           # Physics: high-level service
@@ -32,17 +32,18 @@ engine/
         handles.py           # Opaque resource handles (Body, Collider)
         types.py             # Backend-neutral enums/types
         ecs_sync.py          # ECS <-> Physics batch transform synchronization
-providers/
-    physics/
-        rapier/device.py     # Rapier3D production provider
-        reference/device.py  # Pure-Python reference/test provider
+packages/providers/
+    physics-rapier/pymordial_physics_rapier/
+        device.py            # Rapier3D production provider
+    physics-reference/pymordial_physics_reference/
+        device.py            # Pure-Python reference/test provider
 tests/
     physics/
     benchmarks/
 docs/
     architecture/PHYSICS_ARCHITECTURE.md
     guides/PHYSICS.md
-    reference/NC4A_PUBLIC_API.md
+    reference/PHYSICS_API.md
 ```
 
 ## Layer boundaries
@@ -157,7 +158,7 @@ are never exposed.
 
 ## Fixed-step lifecycle
 
-Physics integrates into the existing NC-1 fixed-step engine loop:
+Physics integrates into the fixed-step engine loop:
 
 ```
 Before physics step
@@ -191,7 +192,7 @@ be removed individually; destroying a body removes its attached colliders.
 
 Stale handles are rejected safely and never address resurrected resources.
 
-## What NC-4A deliberately does not implement
+## What Physics deliberately does not implement
 
 Character controllers, player movement, vehicles, ragdolls, cloth, soft-body,
 destruction/fracturing, fluid simulation, IK, navigation/pathfinding, gameplay
@@ -204,7 +205,6 @@ Joints are not added simply because Rapier provides them.
 ## Known limitations (intentionally deferred)
 
 - The Rapier backend's narrow-phase collision cost grows with body count;
-  benchmarks are recorded for NC-5 optimization.
 - Convex hull and triangle mesh colliders use genuine Rapier shapes in the
   Rapier backend; the pure-Python backend approximates them with bounding
   spheres.

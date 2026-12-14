@@ -1,4 +1,4 @@
-"""Lightweight NC-2 benchmarks.
+"""Lightweight Core benchmarks.
 
 These record timings without brittle pass/fail thresholds. Run with:
 

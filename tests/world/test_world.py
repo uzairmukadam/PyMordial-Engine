@@ -1,4 +1,4 @@
-"""World Core tests (NC-4B).
+"""World Core tests.
 
 Tests the World abstraction: lifecycle, ECS access, physics body/collider
 ownership, deterministic update, and safe cleanup.

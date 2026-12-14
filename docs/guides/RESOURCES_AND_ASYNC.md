@@ -1,4 +1,4 @@
-# Resources and Async Loading (NC-2)
+# Resources and Async Loading
 
 Resources owns CPU resource lifetime. Future Graphics owns GPU objects.
 

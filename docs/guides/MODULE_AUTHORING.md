@@ -1,4 +1,4 @@
-# Module Authoring (NC-1)
+# Module Authoring
 
 A Module is a reusable engine capability layered over Core. Modules are the
 middle layer of the Project → Modules → Core dependency direction.
@@ -10,7 +10,7 @@ Every module declares side-effect-free metadata via a `ModuleManifest`:
 - `id` — lowercase dotted identifier (e.g. `pymordial.foo`)
 - `version` — MAJOR.MINOR.PATCH
 - `api_version` — must match the Core's module API major version (`1.0`)
-- `entry` — `module.path:ClassName` (informational at NC-1)
+- `entry` — `module.path:ClassName` (informational)
 - `dependencies` — required module dependencies
 - `optional_dependencies` — optional module dependencies
 - `description` — human-readable summary
@@ -91,4 +91,4 @@ frame.
 
 Native (non-Python) Modules are a future direction. The manifest `entry` field
 and `api_version` are reserved for that compatibility story; they carry no
-runtime behavior in NC-1.
+runtime behavior.

@@ -1,4 +1,4 @@
-# Graphics Guide (NC-3)
+# Graphics Guide
 
 PyMordial Graphics provides two API levels over one renderer:
 
@@ -68,9 +68,9 @@ gfx.device.destroy_shader(prog)
 gfx.shutdown()
 ```
 
-## CPU -> GPU (NC-2 resources)
+## CPU -> GPU resources
 
-Upload an NC-2 `CpuMesh` / `CpuTexture`:
+Upload a Core `CpuMesh` / `CpuTexture`:
 
 ```python
 from engine.resources.mesh_format import build_cpu_mesh
@@ -201,7 +201,7 @@ print(caps.backend, caps.compute, caps.instancing, caps.headless)
 
 Read-only to consumers.
 
-## What NC-3 does not implement
+## What Graphics does not implement
 
 SSRT, GI, AO, SSR, refraction, volumetric fog, sky, water, vegetation,
 particles, camera optics, motion blur, dynamic resolution, temporal upscale,

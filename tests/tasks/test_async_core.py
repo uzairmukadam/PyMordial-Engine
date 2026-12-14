@@ -1,4 +1,4 @@
-"""Async Runtime Work Core tests (NC-4B).
+"""Async Runtime Work Core tests.
 
 Tests the TaskSystem's background work submission, main-thread completion
 handoff, exception propagation, cancellation, and shutdown behavior.

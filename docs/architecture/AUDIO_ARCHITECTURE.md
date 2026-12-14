@@ -1,26 +1,26 @@
-# Audio Core Architecture (NC-4B)
+# Audio Core Architecture
 
-NC-4B adds a minimal engine-level audio facility to the PyMordial Core.
+PyMordial Core provides a minimal engine-level audio facility.
 
 ## Responsibility split
 
 Audio owns audio playback resources (sounds, playback handles, listener state)
-and integrates with the NC-1 fixed-step Runtime. It knows nothing about music
+and integrates with the fixed-step Runtime. It knows nothing about music
 management, dialogue systems, or physically based audio — those belong to
 future Modules.
 
-## Directory structure (NC-4B)
+## Directory structure
 
 ```
-engine/
+packages/core/engine/
     audio/
         __init__.py          # Public surface
         audio.py             # Audio: high-level service
         device.py            # AudioDevice contract (internal surface)
         types.py             # Backend-neutral audio concepts
-providers/
-    audio/
-        pygame/device.py     # Pygame mixer provider (private objects)
+packages/providers/
+    audio-pygame/pymordial_audio_pygame/
+        device.py            # Pygame mixer provider (private objects)
 tests/
     audio/
 ```
@@ -72,7 +72,7 @@ concepts, not renamed backend calls:
 - Listener state for basic spatial audio (position, forward, up)
 - Per-frame update to recycle finished voices
 
-## What NC-4B Audio does not implement
+## What Audio does not implement
 
 Physically based audio, ray-traced audio, material acoustics, occlusion
 simulation, advanced mixers, music management, dialogue systems, audio

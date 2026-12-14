@@ -1,4 +1,4 @@
-# Physics Guide (NC-4A)
+# Physics Guide
 
 PyMordial Physics provides a backend-neutral rigid-body physics API over one
 simulation world. The Rapier3D backend is the default production backend; a
@@ -20,7 +20,7 @@ Physics is not initialized by default. `app.physics` is `None` until
 
 ## Fixed-step integration
 
-Physics steps automatically inside the NC-1 fixed-step loop when
+Physics steps automatically inside the fixed-step loop when
 `app.physics` is set:
 
 ```
@@ -243,7 +243,7 @@ caps = physics.capabilities
 assert caps.ccd is True
 ```
 
-## What NC-4A does not implement
+## What Physics does not implement
 
 Character controllers, player movement, vehicles, ragdolls, cloth, soft-body,
 destruction/fracturing, fluid simulation, IK, navigation/pathfinding, gameplay

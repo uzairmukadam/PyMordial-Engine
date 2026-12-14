@@ -1,4 +1,4 @@
-# Task System (NC-1)
+# Task System
 
 The Task System runs background work and returns results/failures to the main
 engine thread. It replaces the old material-specific async loader architecture.
@@ -85,4 +85,4 @@ Thread-safe operations: submission, cancellation request, finalizer enqueue.
 ## Intended future use
 
 This system will be critical for resource requests, sector loads, and streaming
-changes in NC-2 and NC-4.
+changes in Resource and subsystem integration.

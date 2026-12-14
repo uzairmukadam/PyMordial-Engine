@@ -1,18 +1,17 @@
-# Async Runtime Work Architecture (NC-4B)
+# Async Runtime Work Architecture
 
-NC-4B adds a general asynchronous work primitive to the PyMordial Core.
+PyMordial provides a general asynchronous work primitive in Core.
 
 ## Responsibility split
 
 Async work runs on background worker threads and returns results to the main
-thread through an explicit completion handoff. The core TaskSystem (NC-1)
-already provides this; NC-4B confirms it satisfies the async runtime work
-requirements and documents the contract.
+thread through an explicit completion handoff. The Core TaskSystem
+provides this and defines the async runtime work contract.
 
 ## Directory structure
 
 ```
-engine/
+packages/core/engine/
     tasks/
         __init__.py
         handles.py       # TaskHandle + TaskState + CancelledError
@@ -56,7 +55,7 @@ Cancellation is cooperative. A running task body observes the token via
 `cancellation.is_cancellation_requested`. Pending tasks can be cancelled
 before execution. Completed/failed/cancelled tasks cannot be cancelled.
 
-## What NC-4B Async does not implement
+## What Async does not implement
 
 Distributed jobs, multiprocessing, coroutine framework replacement, dependency
 graphs, priority schedulers, asset streaming policy, map streaming policy,

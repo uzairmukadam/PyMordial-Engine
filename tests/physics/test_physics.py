@@ -1,4 +1,4 @@
-"""Physics unit tests (NC-4A)."""
+"""Physics unit tests."""
 
 import numpy as np
 import engine

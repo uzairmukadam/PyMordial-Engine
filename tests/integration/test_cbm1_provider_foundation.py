@@ -7,7 +7,7 @@ from engine.audio.device import AudioDevice
 from engine.graphics.device import GraphicsDevice
 from engine.graphics.types import GraphicsCapabilities
 from engine.input.device import InputDevice
-from providers.physics.reference import PurePhysicsBackend
+from pymordial_physics_reference import PurePhysicsBackend
 
 
 def test_application_world_share_authoritative_ecs():
@@ -175,7 +175,7 @@ def test_importing_core_does_not_load_provider_packages():
         "import engine.input\n"
         "import engine.audio\n"
         "import engine.graphics\n"
-        "assert not any(name.startswith('providers.') for name in sys.modules)\n"
+        "assert not any(name.startswith('pymordial_provider') for name in sys.modules)\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", code],
@@ -201,6 +201,6 @@ def test_unconfigured_core_subsystems_fail_explicitly():
         with pytest.raises(RuntimeError, match="No default provider"):
             app.start_graphics(headless=True)
     finally:
-        from providers.bootstrap import install_standard_providers
+        import pymordial
 
-        install_standard_providers()
+        pymordial.install_standard_providers()
