@@ -29,6 +29,7 @@ from engine.resources.texture import CpuTexture
 from engine.ecs.world import World
 from engine.ecs.entity import Entity
 from engine.ecs.transforms import TransformStorage, TransformView
+from engine.ecs.transforms import trs_to_mat4
 from engine.graphics.graphics import Graphics
 from engine.graphics.device import GraphicsDevice, GraphicsDeviceError
 from engine.graphics.handles import (
@@ -162,6 +163,7 @@ __all__ = [
     "Entity",
     "TransformStorage",
     "TransformView",
+    "trs_to_mat4",
     # graphics
     "Graphics",
     "GraphicsDevice",

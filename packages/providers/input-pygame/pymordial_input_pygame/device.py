@@ -183,6 +183,7 @@ class PygameInputDevice(InputDevice):
         "_mouse_dy",
         "_mouse_scroll_x",
         "_mouse_scroll_y",
+        "_quit_requested",
         "_gamepads",
         "_gamepad_buttons_down",
         "_gamepad_buttons_pressed",
@@ -204,6 +205,7 @@ class PygameInputDevice(InputDevice):
         self._mouse_dy = 0.0
         self._mouse_scroll_x = 0.0
         self._mouse_scroll_y = 0.0
+        self._quit_requested = False
         self._gamepads: dict[int, object] = {}
         self._gamepad_buttons_down: dict[int, set[GamepadButton]] = {}
         self._gamepad_buttons_pressed: dict[int, set[GamepadButton]] = {}
@@ -217,6 +219,9 @@ class PygameInputDevice(InputDevice):
         try:
             pygame.display.init()
             pygame.joystick.init()
+            if pygame.display.get_surface() is None:
+                pygame.display.set_mode((1280, 720), pygame.DOUBLEBUF | pygame.OPENGL)
+            pygame.display.set_caption("PyMordial Playability Testbed")
         except Exception as exc:
             raise InputDeviceError(f"Failed to initialize input backend: {exc}") from exc
         for index in range(pygame.joystick.get_count()):
@@ -245,6 +250,7 @@ class PygameInputDevice(InputDevice):
         self._mouse_dy = 0.0
         self._mouse_scroll_x = 0.0
         self._mouse_scroll_y = 0.0
+        self._quit_requested = False
         self._gamepads.clear()
         self._gamepad_buttons_down.clear()
         self._gamepad_buttons_pressed.clear()
@@ -280,7 +286,9 @@ class PygameInputDevice(InputDevice):
         if not self._started:
             return
         etype = event.type
-        if etype == pygame.KEYDOWN:
+        if etype == pygame.QUIT:
+            self._quit_requested = True
+        elif etype == pygame.KEYDOWN:
             key = _PYGAME_TO_KEY.get(event.key)
             if key is not None:
                 self._keys_down.add(key)
@@ -396,6 +404,13 @@ class PygameInputDevice(InputDevice):
 
     def mouse_scroll(self) -> tuple[float, float]:
         return (self._mouse_scroll_x, self._mouse_scroll_y)
+
+    def set_window_title(self, title: str) -> None:
+        pygame.display.set_caption(title)
+
+    @property
+    def quit_requested(self) -> bool:
+        return self._quit_requested
 
     def gamepad_devices(self) -> tuple[GamepadDeviceInfo, ...]:
         return tuple(

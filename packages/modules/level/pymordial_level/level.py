@@ -169,6 +169,7 @@ class LevelManager(Module):
         level: Level | str,
         *,
         prepare: Callable[[], object] | None = None,
+        on_ready: Callable[[Level, object], None] | None = None,
     ) -> Level:
         target = self.levels[level] if isinstance(level, str) else level
         if target.level_id not in self.levels:
@@ -179,6 +180,8 @@ class LevelManager(Module):
         def activate(result: object) -> None:
             target.activate(app)
             self.current = target
+            if on_ready is not None:
+                on_ready(target, result)
 
         target.prepare_async(app, prepare, activate)
         return target

@@ -4,6 +4,9 @@ Package structure:
 
 - `pymordial-module-gameplay`
 - `pymordial-module-level`
+- `pymordial-module-animation`
+- `pymordial-module-ui`
+- `pymordial-module-developer`
 
 Dependency graph:
 

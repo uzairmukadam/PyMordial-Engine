@@ -53,6 +53,7 @@ class ActionBinding:
     negative_gamepad_axis: GamepadAxis | None = None
     scale: float = 1.0
     deadzone: float = 0.12
+    axis: str | None = None
 
     @classmethod
     def key_binding(cls, key: Key) -> "ActionBinding":
@@ -93,11 +94,14 @@ class ActionBinding:
         )
 
     @classmethod
-    def key_composite(cls, positive: Key, negative: Key) -> "ActionBinding":
+    def key_composite(
+        cls, positive: Key, negative: Key, *, axis: str = "x"
+    ) -> "ActionBinding":
         return cls(
             ControlScheme.KEYBOARD_MOUSE,
             positive_key=positive,
             negative_key=negative,
+            axis=axis,
         )
 
 
@@ -371,7 +375,10 @@ class ActionSet:
         if binding.positive_key is not None or binding.negative_key is not None:
             positive = input_service.key_down(binding.positive_key) if binding.positive_key else False
             negative = input_service.key_down(binding.negative_key) if binding.negative_key else False
-            return (float(positive) - float(negative), 0.0)
+            value = float(positive) - float(negative)
+            if binding.axis == "y":
+                return (0.0, value)
+            return (value, 0.0)
         return (0.0, 0.0)
 
     def pressed(self, name: str) -> bool:

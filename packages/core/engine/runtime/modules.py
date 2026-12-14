@@ -175,6 +175,15 @@ class ModuleHost:
     def attached(self) -> tuple[ModuleRecord, ...]:
         return tuple(self._attached)
 
+    def get(self, module_id: str) -> Any:
+        """Return an attached module instance, or None if unavailable."""
+        record = self.registry.get(module_id)
+        return None if record is None else record.instance
+
+    def has_module(self, module_id: str) -> bool:
+        """Return True if a module instance is currently attached."""
+        return self.get(module_id) is not None
+
     @property
     def failed_module_id(self) -> str | None:
         return self._failed

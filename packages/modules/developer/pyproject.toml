@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pymordial-module-developer"
+version = "1.0.0"
+description = "PyMordial renderer-neutral developer diagnostics and console"
+requires-python = ">=3.11"
+dependencies = [
+    "pymordial-core>=1.0.0",
+]
+
+[tool.uv.sources]
+pymordial-core = { workspace = true }
+
+[tool.setuptools.packages.find]
+include = ["pymordial_developer*"]

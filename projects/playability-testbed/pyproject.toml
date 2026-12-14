@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pymordial-playability-testbed"
+version = "1.0.0"
+description = "First real PyMordial manual playability testbed"
+requires-python = ">=3.11"
+dependencies = [
+    "pymordial>=1.0.0",
+    "pymordial-module-gameplay>=1.0.0",
+    "pymordial-module-level>=1.0.0",
+    "pymordial-module-animation>=1.0.0",
+    "pymordial-module-ui>=1.0.0",
+    "pymordial-module-developer>=1.0.0",
+]
+
+[tool.uv.sources]
+pymordial = { workspace = true }
+pymordial-module-gameplay = { workspace = true }
+pymordial-module-level = { workspace = true }
+pymordial-module-animation = { workspace = true }
+pymordial-module-ui = { workspace = true }
+pymordial-module-developer = { workspace = true }
+
+[tool.setuptools.packages.find]
+include = ["playability_testbed*"]

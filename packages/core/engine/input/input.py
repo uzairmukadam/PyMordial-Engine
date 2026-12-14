@@ -114,6 +114,13 @@ class Input:
         """Return the mouse scroll delta (x, y) this frame."""
         return self._device.mouse_scroll()
 
+    def set_window_title(self, title: str) -> None:
+        self._device.set_window_title(title)
+
+    @property
+    def quit_requested(self) -> bool:
+        return self._device.quit_requested
+
     def gamepad_devices(self) -> tuple[GamepadDeviceInfo, ...]:
         return self._device.gamepad_devices()
 

@@ -230,7 +230,9 @@ imgui.ini
 *.pak
 
 # Projects
-projects/
+projects/*
+!projects/playability-testbed/
+!projects/playability-testbed/**
 
 # Backup
 backup/

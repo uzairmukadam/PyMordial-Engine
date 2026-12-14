@@ -653,6 +653,8 @@ class OpenGLBackend(GraphicsDevice):
         prog = self._shaders.get(program.index, program.generation)
         if prog is None:
             raise GraphicsDeviceError(f"Invalid or stale shader handle: {program}")
+        if isinstance(value, np.ndarray) and value.ndim == 2:
+            value = value.astype(np.float32).reshape(-1)
         prog[name] = value
 
     def dispatch(

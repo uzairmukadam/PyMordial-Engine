@@ -1,0 +1,479 @@
+from __future__ import annotations
+
+import time
+
+import numpy as np
+
+import pymordial
+
+from pymordial_gameplay import (
+    ActionBinding,
+    ActionMap,
+    ActionSet,
+    ActionValueType,
+    CameraRig,
+    CameraRigModule,
+    CharacterConfig,
+    CharacterMotor,
+    ControlScheme,
+    InputActionsModule,
+    PlayerControllerModule,
+)
+from pymordial_level import LevelManager
+
+from .levels import LevelLayout, build_level_a, build_level_b
+from .test_state import TestState
+
+
+VERTEX_SHADER = """
+#version 330
+in vec3 position;
+uniform mat4 model;
+uniform mat4 view_projection;
+void main() {
+    gl_Position = view_projection * model * vec4(position, 1.0);
+}
+"""
+
+FRAGMENT_SHADER = """
+#version 330
+uniform vec4 tint;
+out vec4 frag_color;
+void main() {
+    frag_color = tint;
+}
+"""
+
+
+def build_box_mesh(gfx):
+    positions = []
+    normals = []
+    uvs = []
+    indices = []
+
+    faces = (
+        ((-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1), (0, 0, 1)),
+        ((1, -1, -1), (-1, -1, -1), (-1, 1, -1), (1, 1, -1), (0, 0, -1)),
+        ((-1, 1, 1), (1, 1, 1), (1, 1, -1), (-1, 1, -1), (0, 1, 0)),
+        ((-1, -1, -1), (1, -1, -1), (1, -1, 1), (-1, -1, 1), (0, -1, 0)),
+        ((1, -1, 1), (1, -1, -1), (1, 1, -1), (1, 1, 1), (1, 0, 0)),
+        ((-1, -1, -1), (-1, -1, 1), (-1, 1, 1), (-1, 1, -1), (-1, 0, 0)),
+    )
+    for face in faces:
+        base = len(positions)
+        normal = face[4]
+        for corner in face[:4]:
+            positions.append(corner)
+            normals.append(normal)
+            uvs.append((0.0, 0.0))
+        indices.extend((base, base + 1, base + 2, base, base + 2, base + 3))
+
+    from pymordial import CpuMesh, ResourceKey
+    from engine.resources.mesh_format import build_cpu_mesh
+
+    cpu_mesh = build_cpu_mesh(
+        positions=np.asarray(positions, dtype=np.float32),
+        normals=np.asarray(normals, dtype=np.float32),
+        uvs=np.asarray(uvs, dtype=np.float32),
+        indices=np.asarray(indices, dtype=np.uint32),
+    )
+    return gfx.create_mesh_from_cpu(cpu_mesh)
+
+
+def make_actions() -> ActionSet:
+    gameplay = ActionMap("Gameplay")
+    gameplay.bind(
+        "move",
+        ActionValueType.AXIS_2D,
+        ActionBinding.key_composite(pymordial.Key.D, pymordial.Key.A, axis="x"),
+        ActionBinding.key_composite(pymordial.Key.W, pymordial.Key.S, axis="y"),
+        ActionBinding.gamepad_axis(pymordial.GamepadAxis.LEFT_X),
+        ActionBinding.gamepad_axis(pymordial.GamepadAxis.LEFT_Y),
+    )
+    gameplay.bind(
+        "jump",
+        ActionValueType.DIGITAL,
+        ActionBinding.key_binding(pymordial.Key.SPACE),
+        ActionBinding.gamepad_button(pymordial.GamepadButton.SOUTH),
+    )
+    gameplay.bind(
+        "camera",
+        ActionValueType.AXIS_2D,
+        ActionBinding.mouse_delta("delta", 1.0),
+        ActionBinding.gamepad_axis(pymordial.GamepadAxis.RIGHT_X),
+        ActionBinding.gamepad_axis(pymordial.GamepadAxis.RIGHT_Y),
+    )
+    for name, key in (
+        ("reset", pymordial.Key.R),
+        ("checkpoint", pymordial.Key.C),
+        ("reload", pymordial.Key.F5),
+        ("transition", pymordial.Key.F6),
+        ("async", pymordial.Key.F7),
+        ("lock_keyboard", pymordial.Key.K),
+        ("lock_gamepad", pymordial.Key.G),
+        ("auto", pymordial.Key.F8),
+        ("camera_snap", pymordial.Key.H),
+        ("quit", pymordial.Key.ESCAPE),
+    ):
+        gameplay.bind(name, ActionValueType.DIGITAL, ActionBinding.key_binding(key))
+    return ActionSet([gameplay])
+
+
+class PlayabilityTestbed:
+    def __init__(self) -> None:
+        self.app = pymordial.Application(
+            pymordial.AppConfig(name="PyMordial Playability Testbed", fixed_hz=60)
+        )
+        self.gfx = None
+        self.renderer_mesh = None
+        self.program = None
+        self.state = TestState()
+        self.layout_a = build_level_a()
+        self.layout_b = build_level_b()
+        self.level_manager = LevelManager()
+        self.level_manager.register(self.layout_a.level)
+        self.level_manager.register(self.layout_b.level)
+        self.actions = make_actions()
+        self.action_module = InputActionsModule(self.actions)
+        self.player_module = PlayerControllerModule()
+        self.camera = pymordial.PerspectiveCamera(
+            fov_y=60.0,
+            near=0.1,
+            far=1000.0,
+            aspect=16.0 / 9.0,
+        )
+        self.camera_rig = CameraRig(
+            camera=self.camera,
+            ecs=self.app.ecs,
+            distance=7.0,
+            pitch=-0.35,
+            pitch_min=-1.20,
+            pitch_max=0.60,
+            responsiveness=10.0,
+            sensitivity=0.003,
+        )
+        self.camera_module = CameraRigModule()
+        self.camera_module.add_rig(self.camera_rig)
+        self.motor = None
+        self.level_entities = []
+        self.last_scheme = "KeyboardMouse"
+
+    def start(self) -> None:
+        self.app.start_input()
+        self.app.start_physics()
+        self.app.start_world()
+        self.gfx = self.app.start_graphics(
+            width=1280,
+            height=720,
+            headless=False,
+        )
+        self.app.start_audio()
+
+        self.app.add_module_instance(self.action_module)
+        self.app.add_module_instance(self.player_module)
+        self.app.add_module_instance(self.camera_module)
+        self.app.add_module_instance(self.level_manager)
+        self.app.start()
+
+        self.camera.aspect = self.gfx.width / self.gfx.height
+        self._create_shader_resources()
+        self.layout_a.level.activate(self.app)
+        self.level_manager.current = self.layout_a.level
+        self._install_layout(self.layout_a)
+        self._create_player(self.layout_a.level.active_spawn)
+        self.state.level_status = "active"
+        self._update_window_title()
+
+    def _create_shader_resources(self) -> None:
+        self.renderer_mesh = build_box_mesh(self.gfx)
+        vs = self.gfx.device.create_shader(pymordial.ShaderStage.VERTEX, VERTEX_SHADER)
+        fs = self.gfx.device.create_shader(pymordial.ShaderStage.FRAGMENT, FRAGMENT_SHADER)
+        self.program = self.gfx.device.create_program(
+            {
+                pymordial.ShaderStage.VERTEX: vs,
+                pymordial.ShaderStage.FRAGMENT: fs,
+            },
+            name="playability_testbed_unlit",
+        )
+
+    def _install_layout(self, layout: LevelLayout) -> None:
+        self.level_entities = []
+        for block in layout.blocks:
+            entity = layout.level.create_entity(self.app)
+            self.app.world.ecs.add_transform(entity)
+            self.app.world.ecs.set_trs(
+                entity,
+                block.position,
+                block.rotation,
+                block.half_size,
+            )
+            body = self.app.world.create_body_for_entity(
+                entity,
+                pymordial.BodyDescription(
+                    body_type=pymordial.BodyType.STATIC,
+                    position=block.position,
+                    rotation=block.rotation,
+                ),
+                pymordial.ColliderDescription(
+                    shape=pymordial.ColliderShape.BOX,
+                    dimensions=block.half_size,
+                    density=1.0,
+                    friction=0.8,
+                    restitution=0.0,
+                ),
+            )
+            self.level_entities.append((entity, block.tint, block.half_size))
+
+    def _create_player(self, spawn) -> None:
+        if spawn is None:
+            return
+        current_level = self.level_manager.current
+        entity = current_level.create_entity(self.app) if current_level is not None else self.layout_a.level.create_entity(self.app)
+        self.app.world.ecs.add_transform(entity)
+        self.app.world.ecs.set_trs(
+            entity,
+            spawn.position,
+            (0.0, 0.0, 0.0, 1.0),
+            (0.35, 0.75, 0.25),
+        )
+        body = self.app.world.create_body_for_entity(
+            entity,
+            pymordial.BodyDescription(
+                body_type=pymordial.BodyType.DYNAMIC,
+                position=spawn.position,
+                gravity_scale=1.0,
+                linear_damping=0.0,
+                angular_damping=1.0,
+                can_sleep=False,
+            ),
+            pymordial.ColliderDescription(
+                shape=pymordial.ColliderShape.CAPSULE,
+                dimensions=(0.45, 0.30),
+                friction=0.0,
+            ),
+        )
+        self.motor = CharacterMotor(
+            entity,
+            self.app.world.ecs,
+            self.app.physics,
+            body,
+            world=self.app.world,
+            config=CharacterConfig(
+                acceleration=18.0,
+                deceleration=24.0,
+                max_speed=5.5,
+                jump_impulse=6.5,
+                ground_probe_distance=0.22,
+            ),
+        )
+        self.player_module.bind_motor(self.motor)
+        self.camera_rig.set_target_entity(entity)
+        self.camera_rig.snap_to_target()
+
+    def respawn(self) -> None:
+        if self.motor is None:
+            return
+        level = self.level_manager.current
+        if level is None:
+            return
+        spawn = level.active_spawn
+        if spawn is None:
+            spawn = level.spawn_points.get("start")
+        if spawn is None:
+            return
+        self.app.physics.set_body_linear_velocity(self.motor.body, (0.0, 0.0, 0.0))
+        self.app.physics.set_body_transform(
+            self.motor.body,
+            spawn.position,
+            (0.0, 0.0, 0.0, 1.0),
+        )
+        self.app.world.ecs.set_trs(
+            self.motor.entity,
+            spawn.position,
+            (0.0, 0.0, 0.0, 1.0),
+            (0.35, 0.75, 0.25),
+        )
+        self.state.checkpoint_name = spawn.name
+        self.camera_rig.snap_to_target()
+
+    def reload_level_a(self) -> None:
+        level = self.layout_a.level
+        level.deactivate(self.app)
+        self.motor = None
+        self.player_module.bind_motor(None)
+        level.state = "inactive"
+
+        def prepare() -> dict:
+            time.sleep(0.02)
+            return {"level": "a", "prepared": True}
+
+        def on_ready(result) -> None:
+            level.activate(self.app)
+            level.select_spawn("start")
+            self.level_manager.current = level
+            self.state.active_level_name = "a"
+            self.state.level_status = "reloaded"
+            self._install_layout(self.layout_a)
+            self._create_player(level.active_spawn)
+            self._update_window_title()
+
+        level.prepare_async(self.app, prepare, on_ready)
+
+    def transition(self) -> None:
+        current = self.level_manager.current
+        target_layout = self.layout_b if current is self.layout_a.level else self.layout_a
+
+        def prepare() -> dict:
+            time.sleep(0.04)
+            return {"level": target_layout.level.level_id}
+
+        def on_ready(level, result) -> None:
+            if self.motor is not None:
+                self.motor = None
+            self.player_module.bind_motor(None)
+            target_layout.level.select_spawn("start")
+            self.state.active_level_name = target_layout.level.level_id
+            self.state.level_status = "transitioned"
+            self._install_layout(target_layout)
+            self._create_player(target_layout.level.active_spawn)
+            self._update_window_title()
+
+        self.level_manager.transition_to(
+            self.app,
+            target_layout.level,
+            prepare=prepare,
+            on_ready=on_ready,
+        )
+
+    def start_async_preparation(self) -> None:
+        level = self.level_manager.current
+        if level is None:
+            return
+        self.state.async_status = "preparing"
+
+        def prepare() -> int:
+            time.sleep(0.08)
+            total = 0
+            for i in range(2000):
+                total += i
+            return total
+
+        def on_ready(result) -> None:
+            self.state.async_status = f"complete:{result}"
+            print("[Testbed] Async preparation complete")
+
+        level.prepare_async(self.app, prepare, on_ready)
+
+    def _update_window_title(self) -> None:
+        scheme = self.actions.active_control_scheme.value
+        title = (
+            f"PyMordial Playability Testbed | Level {self.state.active_level_name.upper()} "
+            f"| Scheme {scheme} | Checkpoint {self.state.checkpoint_name}"
+        )
+        self.app.input.set_window_title(title)
+
+    def _process_diagnostics(self) -> None:
+        if self.actions.pressed("reset"):
+            self.respawn()
+            print("[Testbed] Reset player")
+        if self.actions.pressed("checkpoint"):
+            level = self.level_manager.current
+            if level is not None and "checkpoint_01" in level.spawn_points:
+                level.select_spawn("checkpoint_01")
+                self.state.checkpoint_name = "checkpoint_01"
+                self.respawn()
+            else:
+                level.select_spawn("start")
+                self.state.checkpoint_name = "start"
+                self.respawn()
+        if self.actions.pressed("reload"):
+            print("[Testbed] Reloading Level A")
+            self.reload_level_a()
+        if self.actions.pressed("transition"):
+            print("[Testbed] Transitioning level")
+            self.transition()
+        if self.actions.pressed("async"):
+            print("[Testbed] Starting async preparation")
+            self.start_async_preparation()
+        if self.actions.pressed("lock_keyboard"):
+            self.actions.lock_scheme(ControlScheme.KEYBOARD_MOUSE)
+            print("[Testbed] Scheme manually locked: KeyboardMouse")
+        if self.actions.pressed("lock_gamepad"):
+            self.actions.lock_scheme(ControlScheme.GAMEPAD)
+            print("[Testbed] Scheme manually locked: Gamepad")
+        if self.actions.pressed("auto"):
+            self.actions.unlock_auto()
+            print("[Testbed] Scheme mode restored: AUTO")
+        if self.actions.pressed("camera_snap"):
+            self.camera_rig.snap_to_target()
+            print("[Testbed] Camera snapped")
+        if self.actions.pressed("quit"):
+            self.app.loop.stop()
+
+        scheme = self.actions.active_control_scheme.value
+        if scheme != self.last_scheme:
+            print(f"[Testbed] Active control scheme: {scheme}")
+            self.last_scheme = scheme
+        self._update_window_title()
+
+    def _draw(self) -> None:
+        self.gfx.begin_frame()
+        self.gfx.clear((0.08, 0.10, 0.16, 1.0), depth=1.0)
+        self.gfx.device.begin_pass(clear=False)
+        vp = self.camera.view_projection_matrix()
+
+        for entity, tint, half_size in self.level_entities:
+            transform = self.app.world.ecs.get_transform(entity)
+            if transform is None:
+                continue
+            model = pymordial.trs_to_mat4(
+                transform.position,
+                transform.rotation,
+                np.asarray(half_size, dtype=np.float32),
+            )
+            self.gfx.device.set_uniform(self.program, "model", model)
+            self.gfx.device.set_uniform(self.program, "view_projection", vp)
+            self.gfx.device.set_uniform(self.program, "tint", tint)
+            self.gfx.device.draw_indexed(
+                mesh=self.renderer_mesh,
+                program=self.program,
+                index_count=36,
+                instance_count=1,
+            )
+
+        if self.motor is not None:
+            transform = self.app.world.ecs.get_transform(self.motor.entity)
+            if transform is not None:
+                model = pymordial.trs_to_mat4(
+                    transform.position,
+                    transform.rotation,
+                    np.asarray((0.35, 0.75, 0.25), dtype=np.float32),
+                )
+                self.gfx.device.set_uniform(self.program, "model", model)
+                self.gfx.device.set_uniform(self.program, "view_projection", vp)
+                self.gfx.device.set_uniform(self.program, "tint", (0.95, 0.25, 0.20, 1.0))
+                self.gfx.device.draw_indexed(
+                    mesh=self.renderer_mesh,
+                    program=self.program,
+                    index_count=36,
+                    instance_count=1,
+                )
+
+        self.gfx.device.end_pass()
+        self.gfx.end_frame()
+
+    def run(self) -> None:
+        self.start()
+        try:
+            while not self.app.loop.is_running:
+                break
+            self.app.loop.is_running = True
+            self.app.loop._last_frame_time = time.perf_counter()
+            while self.app.loop.is_running and not self.app._stopping:
+                self.app.step(frame_time=1.0 / 60.0)
+                self._process_diagnostics()
+                self._draw()
+                if self.app.input.quit_requested:
+                    self.app.stop()
+        finally:
+            self.app.shutdown()

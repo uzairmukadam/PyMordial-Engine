@@ -106,6 +106,15 @@ class InputDevice:
         """Return the mouse scroll delta (x, y) this frame."""
         raise NotImplementedError
 
+    def set_window_title(self, title: str) -> None:
+        """Set the provider-owned window title when a window is available."""
+        return None
+
+    @property
+    def quit_requested(self) -> bool:
+        """Return True when the input provider has observed a window quit."""
+        return False
+
     # ------------------------------------------------------------------ gamepads
     def gamepad_devices(self) -> tuple[GamepadDeviceInfo, ...]:
         """Return currently connected backend-neutral gamepad identities."""

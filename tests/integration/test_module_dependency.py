@@ -44,3 +44,20 @@ def test_dependency_attach_update_detach_order():
     app.modules.detach_all(app)
     assert detach_order == ["B", "A"]
     app.shutdown()
+
+
+def test_module_host_public_lookup_matches_documented_api():
+    app = engine.Application(engine.AppConfig(name="lookup"))
+
+    class LookupModule(engine.Module):
+        pass
+
+    instance = LookupModule()
+    app.add_module_instance(instance, "pymordial.lookup")
+    app.start()
+
+    assert app.modules.get("pymordial.lookup") is instance
+    assert app.modules.has_module("pymordial.lookup")
+    assert app.modules.get("pymordial.missing") is None
+    assert not app.modules.has_module("pymordial.missing")
+    app.shutdown()
