@@ -66,6 +66,12 @@ class EngineLoop:
         if self._accumulator > self.max_delta_time:
             self._accumulator = self.max_delta_time
 
+        # Input: begin frame and process pending backend events.
+        if self.app.input is not None:
+            self.app.input.begin_frame()
+            for event in self._poll_input_events():
+                self.app.input.process_event(event)
+
         sub_ticks = 0
         # Fixed updates: as many fixed_dt steps as fit in the accumulator.
         while self._accumulator >= self.fixed_dt:
@@ -104,6 +110,17 @@ class EngineLoop:
         # Event flush.
         self.app.events.flush()
 
+        # Input: end frame.
+        if self.app.input is not None:
+            self.app.input.end_frame()
+
+        # World: per-frame update.
+        self.app.world.update(self.fixed_dt)
+
+        # Audio: per-frame update.
+        if self.app.audio is not None:
+            self.app.audio.update(self.fixed_dt)
+
         # Generic frame-end hook.
         if self.on_frame_end is not None:
             self.on_frame_end(game_dt)
@@ -125,6 +142,18 @@ class EngineLoop:
 
     def stop(self) -> None:
         self.is_running = False
+
+    # ------------------------------------------------------------------ input polling
+    def _poll_input_events(self):
+        """Yield pending backend input events for the input device.
+
+        Uses pygame.event.get() so the backend event queue is drained each
+        frame and does not grow unboundedly.
+        """
+        import pygame
+
+        for event in pygame.event.get():
+            yield event
 
     # ------------------------------------------------------------------ physics sync
     def _sync_ecs_to_physics(self) -> None:

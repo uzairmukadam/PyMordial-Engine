@@ -83,9 +83,34 @@ from engine.physics.types import (
     SensorEvent,
     PhysicsCapabilities,
 )
+from engine.input.input import Input
+from engine.input.device import InputDevice, InputDeviceError
+from engine.input.types import (
+    InputState,
+    Key,
+    KeyEvent,
+    KeyState,
+    MouseButton,
+    MouseButtonEvent,
+    MouseButtonState,
+    MouseMotionEvent,
+    MouseState,
+    MouseWheelEvent,
+    KeyboardState,
+)
+from engine.world.world import World as GameWorld
+from engine.audio.audio import Audio
+from engine.audio.device import AudioDevice, AudioDeviceError
+from engine.audio.types import (
+    ListenerState,
+    NULL_PLAYBACK,
+    NULL_SOUND,
+    PlaybackHandle,
+    Sound,
+)
 
 # Engine / Core API version for this reset. Not preserved from the legacy engine.
-ENGINE_API_VERSION = "1.0.0-nc4a"
+ENGINE_API_VERSION = "1.0.0-nc4b"
 
 __all__ = [
     # version
@@ -203,4 +228,30 @@ __all__ = [
     "PhysicsCapabilities",
     "PhysicsBody",
     "PhysicsSync",
+    # input
+    "Input",
+    "InputDevice",
+    "InputDeviceError",
+    "InputState",
+    "Key",
+    "KeyEvent",
+    "KeyState",
+    "MouseButton",
+    "MouseButtonEvent",
+    "MouseButtonState",
+    "MouseMotionEvent",
+    "MouseState",
+    "MouseWheelEvent",
+    "KeyboardState",
+    # world
+    "GameWorld",
+    # audio
+    "Audio",
+    "AudioDevice",
+    "AudioDeviceError",
+    "ListenerState",
+    "NULL_PLAYBACK",
+    "NULL_SOUND",
+    "PlaybackHandle",
+    "Sound",
 ]

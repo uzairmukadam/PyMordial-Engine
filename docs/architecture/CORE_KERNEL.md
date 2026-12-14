@@ -67,9 +67,12 @@ The `Application` is the composition root and owns only:
 - `ecs` (`World`, NC-2)
 - `graphics` (`Graphics`, NC-3)
 - `physics` (`Physics`, NC-4A)
+- `input` (`Input`, NC-4B)
+- `world` (`World`, NC-4B)
+- `audio` (`Audio`, NC-4B)
 
 It intentionally holds no references to future subsystems beyond Resources,
-ECS, Graphics, and Physics (audio, input, world). Later stages extend the
+ECS, Graphics, Physics, Input, World, and Audio. Later stages extend the
 composition cleanly.
 
 ## Frame / fixed loop
@@ -150,12 +153,15 @@ safe.
 1. Stop the frame loop
 2. Graphics destroys GPU resources before backend/context shutdown
 3. Physics destroys simulation resources before shutdown
-4. Resources stop accepting requests; pending work is cancelled/resolved per documented policy
-5. Stop accepting new task submissions; cancel pending tasks; let running tasks finish (`wait=True`)
-6. Drain/discard main-thread finalizers
-7. Detach Modules (reverse attach order)
-8. ECS cleared
-9. Shut down shared services (logging, etc.)
+4. Input destroys input device resources before shutdown
+5. World destroys world-owned runtime resources before shutdown
+6. Audio destroys audio resources before shutdown
+7. Resources stop accepting requests; pending work is cancelled/resolved per documented policy
+8. Stop accepting new task submissions; cancel pending tasks; let running tasks finish (`wait=True`)
+9. Drain/discard main-thread finalizers
+10. Detach Modules (reverse attach order)
+11. ECS cleared
+12. Shut down shared services (logging, etc.)
 
 ## What is deliberately not implemented yet
 
@@ -168,7 +174,5 @@ belong to NC-3 through NC-4. Resources/VFS and ECS are implemented in NC-2.
 - NC-2 — Data Foundation: Resources/VFS + ECS (implemented)
 - NC-3 — Graphics Core: 2D + 3D + batching + rendering extension API (implemented)
 - NC-4A — Physics Core: rigid bodies, colliders, queries, ECS sync (implemented)
-- NC-4B — Input
-- NC-4C — World
-- NC-4D — Audio
+- NC-4B — Remaining Essential Core Services: Input + Async + World + Audio (implemented)
 - NC-5 — Optimize + Validate + Freeze

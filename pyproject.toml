@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pymordial-engine"
-version = "1.0.0-nc4a"
-description = "PyMordial Engine Core (NC-1 + NC-2 + NC-3 + NC-4A): runtime, modules, shared services, tasks, resources/VFS, ECS, Graphics Core, and Physics Core"
+version = "1.0.0-nc4b"
+description = "PyMordial Engine Core (NC-1 + NC-2 + NC-3 + NC-4A + NC-4B): runtime, modules, shared services, tasks, resources/VFS, ECS, Graphics Core, Physics Core, Input, Async, World, and Audio"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -24,6 +24,7 @@ classifiers = [
 dependencies = [
     "numpy>=2.0.0",
     "rapier3d>=0.36.0",
+    "pygame-ce>=2.5.0",
 ]
 
 [project.optional-dependencies]

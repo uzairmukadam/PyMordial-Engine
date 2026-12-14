@@ -19,11 +19,14 @@ from engine.runtime.loop import EngineLoop
 from engine.resources.manager import ResourceManager
 from engine.resources.vfs import VFS
 from engine.resources.format_loaders import register_builtin_loaders
-from engine.ecs.world import World
+from engine.ecs.world import World as EcsWorld
 from engine.graphics.graphics import Graphics
 from engine.graphics.resource_integration import bind_gpu_finalization
+from engine.input.input import Input
 from engine.physics.physics import Physics
 from engine.physics.ecs_sync import PhysicsSync
+from engine.world.world import World
+from engine.audio.audio import Audio
 
 
 class AppConfig:
@@ -75,11 +78,14 @@ class Application:
         self.modules = ModuleHost()
         self.loop = EngineLoop(self)
         self.resources = ResourceManager(vfs=VFS(), tasks=self.tasks)
-        self.ecs = World()
+        self.ecs = EcsWorld()
+        self.world = World()
         self.graphics: Optional[Graphics] = None
         self._gpu_cache = None
         self.physics: Optional[Physics] = None
         self.physics_sync: Optional[PhysicsSync] = None
+        self.input: Optional[Input] = None
+        self.audio: Optional[Audio] = None
 
         # Register NC-1 core configuration variables.
         self.config_registry.register(CVar("engine.fixed_hz", self.config.fixed_hz, "Fixed simulation frequency in Hz"))
@@ -133,7 +139,31 @@ class Application:
         self.physics = Physics()
         self.physics.start()
         self.physics_sync = PhysicsSync(self.physics.device)
+        self.world.bind_physics(self.physics)
         return self.physics
+
+    def start_input(self) -> Input:
+        """Initialize the input device (optional; lazy)."""
+        if self.input is not None:
+            return self.input
+        self.input = Input()
+        self.input.start()
+        return self.input
+
+    def start_world(self) -> World:
+        """Initialize and activate the world (optional; lazy)."""
+        if self.world.is_active:
+            return self.world
+        self.world.activate()
+        return self.world
+
+    def start_audio(self) -> Audio:
+        """Initialize the audio device (optional; lazy)."""
+        if self.audio is not None:
+            return self.audio
+        self.audio = Audio()
+        self.audio.start()
+        return self.audio
 
     def start(self) -> None:
         """Initialize shared services and attach all registered modules."""
@@ -177,6 +207,16 @@ class Application:
         if self.physics is not None:
             self.physics.shutdown()
             self.physics = None
+        # Input destroys input device resources before shutdown.
+        if self.input is not None:
+            self.input.shutdown()
+            self.input = None
+        # World destroys world-owned runtime resources before shutdown.
+        self.world.shutdown()
+        # Audio destroys audio resources before shutdown.
+        if self.audio is not None:
+            self.audio.shutdown()
+            self.audio = None
         # Resources stop accepting requests before Tasks shut down.
         self.resources.shutdown()
         self.tasks.shutdown(wait=True)

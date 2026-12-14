@@ -14,6 +14,10 @@ import time
 import numpy as np
 
 import engine
+from engine.audio import Audio, Sound
+from engine.input import Input
+from engine.tasks.system import TaskSystem
+from engine.world import World
 
 
 def _timer() -> float:
@@ -162,6 +166,10 @@ def test_benchmarks(tmp_path):
     bench_physics_step_at_scale()
     bench_physics_body_creation_at_scale()
     bench_physics_raycast_at_scale()
+    bench_input_frame_processing()
+    bench_async_submit_completion()
+    bench_world_create_destroy()
+    bench_audio_create_destroy()
 
 
 def bench_physics_step():
@@ -398,3 +406,89 @@ def bench_graphics_culling():
     elapsed = _timer() - start
     print(f"[graphics] cull {n} AABBs: {elapsed*1000:.3f} ms, visible={int(np.count_nonzero(mask))}")
     g.shutdown()
+
+
+def bench_input_frame_processing():
+    import pygame
+    import engine
+    from engine.input import Input
+
+    inp = Input()
+    inp.start()
+    try:
+        n = 10_000
+        start = _timer()
+        for _ in range(n):
+            inp.begin_frame()
+            inp.process_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE))
+            inp.process_event(pygame.event.Event(pygame.KEYUP, key=pygame.K_SPACE))
+            inp.process_event(pygame.event.Event(pygame.MOUSEMOTION, pos=(100, 100), rel=(1, 1)))
+            inp.process_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1))
+            inp.process_event(pygame.event.Event(pygame.MOUSEBUTTONUP, button=1))
+            inp.end_frame()
+        elapsed = _timer() - start
+        print(f"[input] process {n} frames x5 events: {elapsed*1000:.3f} ms")
+    finally:
+        inp.shutdown()
+
+
+def bench_async_submit_completion():
+    import engine
+    from engine.tasks.system import TaskSystem
+
+    ts = TaskSystem()
+    ts.start()
+    try:
+        n = 10_000
+        start = _timer()
+        handles = [ts.submit(lambda i=i: i * i) for i in range(n)]
+        for h in handles:
+            h.wait(timeout=5)
+        elapsed = _timer() - start
+        print(f"[async] submit+complete {n} tasks: {elapsed*1000:.3f} ms")
+    finally:
+        ts.shutdown(wait=True)
+
+
+def bench_world_create_destroy():
+    import engine
+    from engine.world import World as GameWorld
+
+    n = 10_000
+    start = _timer()
+    for _ in range(n):
+        w = GameWorld()
+        w.activate()
+        for _ in range(10):
+            e = w.create_entity()
+            w.ecs.add_transform(e)
+            w.ecs.set_trs(e, (0.0, 0.0, 0.0), (0, 0, 0, 1), (1.0, 1.0, 1.0))
+        w.shutdown()
+    elapsed = _timer() - start
+    print(f"[world] create/destroy {n} worlds x10 entities: {elapsed*1000:.3f} ms")
+
+
+def bench_audio_create_destroy():
+    import engine
+    from engine.audio import Audio, Sound
+    import numpy as np
+
+    sample_rate = 44100
+    duration = 0.1
+    t = np.linspace(0, duration, int(sample_rate * duration), False)
+    wave = np.sin(440 * 2 * np.pi * t)
+    wave_stereo = np.column_stack([wave, wave]).astype(np.int16)
+
+    audio = Audio()
+    audio.start()
+    try:
+        n = 1_000
+        start = _timer()
+        for _ in range(n):
+            sound = Sound(source=wave_stereo, format="wav")
+            audio.load_sound(sound)
+            audio.unload_sound(sound)
+        elapsed = _timer() - start
+        print(f"[audio] load/unload {n} sounds: {elapsed*1000:.3f} ms")
+    finally:
+        audio.shutdown()
