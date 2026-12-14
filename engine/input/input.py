@@ -1,7 +1,7 @@
 """High-level Input API (NC-4B).
 
 Input owns per-frame input state and integrates with the NC-1 fixed-step
-Runtime. It wraps an InputDevice (pygame backend by default) and exposes
+Runtime. It wraps an InputDevice and exposes
 backend-neutral key/button identifiers.
 
 Application owns Input and wires it into the frame loop. Input is optional and
@@ -22,6 +22,7 @@ from engine.input.types import (
     MouseState,
     KeyboardState,
 )
+from engine.runtime.composition import create_default_device
 
 
 class Input:
@@ -35,9 +36,7 @@ class Input:
         if device is not None and not isinstance(device, InputDevice):
             raise TypeError("Input device must implement InputDevice")
         if device is None:
-            from providers.input.composition import create_default_input_device
-
-            device = create_default_input_device()
+            device = create_default_device("input")
         self._device: InputDevice = device
         self._started = False
 

@@ -25,6 +25,8 @@ dependencies = [
     "numpy>=2.0.0",
     "rapier3d>=0.36.0",
     "pygame-ce>=2.5.0",
+    "moderngl>=5.10.0",
+    "zstandard>=0.22.0",
 ]
 
 [project.optional-dependencies]
@@ -34,7 +36,7 @@ dev = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["engine*", "providers*"]
+include = ["engine*", "providers*", "pymordial*"]
 
 [tool.setuptools.package-data]
 "engine" = ["py.typed"]

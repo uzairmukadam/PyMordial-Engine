@@ -228,10 +228,15 @@ device contracts and do not add provider dependencies to Core modules.
 - `providers/physics/reference/` implements the pure-Python `PhysicsDevice`
 - `providers/graphics/opengl/` implements `GraphicsDevice`
 
-Small explicit composition modules under `providers/*/composition.py` resolve
-the standard implementations when ordinary `start_*()` or default subsystem
-construction is used. Core does not scan, rank, discover, or hot-swap providers.
-Advanced callers may continue supplying a device explicitly.
+The standard distribution bootstrap is [providers/bootstrap.py](/d:/Projects/PyMordial-Engine/providers/bootstrap.py).
+It registers explicit initialization-time device factories. Core never imports
+`providers.*`; providers depend on `engine.*` contracts. Advanced callers may
+continue supplying a device explicitly.
+
+The [pymordial package](/d:/Projects/PyMordial-Engine/pymordial/__init__.py) installs
+the standard provider bundle and re-exports the Core API. Importing `engine`
+directly remains provider-independent and may require explicit Device injection
+until the standard bootstrap is installed.
 
 ## Core Invariants
 

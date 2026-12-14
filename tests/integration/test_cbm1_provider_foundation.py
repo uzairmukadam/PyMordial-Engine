@@ -1,4 +1,6 @@
 import pytest
+import subprocess
+import sys
 
 import engine
 from engine.audio.device import AudioDevice
@@ -163,3 +165,42 @@ def test_invalid_injected_devices_fail_explicitly():
         engine.Audio(device=object())
     with pytest.raises(TypeError):
         engine.Graphics(device=object())
+
+
+def test_importing_core_does_not_load_provider_packages():
+    code = (
+        "import sys\n"
+        "import engine\n"
+        "import engine.physics\n"
+        "import engine.input\n"
+        "import engine.audio\n"
+        "import engine.graphics\n"
+        "assert not any(name.startswith('providers.') for name in sys.modules)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_unconfigured_core_subsystems_fail_explicitly():
+    from engine.runtime.composition import clear_default_device_factories
+
+    clear_default_device_factories()
+    try:
+        app = engine.Application(engine.AppConfig(name="cbm3"))
+        with pytest.raises(RuntimeError, match="No default provider"):
+            app.start_input()
+        with pytest.raises(RuntimeError, match="No default provider"):
+            app.start_audio()
+        with pytest.raises(RuntimeError, match="No default provider"):
+            app.start_physics()
+        with pytest.raises(RuntimeError, match="No default provider"):
+            app.start_graphics(headless=True)
+    finally:
+        from providers.bootstrap import install_standard_providers
+
+        install_standard_providers()

@@ -18,9 +18,9 @@ engine/
         audio.py             # Audio: high-level service
         device.py            # AudioDevice contract (internal surface)
         types.py             # Backend-neutral audio concepts
-        backend/
-            __init__.py
-            pygame.py        # Pygame mixer backend (private objects)
+providers/
+    audio/
+        pygame/device.py     # Pygame mixer provider (private objects)
 tests/
     audio/
 ```

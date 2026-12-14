@@ -1,7 +1,8 @@
 """High-level Graphics API (NC-3).
 
 Graphics owns GPU resource lifetime and provides the frame rendering surface.
-It wraps a GraphicsDevice (OpenGL backend) and exposes backend-neutral handles.
+It wraps a GraphicsDevice supplied explicitly or by outer composition and exposes
+backend-neutral handles.
 
 Resources (CPU) must not import Graphics. Graphics imports CPU resource
 datatypes (CpuMesh, CpuTexture) only for GPU conversion.
@@ -35,6 +36,7 @@ from engine.resources.mesh import CpuMesh
 from engine.resources.texture import CpuTexture
 from engine.resources.vfs import VFS
 from engine.tasks.system import TaskSystem
+from engine.runtime.composition import create_default_device
 
 
 class Graphics:
@@ -54,9 +56,12 @@ class Graphics:
         if device is not None and not isinstance(device, GraphicsDevice):
             raise TypeError("Graphics device must implement GraphicsDevice")
         if device is None:
-            from providers.graphics.composition import create_default_graphics_device
-
-            device = create_default_graphics_device(width=width, height=height, headless=headless)
+            device = create_default_device(
+                "graphics",
+                width=width,
+                height=height,
+                headless=headless,
+            )
         self._device: GraphicsDevice = device
         self._width = width
         self._height = height

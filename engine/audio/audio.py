@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Optional
 
 from engine.audio.device import AudioDevice
+from engine.runtime.composition import create_default_device
 
 
 class Audio:
@@ -24,9 +25,7 @@ class Audio:
         if device is not None and not isinstance(device, AudioDevice):
             raise TypeError("Audio device must implement AudioDevice")
         if device is None:
-            from providers.audio.composition import create_default_audio_device
-
-            device = create_default_audio_device()
+            device = create_default_device("audio")
         self._device: AudioDevice = device
         self._started = False
 

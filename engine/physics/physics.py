@@ -7,7 +7,8 @@ only as a reference/test implementation and is never selected silently when
 Rapier is available.
 
 Resources/ECS must not import Physics. Application owns both and wires physics
-into the fixed-step lifecycle.
+into the fixed-step lifecycle. Concrete implementations are supplied by outer
+composition or explicit PhysicsDevice injection.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from engine.physics.types import (
     RayHit,
     SensorEvent,
 )
+from engine.runtime.composition import create_default_device
 
 
 class Physics:
@@ -43,15 +45,10 @@ class Physics:
                 raise TypeError("Physics device must implement PhysicsDevice")
             self._device: PhysicsDevice = device
         else:
-            from providers.physics.composition import (
-                create_default_physics_device,
-                create_reference_physics_device,
-            )
-
             self._device = (
-                create_default_physics_device()
+                create_default_device("physics")
                 if use_rapier
-                else create_reference_physics_device()
+                else create_default_device("physics", reference=True)
             )
         self._started = False
 

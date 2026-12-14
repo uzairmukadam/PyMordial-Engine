@@ -44,10 +44,10 @@ engine/
         shaders.py           # ShaderSource + ShaderCompiler (includes, namespaces)
         loaders.py           # CPU->GPU loader finalizers
         resource_integration.py  # GpuResourceCache + bind_gpu_finalization
-        backend/
-            __init__.py
-            opengl.py        # OpenGL/ModernGL backend (private objects)
         shaders/             # Minimal Core shaders only
+providers/
+    graphics/
+        opengl/device.py     # OpenGL/ModernGL provider (private objects)
 tests/
     graphics/
     integration/
@@ -126,7 +126,7 @@ graphics concepts, not renamed OpenGL calls:
 
 ## OpenGL backend
 
-ModernGL/OpenGL objects remain private to `engine.graphics.backend.opengl`.
+ModernGL/OpenGL objects remain private to `providers.graphics.opengl.device`.
 Higher layers hold a `GraphicsDevice` and opaque handles only.
 
 Robust backend shutdown releases all GPU resources before context release.

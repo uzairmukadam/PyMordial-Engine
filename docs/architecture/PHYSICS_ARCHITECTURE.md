@@ -32,10 +32,10 @@ engine/
         handles.py           # Opaque resource handles (Body, Collider)
         types.py             # Backend-neutral enums/types
         ecs_sync.py          # ECS <-> Physics batch transform synchronization
-        backend/
-            __init__.py
-            rapier.py        # Rapier3D production backend (default)
-            pure.py          # Pure-Python reference/test backend
+providers/
+    physics/
+        rapier/device.py     # Rapier3D production provider
+        reference/device.py  # Pure-Python reference/test provider
 tests/
     physics/
     benchmarks/

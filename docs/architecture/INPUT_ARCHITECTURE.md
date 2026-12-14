@@ -17,9 +17,9 @@ engine/
         input.py             # Input: high-level service
         device.py            # InputDevice contract (internal surface)
         types.py             # Backend-neutral input concepts
-        backend/
-            __init__.py
-            pygame.py        # Pygame input backend (private objects)
+providers/
+    input/
+        pygame/device.py     # Pygame input provider (private objects)
 tests/
     input/
 ```
