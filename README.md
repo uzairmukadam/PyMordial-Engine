@@ -77,6 +77,22 @@ through the existing `Device` contracts.
 - GameWorld lifecycle sharing the authoritative Application ECS
 - Module manifests, dependency resolution and lifecycle hosting
 
+## First-party gameplay modules
+
+Wave 1 provides two optional workspace packages:
+
+- `pymordial-module-gameplay` — semantic input actions/control schemes,
+  CharacterMotor, PlayerController and CameraRig
+- `pymordial-module-level` — bounded level lifecycle, spawn points, ownership
+  cleanup and staged async preparation
+
+```bash
+uv sync --all-packages
+uv run python -c "import pymordial_gameplay, pymordial_level"
+```
+
+Permanent module documentation is under [docs/modules/](docs/modules/).
+
 ## Repository layout
 
 ```text

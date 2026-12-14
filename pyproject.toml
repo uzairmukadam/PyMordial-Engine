@@ -13,6 +13,8 @@ dev = [
 members = [
     "packages/core",
     "packages/pymordial",
+    "packages/modules/gameplay",
+    "packages/modules/level",
     "packages/providers/physics-rapier",
     "packages/providers/physics-reference",
     "packages/providers/input-pygame",

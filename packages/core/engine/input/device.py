@@ -10,6 +10,9 @@ from __future__ import annotations
 from typing import Optional
 
 from engine.input.types import (
+    GamepadAxis,
+    GamepadButton,
+    GamepadDeviceInfo,
     InputDevice,
     Key,
     KeyEvent,
@@ -101,6 +104,23 @@ class InputDevice:
 
     def mouse_scroll(self) -> tuple[float, float]:
         """Return the mouse scroll delta (x, y) this frame."""
+        raise NotImplementedError
+
+    # ------------------------------------------------------------------ gamepads
+    def gamepad_devices(self) -> tuple[GamepadDeviceInfo, ...]:
+        """Return currently connected backend-neutral gamepad identities."""
+        return ()
+
+    def gamepad_button_down(self, device_id: int, button: GamepadButton) -> bool:
+        raise NotImplementedError
+
+    def gamepad_button_pressed(self, device_id: int, button: GamepadButton) -> bool:
+        raise NotImplementedError
+
+    def gamepad_button_released(self, device_id: int, button: GamepadButton) -> bool:
+        raise NotImplementedError
+
+    def gamepad_axis(self, device_id: int, axis: GamepadAxis) -> float:
         raise NotImplementedError
 
     # ------------------------------------------------------------------ snapshot

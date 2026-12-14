@@ -14,6 +14,9 @@ from typing import Optional
 
 from engine.input.device import InputDevice
 from engine.input.types import (
+    GamepadAxis,
+    GamepadButton,
+    GamepadDeviceInfo,
     InputState,
     Key,
     KeyState,
@@ -110,6 +113,21 @@ class Input:
     def mouse_scroll(self) -> tuple[float, float]:
         """Return the mouse scroll delta (x, y) this frame."""
         return self._device.mouse_scroll()
+
+    def gamepad_devices(self) -> tuple[GamepadDeviceInfo, ...]:
+        return self._device.gamepad_devices()
+
+    def gamepad_button_down(self, device_id: int, button: GamepadButton) -> bool:
+        return self._device.gamepad_button_down(device_id, button)
+
+    def gamepad_button_pressed(self, device_id: int, button: GamepadButton) -> bool:
+        return self._device.gamepad_button_pressed(device_id, button)
+
+    def gamepad_button_released(self, device_id: int, button: GamepadButton) -> bool:
+        return self._device.gamepad_button_released(device_id, button)
+
+    def gamepad_axis(self, device_id: int, axis: GamepadAxis) -> float:
+        return self._device.gamepad_axis(device_id, axis)
 
     def snapshot(self) -> InputState:
         """Return a complete input snapshot for the current frame."""

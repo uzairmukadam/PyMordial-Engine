@@ -151,6 +151,58 @@ class InputDevice(IntEnum):
 
     KEYBOARD = 1
     MOUSE = 2
+    GAMEPAD = 3
+
+
+class GamepadButton(IntEnum):
+    """Backend-neutral physical gamepad button identifiers."""
+
+    SOUTH = 1
+    EAST = 2
+    WEST = 3
+    NORTH = 4
+    LEFT_BUMPER = 5
+    RIGHT_BUMPER = 6
+    LEFT_STICK = 7
+    RIGHT_STICK = 8
+    START = 9
+    SELECT = 10
+    DPAD_UP = 11
+    DPAD_DOWN = 12
+    DPAD_LEFT = 13
+    DPAD_RIGHT = 14
+
+
+class GamepadAxis(IntEnum):
+    """Backend-neutral gamepad axis identifiers."""
+
+    LEFT_X = 1
+    LEFT_Y = 2
+    RIGHT_X = 3
+    RIGHT_Y = 4
+    LEFT_TRIGGER = 5
+    RIGHT_TRIGGER = 6
+
+
+@dataclass(frozen=True, slots=True)
+class GamepadDeviceInfo:
+    """Stable provider-neutral identity for a connected gamepad."""
+
+    device_id: int
+    name: str = ""
+
+
+@dataclass(slots=True)
+class GamepadState:
+    """Per-gamepad state for the current frame."""
+
+    device_id: int
+    name: str = ""
+    connected: bool = True
+    buttons: dict[GamepadButton, bool] = field(default_factory=dict)
+    pressed: set[GamepadButton] = field(default_factory=set)
+    released: set[GamepadButton] = field(default_factory=set)
+    axes: dict[GamepadAxis, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,6 +285,7 @@ class InputState:
 
     keyboard: KeyboardState = field(default_factory=KeyboardState)
     mouse: MouseState = field(default_factory=MouseState)
+    gamepads: dict[int, GamepadState] = field(default_factory=dict)
 
 
 __all__ = [
@@ -247,5 +300,10 @@ __all__ = [
     "MouseButtonState",
     "MouseState",
     "KeyboardState",
+    "InputDevice",
+    "GamepadButton",
+    "GamepadAxis",
+    "GamepadDeviceInfo",
+    "GamepadState",
     "InputState",
 ]

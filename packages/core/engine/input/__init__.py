@@ -11,6 +11,10 @@ when needed.
 from engine.input.device import InputDevice, InputDeviceError
 from engine.input.input import Input
 from engine.input.types import (
+    GamepadAxis,
+    GamepadButton,
+    GamepadDeviceInfo,
+    GamepadState,
     InputState,
     Key,
     KeyEvent,
@@ -43,4 +47,8 @@ __all__ = [
     "MouseState",
     "MouseWheelEvent",
     "KeyboardState",
+    "GamepadAxis",
+    "GamepadButton",
+    "GamepadDeviceInfo",
+    "GamepadState",
 ]

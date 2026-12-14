@@ -10,6 +10,8 @@ resolution-markers = [
 members = [
     "pymordial",
     "pymordial-core",
+    "pymordial-module-gameplay",
+    "pymordial-module-level",
     "pymordial-provider-audio-pygame",
     "pymordial-provider-graphics-opengl",
     "pymordial-provider-input-pygame",
@@ -415,6 +417,33 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.0.0" },
     { name = "zstandard", specifier = ">=0.22.0" },
 ]
+
+[[package]]
+name = "pymordial-module-gameplay"
+version = "1.0.0"
+source = { editable = "packages/modules/gameplay" }
+dependencies = [
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "pymordial-core" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=2.0.0" },
+    { name = "pymordial-core", editable = "packages/core" },
+]
+
+[[package]]
+name = "pymordial-module-level"
+version = "1.0.0"
+source = { editable = "packages/modules/level" }
+dependencies = [
+    { name = "pymordial-core" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "pymordial-core", editable = "packages/core" }]
 
 [[package]]
 name = "pymordial-provider-audio-pygame"

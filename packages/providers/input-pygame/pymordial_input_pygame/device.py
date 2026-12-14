@@ -13,6 +13,10 @@ import pygame
 
 from engine.input.device import InputDevice, InputDeviceError
 from engine.input.types import (
+    GamepadAxis,
+    GamepadButton,
+    GamepadDeviceInfo,
+    GamepadState,
     Key,
     KeyEvent,
     MouseButton,
@@ -139,6 +143,28 @@ _PYGAME_TO_MOUSE_BUTTON = {
     pygame.BUTTON_X2: MouseButton.X2,
 }
 
+_PYGAME_TO_GAMEPAD_BUTTON = {
+    0: GamepadButton.SOUTH,
+    1: GamepadButton.EAST,
+    2: GamepadButton.WEST,
+    3: GamepadButton.NORTH,
+    4: GamepadButton.LEFT_BUMPER,
+    5: GamepadButton.RIGHT_BUMPER,
+    6: GamepadButton.SELECT,
+    7: GamepadButton.START,
+    8: GamepadButton.LEFT_STICK,
+    9: GamepadButton.RIGHT_STICK,
+}
+
+_PYGAME_TO_GAMEPAD_AXIS = {
+    0: GamepadAxis.LEFT_X,
+    1: GamepadAxis.LEFT_Y,
+    2: GamepadAxis.RIGHT_X,
+    3: GamepadAxis.RIGHT_Y,
+    4: GamepadAxis.LEFT_TRIGGER,
+    5: GamepadAxis.RIGHT_TRIGGER,
+}
+
 
 class PygameInputDevice(InputDevice):
     """Pygame-based input device."""
@@ -157,6 +183,11 @@ class PygameInputDevice(InputDevice):
         "_mouse_dy",
         "_mouse_scroll_x",
         "_mouse_scroll_y",
+        "_gamepads",
+        "_gamepad_buttons_down",
+        "_gamepad_buttons_pressed",
+        "_gamepad_buttons_released",
+        "_gamepad_axes",
     )
 
     def __init__(self) -> None:
@@ -173,6 +204,11 @@ class PygameInputDevice(InputDevice):
         self._mouse_dy = 0.0
         self._mouse_scroll_x = 0.0
         self._mouse_scroll_y = 0.0
+        self._gamepads: dict[int, object] = {}
+        self._gamepad_buttons_down: dict[int, set[GamepadButton]] = {}
+        self._gamepad_buttons_pressed: dict[int, set[GamepadButton]] = {}
+        self._gamepad_buttons_released: dict[int, set[GamepadButton]] = {}
+        self._gamepad_axes: dict[int, dict[GamepadAxis, float]] = {}
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -180,8 +216,18 @@ class PygameInputDevice(InputDevice):
             return
         try:
             pygame.display.init()
+            pygame.joystick.init()
         except Exception as exc:
             raise InputDeviceError(f"Failed to initialize input backend: {exc}") from exc
+        for index in range(pygame.joystick.get_count()):
+            joystick = pygame.joystick.Joystick(index)
+            joystick.init()
+            device_id = joystick.get_instance_id()
+            self._gamepads[device_id] = joystick
+            self._gamepad_buttons_down.setdefault(device_id, set())
+            self._gamepad_buttons_pressed.setdefault(device_id, set())
+            self._gamepad_buttons_released.setdefault(device_id, set())
+            self._gamepad_axes.setdefault(device_id, {})
         self._started = True
 
     def shutdown(self) -> None:
@@ -199,6 +245,11 @@ class PygameInputDevice(InputDevice):
         self._mouse_dy = 0.0
         self._mouse_scroll_x = 0.0
         self._mouse_scroll_y = 0.0
+        self._gamepads.clear()
+        self._gamepad_buttons_down.clear()
+        self._gamepad_buttons_pressed.clear()
+        self._gamepad_buttons_released.clear()
+        self._gamepad_axes.clear()
         self._started = False
 
     # ------------------------------------------------------------------ frame
@@ -211,6 +262,10 @@ class PygameInputDevice(InputDevice):
         self._mouse_dy = 0.0
         self._mouse_scroll_x = 0.0
         self._mouse_scroll_y = 0.0
+        for sets in self._gamepad_buttons_pressed.values():
+            sets.clear()
+        for sets in self._gamepad_buttons_released.values():
+            sets.clear()
 
     def poll_events(self) -> tuple[object, ...]:
         """Drain pygame's event queue for the Runtime's input frame."""
@@ -257,6 +312,62 @@ class PygameInputDevice(InputDevice):
         elif etype == pygame.MOUSEWHEEL:
             self._mouse_scroll_x += float(event.x)
             self._mouse_scroll_y += float(event.y)
+        elif etype == pygame.JOYDEVICEADDED:
+            joystick = pygame.joystick.Joystick(event.device_index)
+            joystick.init()
+            device_id = joystick.get_instance_id()
+            self._gamepads[device_id] = joystick
+            self._gamepad_buttons_down.setdefault(device_id, set())
+            self._gamepad_buttons_pressed.setdefault(device_id, set())
+            self._gamepad_buttons_released.setdefault(device_id, set())
+            self._gamepad_axes.setdefault(device_id, {})
+        elif etype == pygame.JOYDEVICEREMOVED:
+            device_id = getattr(event, "instance_id", getattr(event, "device_index", -1))
+            self._gamepads.pop(device_id, None)
+            self._gamepad_buttons_down.pop(device_id, None)
+            self._gamepad_buttons_pressed.pop(device_id, None)
+            self._gamepad_buttons_released.pop(device_id, None)
+            self._gamepad_axes.pop(device_id, None)
+        elif etype == pygame.JOYBUTTONDOWN:
+            device_id = event.instance_id
+            button = _PYGAME_TO_GAMEPAD_BUTTON.get(event.button)
+            if button is not None:
+                down = self._gamepad_buttons_down.setdefault(device_id, set())
+                pressed = self._gamepad_buttons_pressed.setdefault(device_id, set())
+                released = self._gamepad_buttons_released.setdefault(device_id, set())
+                down.add(button)
+                pressed.add(button)
+                released.discard(button)
+        elif etype == pygame.JOYBUTTONUP:
+            device_id = event.instance_id
+            button = _PYGAME_TO_GAMEPAD_BUTTON.get(event.button)
+            if button is not None:
+                down = self._gamepad_buttons_down.setdefault(device_id, set())
+                pressed = self._gamepad_buttons_pressed.setdefault(device_id, set())
+                released = self._gamepad_buttons_released.setdefault(device_id, set())
+                down.discard(button)
+                pressed.discard(button)
+                released.add(button)
+        elif etype == pygame.JOYAXISMOTION:
+            device_id = event.instance_id
+            axis = _PYGAME_TO_GAMEPAD_AXIS.get(event.axis)
+            if axis is not None:
+                self._gamepad_axes.setdefault(device_id, {})[axis] = float(event.value)
+        elif etype == pygame.JOYHATMOTION:
+            device_id = event.instance_id
+            down = self._gamepad_buttons_down.setdefault(device_id, set())
+            for button in (GamepadButton.DPAD_UP, GamepadButton.DPAD_DOWN,
+                           GamepadButton.DPAD_LEFT, GamepadButton.DPAD_RIGHT):
+                down.discard(button)
+            hx, hy = event.value
+            if hy > 0:
+                down.add(GamepadButton.DPAD_UP)
+            elif hy < 0:
+                down.add(GamepadButton.DPAD_DOWN)
+            if hx < 0:
+                down.add(GamepadButton.DPAD_LEFT)
+            elif hx > 0:
+                down.add(GamepadButton.DPAD_RIGHT)
 
     # ------------------------------------------------------------------ state queries
     def key_down(self, key: Key) -> bool:
@@ -286,9 +397,29 @@ class PygameInputDevice(InputDevice):
     def mouse_scroll(self) -> tuple[float, float]:
         return (self._mouse_scroll_x, self._mouse_scroll_y)
 
+    def gamepad_devices(self) -> tuple[GamepadDeviceInfo, ...]:
+        return tuple(
+            GamepadDeviceInfo(device_id=device_id, name=joystick.get_name())
+            for device_id, joystick in sorted(self._gamepads.items())
+        )
+
+    def gamepad_button_down(self, device_id: int, button: GamepadButton) -> bool:
+        return button in self._gamepad_buttons_down.get(device_id, ())
+
+    def gamepad_button_pressed(self, device_id: int, button: GamepadButton) -> bool:
+        return button in self._gamepad_buttons_pressed.get(device_id, ())
+
+    def gamepad_button_released(self, device_id: int, button: GamepadButton) -> bool:
+        return button in self._gamepad_buttons_released.get(device_id, ())
+
+    def gamepad_axis(self, device_id: int, axis: GamepadAxis) -> float:
+        return float(self._gamepad_axes.get(device_id, {}).get(axis, 0.0))
+
     # ------------------------------------------------------------------ snapshot
     def snapshot(self) -> "InputState":
-        from engine.input.types import InputState, KeyboardState, MouseState, KeyState, MouseButtonState
+        from engine.input.types import (
+            InputState, KeyboardState, MouseState, KeyState, MouseButtonState,
+        )
 
         keys = {
             key: KeyState(
@@ -323,6 +454,20 @@ class PygameInputDevice(InputDevice):
                 scroll_y=self._mouse_scroll_y,
                 buttons=buttons,
             ),
+            gamepads={
+                device_id: GamepadState(
+                    device_id=device_id,
+                    name=joystick.get_name(),
+                    buttons={
+                        button: button in self._gamepad_buttons_down.get(device_id, ())
+                        for button in GamepadButton
+                    },
+                    pressed=set(self._gamepad_buttons_pressed.get(device_id, set())),
+                    released=set(self._gamepad_buttons_released.get(device_id, set())),
+                    axes=dict(self._gamepad_axes.get(device_id, {})),
+                )
+                for device_id, joystick in self._gamepads.items()
+            },
         )
 
 
