@@ -15,6 +15,7 @@ class AlphaMode(str, Enum):
     OPAQUE = "opaque"
     CUTOUT = "cutout"
     BLEND = "blend"
+    ADDITIVE = "additive"
 
 
 @dataclass(slots=True)
@@ -33,6 +34,13 @@ class RendererMaterial:
     height_texture: str | None = None
     height_texture_handle: object | None = None
     height_scale: float = 0.08
+    # Transmission / refraction material policy (Renderer layer, not Core).
+    transmission: float = 0.0
+    ior: float = 1.5
+    thickness: float = 0.0
+    absorption_color: tuple[float, float, float] = (1.0, 1.0, 1.0)
+    absorption_distance: float = 1.0
+    ao: float = 1.0
 
     def __post_init__(self) -> None:
         if self.texture_keys is None:

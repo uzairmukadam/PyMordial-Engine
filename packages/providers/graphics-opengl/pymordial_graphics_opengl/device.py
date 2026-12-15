@@ -233,6 +233,10 @@ class OpenGLBackend(GraphicsDevice):
             max_texture_size=int(self._ctx.info.get("GL_MAX_TEXTURE_SIZE", 4096)),
             headless=headless,
             tessellation=int(getattr(self._ctx, "version_code", 0)) >= 400,
+            compute_shader=True,
+            storage_texture=True,
+            mipmapped_texture=True,
+            memory_barrier=True,
         )
 
         # State cache

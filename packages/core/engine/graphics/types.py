@@ -154,6 +154,10 @@ class GraphicsCapabilities:
     indirect_draw: bool
     max_texture_size: int
     headless: bool
+    compute_shader: bool = False
+    storage_texture: bool = False
+    mipmapped_texture: bool = False
+    memory_barrier: bool = False
     tessellation: bool = False
 
     def __post_init__(self) -> None:

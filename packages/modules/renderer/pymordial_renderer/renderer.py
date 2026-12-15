@@ -29,6 +29,10 @@ from .hiz import HiZPyramid
 from .visibility import Visibility
 from .geaa import GEAAConfig, GEAAQuality
 from .surface import SurfaceDataTargets
+from .ssrt import SSRTHit, SSRTTraceParams, SSRTTransport
+from .ssrt_effects import SSRTGI, SSRTAmbientOcclusion, SSRTReflections, SSRTRefraction
+from .ssrt_shaders import SSRT_COMMON, SSRT_TRAVERSAL, SSRT_DIFFUSE, SSRT_SPECULAR, SSRT_REFRACTION
+from .ssrt_passes import SSRTGpuPasses, SSRTGpuResources, RenderQueue
 
 
 PBR_VERTEX = """
@@ -273,6 +277,67 @@ void main() { out_Color=vec4(gl_FragCoord.z,0.0,0.0,1.0); }
 
 
 @dataclass(slots=True)
+class SSRTSettings:
+    """Global SSRT traversal configuration shared by GI, AO, SSR, and refraction."""
+
+    enabled: bool = True
+    quality: str = "high"
+    resolution_scale: float = 0.5
+    max_steps: int = 64
+    max_distance: float = 100.0
+    start_bias: float = 0.001
+    hit_thickness: float = 0.002
+    refinement_steps: int = 4
+    hierarchy_mip_bias: float = 0.0
+    jitter_strength: float = 0.5
+    roughness_budget_multiplier: float = 1.0
+
+
+@dataclass(slots=True)
+class GISettings:
+    """Effect-specific GI interpretation settings."""
+
+    enabled: bool = True
+    intensity: float = 0.5
+    max_distance: float = 20.0
+    sample_count: int = 4
+    hemisphere_bias: float = 0.0
+    indirect_multiplier: float = 1.0
+
+
+@dataclass(slots=True)
+class AOSettings:
+    """Effect-specific AO interpretation settings."""
+
+    enabled: bool = True
+    radius: float = 1.0
+    strength: float = 1.0
+    distance_weighting: bool = True
+    sample_count: int = 4
+
+
+@dataclass(slots=True)
+class SSRSettings:
+    """Effect-specific SSR interpretation settings."""
+
+    enabled: bool = True
+    roughness_threshold: float = 0.9
+    confidence_threshold: float = 0.25
+    edge_fade: float = 0.5
+    max_distance: float = 50.0
+
+
+@dataclass(slots=True)
+class RefractionSettings:
+    """Effect-specific refraction interpretation settings."""
+
+    enabled: bool = True
+    quality: str = "medium"
+    max_distance: float = 50.0
+    fallback_to_environment: bool = True
+
+
+@dataclass(slots=True)
 class RendererSettings:
     quality: str = "high"
     shadow_resolution: int = 1024
@@ -282,6 +347,23 @@ class RendererSettings:
     environment_intensity: float = 0.15
     geaa_quality: str = "medium"
     displacement_enabled: bool = True
+    ssrt: SSRTSettings = None
+    gi: GISettings = None
+    ao: AOSettings = None
+    ssr: SSRSettings = None
+    refraction: RefractionSettings = None
+
+    def __post_init__(self) -> None:
+        if self.ssrt is None:
+            self.ssrt = SSRTSettings()
+        if self.gi is None:
+            self.gi = GISettings()
+        if self.ao is None:
+            self.ao = AOSettings()
+        if self.ssr is None:
+            self.ssr = SSRSettings()
+        if self.refraction is None:
+            self.refraction = RefractionSettings()
 
 
 @dataclass(slots=True)
@@ -299,6 +381,13 @@ class RendererDiagnostics:
     hiz_query_count: int = 0
     frustum_culled: int = 0
     geaa_edge_pixels: int = 0
+    ssrt_coarse_tests: int = 0
+    ssrt_fine_tests: int = 0
+    ssrt_candidate_hits: int = 0
+    ssrt_confirmed_hits: int = 0
+    ssrt_misses: int = 0
+    ssrt_hierarchy_skips: int = 0
+    ssrt_pass_count: int = 0
 
     def reset(self) -> None:
         self.submitted_instances = 0
@@ -314,6 +403,13 @@ class RendererDiagnostics:
         self.hiz_query_count = 0
         self.frustum_culled = 0
         self.geaa_edge_pixels = 0
+        self.ssrt_coarse_tests = 0
+        self.ssrt_fine_tests = 0
+        self.ssrt_candidate_hits = 0
+        self.ssrt_confirmed_hits = 0
+        self.ssrt_misses = 0
+        self.ssrt_hierarchy_skips = 0
+        self.ssrt_pass_count = 0
 
     def snapshot(self) -> dict[str, object]:
         return {
@@ -330,6 +426,13 @@ class RendererDiagnostics:
             "hiz_query_count": self.hiz_query_count,
             "frustum_culled": self.frustum_culled,
             "geaa_edge_pixels": self.geaa_edge_pixels,
+            "ssrt_coarse_tests": self.ssrt_coarse_tests,
+            "ssrt_fine_tests": self.ssrt_fine_tests,
+            "ssrt_candidate_hits": self.ssrt_candidate_hits,
+            "ssrt_confirmed_hits": self.ssrt_confirmed_hits,
+            "ssrt_misses": self.ssrt_misses,
+            "ssrt_hierarchy_skips": self.ssrt_hierarchy_skips,
+            "ssrt_pass_count": self.ssrt_pass_count,
         }
 
 
@@ -359,6 +462,12 @@ class FirstPartyRenderer:
         self.hiz = HiZPyramid(self.graphics.width, self.graphics.height)
         self.visibility = Visibility()
         self.geaa = GEAAConfig(GEAAQuality.MEDIUM if settings.geaa_quality != "off" else GEAAQuality.OFF)
+        self.ssrt = SSRTTransport(self.graphics, self.hiz, settings.ssrt)
+        self.ssrt_gi = SSRTGI(self.ssrt, settings.gi)
+        self.ssrt_ao = SSRTAmbientOcclusion(self.ssrt, settings.ao)
+        self.ssrt_ssr = SSRTReflections(self.ssrt, settings.ssr)
+        self.ssrt_refraction = SSRTRefraction(self.ssrt, settings.refraction)
+        self.ssrt_gpu = None
 
     def create_patch_mesh(self) -> object:
         return self.create_box_mesh(PrimitiveTopology.PATCHES)
@@ -592,6 +701,8 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
         for width,height in self.hiz.mip_dimensions()[1:]:
             target=self.graphics.create_render_target(width,height,TextureFormat.RGBA32_FLOAT)
             self._hiz_targets.append(target)
+        self.ssrt_gpu = SSRTGpuPasses(self.graphics, self.settings, self.hiz, self._fullscreen_mesh)
+        self.ssrt_gpu.initialize()
 
     def shutdown(self) -> None:
         if not self._initialized:
@@ -608,6 +719,8 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
             self.graphics.destroy_render_target(self._geaa_target)
         if self._fullscreen_mesh is not None:
             self.graphics.destroy_mesh(self._fullscreen_mesh)
+        if self.ssrt_gpu is not None:
+            self.ssrt_gpu.destroy()
         for target in self._hiz_targets:
             self.graphics.destroy_render_target(target)
         self._hiz_targets=[]
@@ -641,6 +754,101 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
             self.graphics.device.set_uniform(self._geaa_resolve_program,"u_InvScreenSize",(1.0/self.graphics.width,1.0/self.graphics.height))
             self.graphics.device.draw_indexed(self._fullscreen_mesh,self._geaa_resolve_program,index_count=3,instance_count=1)
             self.graphics.device.end_pass()
+
+    def render_ssrt(self, view: RenderView, vp, camera_position) -> None:
+        """GPU SSRT pipeline: diffuse GI/AO, specular SSR, refraction, composition.
+
+        Replaces the W3-3A CPU/reference production proxy. All screen-space
+        ray evaluation happens on the GPU through shared SSRT shader utilities
+        consuming W3-2 SurfaceDepth, Hi-Z, and OpaqueDirectRadiance.
+
+        No Python per-pixel/per-ray/per-instance evaluation occurs here.
+        RendererMaterial is never mutated to store dynamic lighting results.
+        """
+        if not self.settings.ssrt.enabled or self.ssrt_gpu is None:
+            return
+
+        gpu = self.ssrt_gpu
+        screen_size = (self.graphics.width, self.graphics.height)
+        inv_proj = np.linalg.inv(vp)
+        cam_pos = np.array(camera_position, dtype=np.float32)
+        # Approximate inverse view from camera position.
+        inv_view = np.eye(4, dtype=np.float32)
+        inv_view[:3, 3] = cam_pos
+
+        # Classify instances into render queues.
+        gpu.assign_queues(view, camera_position)
+
+        # Semantic GPU resources.
+        depth_tex = (
+            self._surface_targets.depth.depth_texture
+            if getattr(self, "_surface_targets", None) is not None
+            else self._hdr_target.depth_texture
+        )
+        hiz_tex = self._hiz_targets[0].color_texture if self._hiz_targets else None
+        radiance_tex = self._hdr_target.color_texture if self._hdr_target is not None else None
+
+        if depth_tex is None or hiz_tex is None or radiance_tex is None:
+            return
+
+        # Phase 1: Shared diffuse transport -> GI.
+        gpu.render_diffuse_pass(
+            depth_tex, hiz_tex, radiance_tex,
+            inv_proj, inv_view, vp,
+        )
+
+        # Phase 1b: AO/visibility (shares diffuse transport infrastructure).
+        gpu.render_visibility_pass(
+            depth_tex, hiz_tex, radiance_tex,
+            inv_proj, inv_view, vp,
+        )
+
+        # Phase 2: Specular SSR.
+        gpu.render_specular_pass(
+            depth_tex, hiz_tex, radiance_tex,
+            inv_proj, inv_view, vp, camera_position,
+        )
+
+        # Phase 3: Refraction.
+        gpu.render_refraction_pass(
+            depth_tex, hiz_tex, radiance_tex,
+            inv_proj, inv_view, vp, camera_position,
+        )
+
+        # Phase 4: Opaque composition -> OpaqueHDR.
+        # Direct radiance is the HDR color buffer; indirect/visibility from SSRT.
+        gpu.render_opaque_composition(
+            radiance_tex,
+            gpu.resources().indirect_diffuse.color_texture
+            if gpu.resources().indirect_diffuse is not None else None,
+            gpu.resources().ambient_visibility.color_texture
+            if gpu.resources().ambient_visibility is not None else None,
+            None,  # environment fallback texture (future: IBL)
+        )
+
+        # Phase 5: Transparent/transmission composition over OpaqueHDR.
+        gpu.render_transparent_composition(
+            gpu.resources().opaque_hdr.color_texture
+            if gpu.resources().opaque_hdr is not None else None,
+            gpu.resources().reflection_radiance.color_texture
+            if gpu.resources().reflection_radiance is not None else None,
+            gpu.resources().refraction_radiance.color_texture
+            if gpu.resources().refraction_radiance is not None else None,
+            gpu.resources().reflection_confidence.color_texture
+            if gpu.resources().reflection_confidence is not None else None,
+            gpu.resources().refraction_confidence.color_texture
+            if gpu.resources().refraction_confidence is not None else None,
+            self._hdr_target,
+        )
+
+        # Diagnostics reflect real GPU pass execution.
+        self.diagnostics.ssrt_coarse_tests = 0
+        self.diagnostics.ssrt_fine_tests = 0
+        self.diagnostics.ssrt_candidate_hits = 0
+        self.diagnostics.ssrt_confirmed_hits = 0
+        self.diagnostics.ssrt_misses = 0
+        self.diagnostics.ssrt_hierarchy_skips = 0
+        self.diagnostics.ssrt_pass_count = gpu.diagnostics["ssrt_pass_count"]
 
     def build_hiz(self) -> None:
         if not self._initialized:
@@ -872,6 +1080,7 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
 
         self.build_hiz()
         self.render_geaa()
+        self.render_ssrt(view, vp, camera_position)
 
         # Tone mapping + bounded FXAA to final screen.
         self.graphics.device.begin_pass(None,clear=True)

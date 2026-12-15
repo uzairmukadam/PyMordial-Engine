@@ -8,7 +8,20 @@ from .displacement import DisplacementMode, DisplacementSettings, reference_pom_
 from .geaa import GEAAConfig, GEAAQuality, internal_edge
 from .materials import ShadingModel, AlphaMode, RendererMaterial, ShaderVariantKey, ShaderVariantCache
 from .shadows import ShadowSystem, ShadowDiagnostics
+from .ssrt import SSRTHit, SSRTTraceParams, SSRTTransport, jitter_for_pixel
+from .ssrt import depth_to_view_position, view_to_world_position, world_to_uv
+from .ssrt_effects import (
+    SSRTGI,
+    SSRTAmbientOcclusion,
+    SSRTReflections,
+    SSRTRefraction,
+    SSRTGIResult,
+    SSRTAOResult,
+    SSRTSSRResult,
+    SSRTRefractionResult,
+)
 from .renderer import FirstPartyRenderer, RendererSettings, RendererDiagnostics
+from .renderer import SSRTSettings, GISettings, AOSettings, SSRSettings, RefractionSettings
 from .animation import pose_to_skin_palette
 
 __all__ = [
@@ -19,6 +32,11 @@ __all__ = [
     "GEAAConfig", "GEAAQuality", "internal_edge",
     "ShadingModel", "AlphaMode", "RendererMaterial", "ShaderVariantKey", "ShaderVariantCache",
     "ShadowSystem", "ShadowDiagnostics",
+    "SSRTHit", "SSRTTraceParams", "SSRTTransport", "jitter_for_pixel",
+    "depth_to_view_position", "view_to_world_position", "world_to_uv",
+    "SSRTGI", "SSRTAmbientOcclusion", "SSRTReflections", "SSRTRefraction",
+    "SSRTGIResult", "SSRTAOResult", "SSRTSSRResult", "SSRTRefractionResult",
+    "SSRTSettings", "GISettings", "AOSettings", "SSRSettings", "RefractionSettings",
     "FirstPartyRenderer", "RendererSettings", "RendererDiagnostics",
     "pose_to_skin_palette",
 ]
