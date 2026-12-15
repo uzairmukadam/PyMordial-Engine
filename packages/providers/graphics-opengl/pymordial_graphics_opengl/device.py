@@ -1,4 +1,4 @@
-"""OpenGL/ModernGL backend for GraphicsDevice.
+﻿"""OpenGL/ModernGL backend for GraphicsDevice.
 
 ModernGL/OpenGL objects remain private to this module. Higher layers hold a
 GraphicsDevice and opaque handles only.
@@ -71,6 +71,8 @@ _SHADER_STAGE_TO_MGL = {
     ShaderStage.VERTEX: "vertex_shader",
     ShaderStage.FRAGMENT: "fragment_shader",
     ShaderStage.COMPUTE: "compute_shader",
+    ShaderStage.TESSELLATION_CONTROL: "tess_control_shader",
+    ShaderStage.TESSELLATION_EVALUATION: "tess_evaluation_shader",
 }
 
 _CULL_MODE_TO_MGL = {
@@ -94,6 +96,7 @@ _PRIMITIVE_TOPOLOGY_TO_MGL = {
     PrimitiveTopology.TRIANGLES: moderngl.TRIANGLES,
     PrimitiveTopology.LINES: moderngl.LINES,
     PrimitiveTopology.POINTS: moderngl.POINTS,
+    PrimitiveTopology.PATCHES: getattr(moderngl, "PATCHES", moderngl.POINTS),
 }
 
 _VERTEX_FORMAT_SIZE = {
@@ -229,6 +232,7 @@ class OpenGLBackend(GraphicsDevice):
             indirect_draw=False,
             max_texture_size=int(self._ctx.info.get("GL_MAX_TEXTURE_SIZE", 4096)),
             headless=headless,
+            tessellation=int(getattr(self._ctx, "version_code", 0)) >= 400,
         )
 
         # State cache
@@ -518,15 +522,17 @@ class OpenGLBackend(GraphicsDevice):
         every bound attribute to be an active program attribute.
         """
         vbo, ibo, vertex_count, index_count, topology, layout = mesh_entry
-        active = set(program._members) if hasattr(program, "_members") else set()
+        active = set(program._attribute_locations) if hasattr(program, "_attribute_locations") else set()
         attribute_names = [attr.name for attr in layout.attributes if attr.name in active]
+        mode = _PRIMITIVE_TOPOLOGY_TO_MGL.get(topology, moderngl.TRIANGLES)
         if not attribute_names:
-            return self._ctx.vertex_array(program, [], index_buffer=ibo)
+            return self._ctx.vertex_array(program, [], index_buffer=ibo, mode=mode)
         return self._ctx.simple_vertex_array(
             program,
             vbo,
             *attribute_names,
             index_buffer=ibo,
+            mode=mode,
         )
 
     def update_mesh_vertices(self, handle: MeshHandle, data: bytes, offset: int = 0) -> None:
@@ -695,7 +701,10 @@ class OpenGLBackend(GraphicsDevice):
         if prog is None:
             raise GraphicsDeviceError(f"Invalid or stale shader handle: {program}")
         if isinstance(value, np.ndarray) and value.ndim == 2:
-            value = value.astype(np.float32).reshape(-1)
+            value = np.ascontiguousarray(value.T, dtype=np.float32).reshape(-1)
+        members=getattr(prog,"_members",None)
+        if members is not None and name not in members:
+            return
         prog[name] = value
 
     def dispatch(
@@ -755,3 +764,5 @@ class OpenGLBackend(GraphicsDevice):
 
 
 __all__ = ["OpenGLBackend"]
+
+

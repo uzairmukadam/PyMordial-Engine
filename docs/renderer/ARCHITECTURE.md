@@ -20,3 +20,7 @@ Feature relationships use semantic resources through `RendererGraph`:
 `SceneDepth`, `SurfaceNormal`, `SurfaceBaseColor`, `SurfaceMaterial`,
 `SurfaceEmission`, `SurfaceObjectID`, `SceneRadiance`, `DirectRadiance`,
 `ShadowVisibility`, `FinalHDR`, and `FinalDisplay`.
+
+W3-2 adds `SurfaceDataTargets`, `HiZPyramid`, `Visibility`, displacement settings
+and GEAA edge classification. These resources remain provider-neutral and are
+consumed by semantic names through RenderGraph.

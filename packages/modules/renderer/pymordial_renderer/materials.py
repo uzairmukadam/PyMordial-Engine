@@ -29,6 +29,10 @@ class RendererMaterial:
     texture_keys: dict[str, str] = None
     shadow_flags: int = 1
     feature_mask: int = 0
+    displacement_mode: str = "none"
+    height_texture: str | None = None
+    height_texture_handle: object | None = None
+    height_scale: float = 0.08
 
     def __post_init__(self) -> None:
         if self.texture_keys is None:
@@ -42,6 +46,8 @@ class ShaderVariantKey:
     skinning: bool = False
     alpha_mode: AlphaMode = AlphaMode.OPAQUE
     pass_type: str = "surface"
+    displacement_mode: str = "none"
+    geaa: bool = False
 
 
 class ShaderVariantCache:

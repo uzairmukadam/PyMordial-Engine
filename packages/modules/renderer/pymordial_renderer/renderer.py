@@ -8,6 +8,7 @@ import numpy as np
 from engine import (
     ShaderStage,
     TextureFormat,
+    PrimitiveTopology,
     VertexFormat,
     VertexAttribute,
     VertexLayout,
@@ -24,6 +25,10 @@ from .materials import (
 from .scene import RenderScene, RenderView
 from .shadows import ShadowSystem
 from .graph import RendererGraph
+from .hiz import HiZPyramid
+from .visibility import Visibility
+from .geaa import GEAAConfig, GEAAQuality
+from .surface import SurfaceDataTargets
 
 
 PBR_VERTEX = """
@@ -73,6 +78,11 @@ uniform float u_SpotOuterCos;
 uniform mat4 u_ShadowMatrix;
 uniform sampler2D u_ShadowMap;
 uniform int u_ShadowEnabled;
+uniform sampler2D u_HeightTexture;
+uniform int u_POMEnabled;
+uniform int u_POMMode;
+uniform float u_POMHeightScale;
+uniform int u_POMSteps;
 
 const float PI = 3.141592653589793;
 float distributionGGX(vec3 n, vec3 h, float roughness) {
@@ -106,6 +116,29 @@ vec3 pbr(vec3 n, vec3 v, vec3 l, vec3 radiance, vec3 albedo, float metallic, flo
     float ndl=max(dot(n,l),0.0);
     return (kd*albedo/PI+spec)*radiance*ndl;
 }
+vec2 pomDisplace(vec2 uv, vec3 viewDir) {
+    if(u_POMEnabled!=1 || u_POMHeightScale<=0.0001) return uv;
+    vec2 viewXY=viewDir.xy/max(abs(viewDir.z),0.10);
+    vec2 delta=viewXY*u_POMHeightScale/max(u_POMSteps,1);
+    vec2 displaced=uv;
+    float rayH=1.0;
+    float stepH=1.0/max(u_POMSteps,1);
+    for(int i=0;i<64;i++) {
+        if(i>=u_POMSteps) break;
+        float h=texture(u_HeightTexture,displaced).r;
+        if(rayH<=h) break;
+        displaced-=delta;
+        rayH-=stepH;
+    }
+    if(u_POMMode==2) {
+        // Bounded prism/silhouette offset: expands the apparent boundary
+        // along the tangent-space view direction while retaining ordinary POM.
+        float edge=clamp(length(viewXY),0.0,1.0);
+        displaced+=viewXY*u_POMHeightScale*edge*0.25;
+    }
+    return displaced;
+}
+
 float shadowFactor(vec3 worldPosition, vec3 normal) {
     if(u_ShadowEnabled==0) return 1.0;
     vec4 lp=u_ShadowMatrix*vec4(worldPosition+normal*0.015,1.0);
@@ -119,6 +152,7 @@ float shadowFactor(vec3 worldPosition, vec3 normal) {
 void main() {
     vec3 n=normalize(v_Normal);
     vec3 v=normalize(u_CameraPosition-v_WorldPosition);
+    vec2 surfaceUV=pomDisplace(v_UV,v);
     vec3 albedo=u_BaseColor.rgb;
     vec3 result=vec3(0.025)*albedo;
     vec3 dl=normalize(-u_DirectionalDirection);
@@ -246,6 +280,8 @@ class RendererSettings:
     fxaa_enabled: bool = True
     fxaa_quality: int = 1
     environment_intensity: float = 0.15
+    geaa_quality: str = "medium"
+    displacement_enabled: bool = True
 
 
 @dataclass(slots=True)
@@ -258,6 +294,26 @@ class RendererDiagnostics:
     active_lights: int = 0
     shadow_allocations: int = 0
     frame_passes: int = 0
+    hiz_mip_count: int = 0
+    hiz_build_count: int = 0
+    hiz_query_count: int = 0
+    frustum_culled: int = 0
+    geaa_edge_pixels: int = 0
+
+    def reset(self) -> None:
+        self.submitted_instances = 0
+        self.visible_instances = 0
+        self.batches = 0
+        self.draw_submissions = 0
+        self.active_shader_variants = 0
+        self.active_lights = 0
+        self.shadow_allocations = 0
+        self.frame_passes = 0
+        self.hiz_mip_count = 0
+        self.hiz_build_count = 0
+        self.hiz_query_count = 0
+        self.frustum_culled = 0
+        self.geaa_edge_pixels = 0
 
     def snapshot(self) -> dict[str, object]:
         return {
@@ -269,6 +325,11 @@ class RendererDiagnostics:
             "active_lights": self.active_lights,
             "shadow_allocations": self.shadow_allocations,
             "frame_passes": self.frame_passes,
+            "hiz_mip_count": self.hiz_mip_count,
+            "hiz_build_count": self.hiz_build_count,
+            "hiz_query_count": self.hiz_query_count,
+            "frustum_culled": self.frustum_culled,
+            "geaa_edge_pixels": self.geaa_edge_pixels,
         }
 
 
@@ -287,11 +348,20 @@ class FirstPartyRenderer:
         self._programs: dict[object, object] = {}
         self._shadow_target = None
         self._hdr_target = None
+        self._surface_targets = None
         self._fullscreen_mesh = None
         self._post_program = None
         self._shadow_program = None
+        self._hiz_targets = []
+        self._height_texture = None
         self._initialized = False
         self._shadow_matrix = np.eye(4, dtype=np.float32)
+        self.hiz = HiZPyramid(self.graphics.width, self.graphics.height)
+        self.visibility = Visibility()
+        self.geaa = GEAAConfig(GEAAQuality.MEDIUM if settings.geaa_quality != "off" else GEAAQuality.OFF)
+
+    def create_patch_mesh(self) -> object:
+        return self.create_box_mesh(PrimitiveTopology.PATCHES)
 
     def register_entity(self, entity, mesh, material: RendererMaterial, *, skinned=False, skin_palette=None, cast_shadow=True) -> None:
         self.registrations[entity] = {
@@ -311,7 +381,7 @@ class FirstPartyRenderer:
     def clear_scene_lights(self) -> None:
         self.scene.lights.clear()
 
-    def create_box_mesh(self) -> object:
+    def create_box_mesh(self, topology: PrimitiveTopology = PrimitiveTopology.TRIANGLES) -> object:
         positions = []
         normals = []
         uvs = []
@@ -338,7 +408,7 @@ class FirstPartyRenderer:
             uvs=np.asarray(uvs,dtype=np.float32),
             indices=np.asarray(indices,dtype=np.uint32),
         )
-        return self.graphics.create_mesh_from_cpu(cpu)
+        return self.graphics.create_mesh_from_cpu(cpu, topology=topology)
 
     def _compile(self, name: str, vertex: str, fragment: str) -> object:
         vs=self.graphics.device.create_shader(ShaderStage.VERTEX,vertex,name=f"{name}.vert")
@@ -364,6 +434,125 @@ void main() {
     v_UV=p*0.5+0.5;
 }
 """, POST_FRAGMENT)
+        surface_vert=PBR_VERTEX
+        self._surface_normal_program=self._compile("renderer_surface_normal",surface_vert,"""#version 450 core
+in vec3 v_Normal; layout(location=0) out vec4 out_Normal; void main(){ out_Normal=vec4(normalize(v_Normal)*0.5+0.5,1); }""")
+        self._surface_base_program=self._compile("renderer_surface_base",surface_vert,"""#version 450 core
+in vec2 v_UV; uniform vec4 u_BaseColor; layout(location=0) out vec4 out_Base; void main(){ out_Base=u_BaseColor; }""")
+        self._surface_material_program=self._compile("renderer_surface_material",PBR_VERTEX,"""#version 450 core
+uniform float u_Metallic; uniform float u_Roughness; layout(location=0) out vec4 out_Material; void main(){ out_Material=vec4(u_Metallic,u_Roughness,1.0,1.0); }""")
+        self._surface_emission_program=self._compile("renderer_surface_emission",PBR_VERTEX,"""#version 450 core
+uniform vec3 u_Emissive; layout(location=0) out vec4 out_Emission; void main(){ out_Emission=vec4(u_Emissive,1); }""")
+        self._surface_identity_program=self._compile("renderer_surface_identity",PBR_VERTEX,"""#version 450 core
+uniform float u_Identity; layout(location=0) out vec4 out_Identity; void main(){ out_Identity=vec4(u_Identity,0,0,1); }""")
+        self._hiz_downsample_program=self._compile("renderer_hiz_downsample",
+            """
+#version 450 core
+out vec2 v_UV;
+void main() {
+    vec2 p=vec2(gl_VertexID==1 ? 3.0 : -1.0, gl_VertexID==2 ? 3.0 : -1.0);
+    gl_Position=vec4(p,0.0,1.0);
+    v_UV=p*0.5+0.5;
+}
+""",
+            """
+#version 450 core
+in vec2 v_UV;
+layout(location=0) out vec4 out_Depth;
+uniform sampler2D u_SourceDepth;
+uniform vec2 u_InvSourceSize;
+void main() {
+    vec2 o=u_InvSourceSize;
+    float d0=texture(u_SourceDepth,v_UV).r;
+    float d1=texture(u_SourceDepth,v_UV+vec2(o.x,0.0)).r;
+    float d2=texture(u_SourceDepth,v_UV+vec2(0.0,o.y)).r;
+    float d3=texture(u_SourceDepth,v_UV+o).r;
+    float conservative=min(min(d0,d1),min(d2,d3));
+    out_Depth=vec4(conservative,0.0,0.0,1.0);
+}
+""")
+        self._geaa_target=self.graphics.create_render_target(
+            self.graphics.width,
+            self.graphics.height,
+            TextureFormat.RGBA8_UNORM,
+        )
+        self._geaa_edge_program=self._compile("renderer_geaa_edge",
+            """
+#version 450 core
+out vec2 v_UV;
+void main() {
+    vec2 p=vec2(gl_VertexID==1 ? 3.0 : -1.0, gl_VertexID==2 ? 3.0 : -1.0);
+    gl_Position=vec4(p,0.0,1.0);
+    v_UV=p*0.5+0.5;
+}
+""",
+            """
+#version 450 core
+in vec2 v_UV;
+layout(location=0) out vec4 out_Mask;
+uniform sampler2D u_Depth;
+uniform sampler2D u_HiZ;
+uniform vec2 u_InvScreenSize;
+void main() {
+    float d=texture(u_Depth,v_UV).r;
+    float dc=texture(u_Depth,v_UV+vec2(u_InvScreenSize.x,0)).r;
+    float dn=texture(u_Depth,v_UV+vec2(0,u_InvScreenSize.y)).r;
+    float dl=texture(u_Depth,v_UV-vec2(u_InvScreenSize.x,0)).r;
+    float ds=texture(u_Depth,v_UV-vec2(0,u_InvScreenSize.y)).r;
+    float hz=texture(u_HiZ,v_UV).r;
+    float discontinuity=max(max(abs(d-dc),abs(d-dn)),max(abs(d-dl),abs(d-ds)));
+    float edge=step(0.002,discontinuity) * (1.0-step(hz+0.0001,d));
+    out_Mask=vec4(edge,edge,edge,1.0);
+}
+""")
+        self._geaa_resolve_program=self._compile("renderer_geaa_resolve",
+            """
+#version 450 core
+out vec2 v_UV;
+void main() {
+    vec2 p=vec2(gl_VertexID==1 ? 3.0 : -1.0, gl_VertexID==2 ? 3.0 : -1.0);
+    gl_Position=vec4(p,0.0,1.0);
+    v_UV=p*0.5+0.5;
+}
+""",
+            """
+#version 450 core
+in vec2 v_UV;
+layout(location=0) out vec4 out_Color;
+uniform sampler2D u_Color;
+uniform sampler2D u_Mask;
+uniform vec2 u_InvScreenSize;
+void main() {
+    vec4 c=texture(u_Color,v_UV);
+    float m=texture(u_Mask,v_UV).r;
+    vec4 c1=texture(u_Color,v_UV+vec2(u_InvScreenSize.x,0));
+    vec4 c2=texture(u_Color,v_UV-vec2(u_InvScreenSize.x,0));
+    vec4 c3=texture(u_Color,v_UV+vec2(0,u_InvScreenSize.y));
+    vec4 c4=texture(u_Color,v_UV-vec2(0,u_InvScreenSize.y));
+    vec4 averaged=(c1+c2+c3+c4)*0.25;
+    out_Color=mix(c,averaged,clamp(m*0.35,0.0,0.35));
+}
+""")
+        self._tessellated_program=None
+        if getattr(self.graphics.capabilities,"tessellation",False):
+            tess_vert=self.graphics.device.create_shader(ShaderStage.VERTEX,
+                """#version 450 core
+in vec3 position; in vec3 normal; in vec2 uv0; uniform mat4 u_Model; uniform mat4 u_ViewProjection; out vec3 tcPos; out vec3 tcNormal; out vec2 tcUV; void main(){ tcPos=(u_Model*vec4(position,1)).xyz; tcNormal=normalize(mat3(u_Model)*normal); tcUV=uv0; }""")
+            tess_control=self.graphics.device.create_shader(ShaderStage.TESSELLATION_CONTROL,
+                """#version 450 core
+layout(vertices=3) out; in vec3 tcPos[]; in vec3 tcNormal[]; in vec2 tcUV[]; out vec3 tePos[]; out vec3 teNormal[]; out vec2 teUV[]; uniform float u_TessLevel=8.0; void main(){ tePos[gl_InvocationID]=tcPos[gl_InvocationID]; teNormal[gl_InvocationID]=tcNormal[gl_InvocationID]; teUV[gl_InvocationID]=tcUV[gl_InvocationID]; if(gl_InvocationID==0){ gl_TessLevelOuter[0]=u_TessLevel; gl_TessLevelOuter[1]=u_TessLevel; gl_TessLevelOuter[2]=u_TessLevel; gl_TessLevelInner[0]=u_TessLevel; } }""")
+            tess_eval=self.graphics.device.create_shader(ShaderStage.TESSELLATION_EVALUATION,
+                """#version 450 core
+layout(triangles, fractional_odd_spacing, ccw) in; in vec3 tePos[]; in vec3 teNormal[]; in vec2 teUV[]; out vec3 vNormal; out vec2 vUV; uniform mat4 u_ViewProjection; uniform float u_DisplacementScale; void main(){ vec3 pos=gl_TessCoord.x*tePos[0]+gl_TessCoord.y*tePos[1]+gl_TessCoord.z*tePos[2]; vec3 normal=normalize(gl_TessCoord.x*teNormal[0]+gl_TessCoord.y*teNormal[1]+gl_TessCoord.z*teNormal[2]); pos+=normal*u_DisplacementScale; vNormal=normal; vUV=gl_TessCoord.x*teUV[0]+gl_TessCoord.y*teUV[1]+gl_TessCoord.z*teUV[2]; gl_Position=u_ViewProjection*vec4(pos,1); }""")
+            tess_frag=self.graphics.device.create_shader(ShaderStage.FRAGMENT,
+                """#version 450 core
+in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main(){ out_Color=vec4(0.5+0.5*vNormal,1); }""")
+            self._tessellated_program=self.graphics.device.create_program({
+                ShaderStage.VERTEX:tess_vert,
+                ShaderStage.TESSELLATION_CONTROL:tess_control,
+                ShaderStage.TESSELLATION_EVALUATION:tess_eval,
+                ShaderStage.FRAGMENT:tess_frag,
+            },name="renderer_tessellation")
         self._shadow_target=self.graphics.create_render_target(
             self.settings.shadow_resolution,
             self.settings.shadow_resolution,
@@ -375,6 +564,17 @@ void main() {
             self.graphics.height,
             TextureFormat.RGBA8_UNORM,
             TextureFormat.DEPTH32_FLOAT,
+        )
+        self._height_texture=self.graphics.device.create_texture(TextureFormat.R8_UNORM,1,1,data=b"\x80")
+        self._surface_targets = SurfaceDataTargets(
+            self.graphics,
+            self.graphics.width,
+            self.graphics.height,
+        )
+        self._geaa_target = self.graphics.create_render_target(
+            self.graphics.width,
+            self.graphics.height,
+            TextureFormat.RGBA8_UNORM,
         )
         fullscreen_positions=np.array([
             (-1.0,-1.0,0.0),(3.0,-1.0,0.0),(-1.0,3.0,0.0)
@@ -388,6 +588,10 @@ void main() {
             indices=np.asarray([0,1,2],dtype=np.uint32),
         )
         self._fullscreen_mesh=self.graphics.create_mesh_from_cpu(cpu)
+        self._hiz_targets=[]
+        for width,height in self.hiz.mip_dimensions()[1:]:
+            target=self.graphics.create_render_target(width,height,TextureFormat.RGBA32_FLOAT)
+            self._hiz_targets.append(target)
 
     def shutdown(self) -> None:
         if not self._initialized:
@@ -396,10 +600,108 @@ void main() {
             self.graphics.destroy_render_target(self._shadow_target)
         if self._hdr_target is not None:
             self.graphics.destroy_render_target(self._hdr_target)
+        if self._surface_targets is not None:
+            self._surface_targets.destroy()
+        if self._height_texture is not None:
+            self.graphics.device.destroy_texture(self._height_texture)
+        if self._geaa_target is not None:
+            self.graphics.destroy_render_target(self._geaa_target)
         if self._fullscreen_mesh is not None:
             self.graphics.destroy_mesh(self._fullscreen_mesh)
+        for target in self._hiz_targets:
+            self.graphics.destroy_render_target(target)
+        self._hiz_targets=[]
+        self._geaa_target=None
         self.variant_cache.clear()
         self._initialized=False
+
+    def render_geaa(self) -> None:
+        if not self.geaa.enabled or not getattr(self, '_geaa_target', None):
+            return
+        if self._hiz_targets:
+            self.graphics.begin_frame()
+            self.graphics.device.begin_pass(self._geaa_target,clear=True)
+            if self._hdr_target.depth_texture is not None:
+                self.graphics.device.bind_texture(self._hdr_target.depth_texture,unit=0)
+            if self._hiz_targets and self._hiz_targets[0].color_texture is not None:
+                self.graphics.device.bind_texture(self._hiz_targets[0].color_texture,unit=1)
+            self.graphics.device.set_uniform(self._geaa_edge_program,"u_Depth",0)
+            self.graphics.device.set_uniform(self._geaa_edge_program,"u_HiZ",1)
+            self.graphics.device.set_uniform(self._geaa_edge_program,"u_InvScreenSize",(1.0/self.graphics.width,1.0/self.graphics.height))
+            self.graphics.device.draw_indexed(self._fullscreen_mesh,self._geaa_edge_program,index_count=3,instance_count=1)
+            self.graphics.device.end_pass()
+
+            self.graphics.device.begin_pass(None,clear=True)
+            if self._hdr_target.color_texture is not None:
+                self.graphics.device.bind_texture(self._hdr_target.color_texture,unit=0)
+            if self._geaa_target.color_texture is not None:
+                self.graphics.device.bind_texture(self._geaa_target.color_texture,unit=1)
+            self.graphics.device.set_uniform(self._geaa_resolve_program,"u_Color",0)
+            self.graphics.device.set_uniform(self._geaa_resolve_program,"u_Mask",1)
+            self.graphics.device.set_uniform(self._geaa_resolve_program,"u_InvScreenSize",(1.0/self.graphics.width,1.0/self.graphics.height))
+            self.graphics.device.draw_indexed(self._fullscreen_mesh,self._geaa_resolve_program,index_count=3,instance_count=1)
+            self.graphics.device.end_pass()
+
+    def build_hiz(self) -> None:
+        if not self._initialized:
+            return
+        source=self._surface_targets.depth.depth_texture if getattr(self,"_surface_targets",None) is not None else self._hdr_target.depth_texture
+        source_size=(self.graphics.width,self.graphics.height)
+        for target in self._hiz_targets:
+            width,height=target.width if hasattr(target,"width") else (1,1)
+            entry=self.graphics.device._render_targets.get(target.index,target.generation)
+            if entry is not None:
+                width=entry[1].size[0]
+                height=entry[1].size[1]
+            self.graphics.begin_frame()
+            self.graphics.device.begin_pass(target,clear=True)
+            if source is not None:
+                self.graphics.device.bind_texture(source,unit=0)
+            self.graphics.device.set_uniform(self._hiz_downsample_program,"u_SourceDepth",0)
+            self.graphics.device.set_uniform(self._hiz_downsample_program,"u_InvSourceSize",(1.0/max(source_size[0],1),1.0/max(source_size[1],1)))
+            self.graphics.device.draw_indexed(self._fullscreen_mesh,self._hiz_downsample_program,index_count=3,instance_count=1)
+            self.graphics.device.end_pass()
+            source=target.color_texture
+            source_size=(width,height)
+        self.hiz.diagnostics.build_count+=1
+
+    def render_surface_data(self, view: RenderView, vp) -> None:
+        if not getattr(self, '_surface_targets', None):
+            return
+        self.graphics.device.begin_pass(self._surface_targets.depth,clear=True)
+        for instance in view.visible_instances:
+            self.graphics.device.set_uniform(self._unlit_program,"u_Model",instance.transform)
+            self.graphics.device.set_uniform(self._unlit_program,"u_ViewProjection",vp)
+            self.graphics.device.set_uniform(self._unlit_program,"u_BaseColor",(1.0,1.0,1.0,1.0))
+            self.graphics.device.set_uniform(self._unlit_program,"u_Emissive",(0.0,0.0,0.0))
+            count=self.graphics.device.mesh_index_count(instance.mesh)
+            if count>0:
+                self.graphics.device.draw_indexed(instance.mesh,self._unlit_program,count,1)
+        self.graphics.device.end_pass()
+        for target, program, kind in (
+            (self._surface_targets.normal,self._surface_normal_program,"normal"),
+            (self._surface_targets.base_color,self._surface_base_program,"base"),
+            (self._surface_targets.material,self._surface_material_program,"material"),
+            (self._surface_targets.emission,self._surface_emission_program,"emission"),
+            (self._surface_targets.identity,self._surface_identity_program,"identity"),
+        ):
+            self.graphics.device.begin_pass(target,clear=True)
+            for index,instance in enumerate(view.visible_instances):
+                self.graphics.device.set_uniform(program,"u_Model",instance.transform)
+                self.graphics.device.set_uniform(program,"u_ViewProjection",vp)
+                if kind=="base":
+                    self.graphics.device.set_uniform(program,"u_BaseColor",instance.material.base_color)
+                elif kind=="material":
+                    self.graphics.device.set_uniform(program,"u_Metallic",instance.material.metallic)
+                    self.graphics.device.set_uniform(program,"u_Roughness",instance.material.roughness)
+                elif kind=="emission":
+                    self.graphics.device.set_uniform(program,"u_Emissive",instance.material.emissive)
+                elif kind=="identity":
+                    self.graphics.device.set_uniform(program,"u_Identity",float(index+1))
+                count=self.graphics.device.mesh_index_count(instance.mesh)
+                if count>0:
+                    self.graphics.device.draw_indexed(instance.mesh,program,count,1)
+            self.graphics.device.end_pass()
 
     def extract_scene(self) -> RenderScene:
         return self.scene.extract_from_ecs(self.ecs, self.registrations)
@@ -417,6 +719,13 @@ void main() {
 
     def render_frame(self, view: RenderView) -> RendererDiagnostics:
         self.initialize()
+        self.diagnostics.reset()
+        visible_instances = self.visibility.visible_instances(view.visible_instances)
+        view.visible_instances = visible_instances
+        self.diagnostics.visible_instances = len(visible_instances)
+        self.diagnostics.submitted_instances = len(view.visible_instances)
+        self.diagnostics.hiz_mip_count = self.hiz.mip_count
+        self.diagnostics.frustum_culled = self.visibility.diagnostics.frustum_culled
         self.diagnostics.submitted_instances=len(view.visible_instances)
         self.diagnostics.visible_instances=len(view.visible_instances)
         batches=self._batch_instances(view)
@@ -465,6 +774,8 @@ void main() {
                 self.graphics.device.end_pass()
                 self.shadow_system.mark_rendered()
 
+        self.render_surface_data(view,vp)
+
         # HDR surface pass.
         self.graphics.begin_frame()
         self.graphics.clear((0.04,0.06,0.10,1.0),depth=1.0)
@@ -474,9 +785,16 @@ void main() {
         for key,batch in batches.items():
             first=batch[0]
             skinned=bool(key[4])
-            program=self._skinned_program if skinned else (
-                self._unlit_program if first.material.shading_model is ShadingModel.UNLIT else self._pbr_program
-            )
+            if getattr(first.material,"displacement_mode","none") == "tessellation" and getattr(self,"_tessellated_program",None) is not None:
+                program=self._tessellated_program
+                self.graphics.device.set_uniform(program,"u_Model",instance.transform)
+                self.graphics.device.set_uniform(program,"u_ViewProjection",vp)
+                self.graphics.device.set_uniform(program,"u_TessLevel",8.0)
+                self.graphics.device.set_uniform(program,"u_DisplacementScale",float(getattr(first.material,"height_scale",0.08)))
+            else:
+                program=self._skinned_program if skinned else (
+                    self._unlit_program if first.material.shading_model is ShadingModel.UNLIT else self._pbr_program
+                )
             for instance in batch:
                 self.graphics.device.set_uniform(program,"u_Model",instance.transform)
                 self.graphics.device.set_uniform(program,"u_ViewProjection",vp)
@@ -485,6 +803,17 @@ void main() {
                 is_pbr = first.material.shading_model is ShadingModel.STANDARD_PBR
                 if is_pbr:
                     self.graphics.device.set_uniform(program,"u_CameraPosition",tuple(float(v) for v in camera_position))
+                    pom_enabled=1 if getattr(first.material,"displacement_mode","none") in ("pom","silhouette_pom") else 0
+                    pom_mode=2 if getattr(first.material,"displacement_mode","none")=="silhouette_pom" else 1
+                    height_scale=float(getattr(first.material,"height_scale",0.08))
+                    height_handle=getattr(first.material,"height_texture_handle",None) or self._height_texture
+                    if height_handle is not None:
+                        self.graphics.device.bind_texture(height_handle,unit=2)
+                    self.graphics.device.set_uniform(program,"u_HeightTexture",2)
+                    self.graphics.device.set_uniform(program,"u_POMEnabled",pom_enabled)
+                    self.graphics.device.set_uniform(program,"u_POMMode",pom_mode)
+                    self.graphics.device.set_uniform(program,"u_POMHeightScale",height_scale)
+                    self.graphics.device.set_uniform(program,"u_POMSteps",32)
                     self.graphics.device.set_uniform(program,"u_Metallic",first.material.metallic)
                     self.graphics.device.set_uniform(program,"u_Roughness",first.material.roughness)
                 if is_pbr and directional is not None:
@@ -540,6 +869,9 @@ void main() {
                     self.graphics.device.draw(instance.mesh,program,self.graphics.device.mesh_vertex_count(instance.mesh),1)
                 self.diagnostics.draw_submissions+=1
         self.graphics.device.end_pass()
+
+        self.build_hiz()
+        self.render_geaa()
 
         # Tone mapping + bounded FXAA to final screen.
         self.graphics.device.begin_pass(None,clear=True)

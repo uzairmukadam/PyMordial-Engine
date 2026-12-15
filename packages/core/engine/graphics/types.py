@@ -1,4 +1,4 @@
-"""Backend-neutral Graphics concepts.
+﻿"""Backend-neutral Graphics concepts.
 
 These enums/types express graphics concepts, not renamed OpenGL calls. The
 OpenGL backend translates them to backend-specific values.
@@ -56,12 +56,15 @@ class ShaderStage(Enum):
     VERTEX = "vertex"
     FRAGMENT = "fragment"
     COMPUTE = "compute"
+    TESSELLATION_CONTROL = "tessellation_control"
+    TESSELLATION_EVALUATION = "tessellation_evaluation"
 
 
 class PrimitiveTopology(Enum):
     """Primitive assembly topology."""
 
     TRIANGLES = "triangles"
+    PATCHES = "patches"
     LINES = "lines"
     POINTS = "points"
 
@@ -151,6 +154,7 @@ class GraphicsCapabilities:
     indirect_draw: bool
     max_texture_size: int
     headless: bool
+    tessellation: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "backend", str(self.backend))
@@ -172,3 +176,4 @@ __all__ = [
     "VertexLayout",
     "GraphicsCapabilities",
 ]
+

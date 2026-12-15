@@ -5,6 +5,7 @@ from engine.graphics.render_graph import RenderGraph, RenderPass
 
 SEMANTIC_RESOURCES = (
     "SceneDepth",
+    "HiZ",
     "SurfaceNormal",
     "SurfaceBaseColor",
     "SurfaceMaterial",
@@ -24,6 +25,21 @@ class RendererGraph:
         self.graph.declare_external_input("View", "Scene", "Settings")
 
     def build(self, surface_execute, direct_execute, post_execute) -> RenderGraph:
+        self.graph.add_pass(RenderPass(
+            name="SurfaceData",
+            enabled=True,
+            inputs=("View", "Scene"),
+            outputs=("SceneDepth", "SurfaceNormal", "SurfaceBaseColor", "SurfaceMaterial", "SurfaceEmission", "SurfaceObjectID"),
+            execute=surface_execute,
+            after=("ShadowDepth",),
+        ))
+        self.graph.add_pass(RenderPass(
+            name="HiZBuild",
+            enabled=True,
+            inputs=("SceneDepth",),
+            outputs=("HiZ",),
+            after=("SurfaceData",),
+        ))
         self.graph.add_pass(RenderPass(
             name="ShadowDepth",
             enabled=True,

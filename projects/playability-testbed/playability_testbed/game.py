@@ -27,6 +27,10 @@ from pymordial_renderer import (
     ShadingModel,
     AlphaMode,
     RenderLight,
+    HiZPyramid,
+    Visibility,
+    GEAAConfig,
+    GEAAQuality,
 )
 
 from .levels import LevelLayout, build_level_a, build_level_b
@@ -167,6 +171,8 @@ class PlayabilityTestbed:
         self.last_scheme = "KeyboardMouse"
         self.renderer = None
         self.renderer_box_mesh = None
+        self.hiz = None
+        self.visibility = None
 
     def start(self) -> None:
         self.app.start_input()
@@ -211,6 +217,8 @@ class PlayabilityTestbed:
             radius=12.0,
         ))
         self.renderer.initialize()
+        self.hiz = HiZPyramid(self.gfx.width, self.gfx.height)
+        self.visibility = Visibility()
         self.layout_a.level.activate(self.app)
         self.level_manager.current = self.layout_a.level
         self._install_layout(self.layout_a)
