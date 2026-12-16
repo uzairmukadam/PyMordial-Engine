@@ -50,6 +50,13 @@ class TextureUsage(Enum):
     STORAGE = "storage"
 
 
+class TextureType(Enum):
+    """Texture dimensionality."""
+
+    TEXTURE_2D = "texture_2d"
+    TEXTURE_3D = "texture_3d"
+
+
 class ShaderStage(Enum):
     """Shader pipeline stage."""
 
@@ -159,6 +166,7 @@ class GraphicsCapabilities:
     mipmapped_texture: bool = False
     memory_barrier: bool = False
     tessellation: bool = False
+    texture_3d: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "backend", str(self.backend))

@@ -237,6 +237,7 @@ class OpenGLBackend(GraphicsDevice):
             storage_texture=True,
             mipmapped_texture=True,
             memory_barrier=True,
+            texture_3d=True,
         )
 
         # State cache
@@ -329,6 +330,7 @@ class OpenGLBackend(GraphicsDevice):
         format: TextureFormat,
         width: int,
         height: int,
+        depth: int = 1,
         usage: TextureUsage = TextureUsage.SAMPLED,
         mip_levels: int = 1,
         data: Optional[bytes] = None,
@@ -336,12 +338,20 @@ class OpenGLBackend(GraphicsDevice):
         if self._ctx is None:
             raise GraphicsDeviceError("Device is shut down")
         components, dtype = _TEXTURE_FORMAT_TO_MGL[format]
-        tex = self._ctx.texture(
-            (width, height),
-            components=components,
-            dtype=dtype,
-            data=data,
-        )
+        if depth > 1:
+            tex = self._ctx.texture3d(
+                (width, height, depth),
+                components=components,
+                dtype=dtype,
+                data=data,
+            )
+        else:
+            tex = self._ctx.texture(
+                (width, height),
+                components=components,
+                dtype=dtype,
+                data=data,
+            )
         if mip_levels > 1:
             tex.build_mipmaps()
         index = self._textures.allocate(tex)

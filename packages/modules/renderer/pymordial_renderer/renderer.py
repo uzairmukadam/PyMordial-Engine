@@ -33,6 +33,9 @@ from .ssrt import SSRTHit, SSRTTraceParams, SSRTTransport
 from .ssrt_effects import SSRTGI, SSRTAmbientOcclusion, SSRTReflections, SSRTRefraction
 from .ssrt_shaders import SSRT_COMMON, SSRT_TRAVERSAL, SSRT_DIFFUSE, SSRT_SPECULAR, SSRT_REFRACTION
 from .ssrt_passes import SSRTGpuPasses, SSRTGpuResources, RenderQueue
+from .volumetric_system import VolumetricSettings, VolumetricSystem
+from .volumetric_passes import VolumetricPasses
+from .particle_system import GPUParticleSystem, ParticleEmitter, ParticleOutputMode
 
 
 PBR_VERTEX = """
@@ -338,6 +341,26 @@ class RefractionSettings:
 
 
 @dataclass(slots=True)
+class VolumetricSettings:
+    """Quality and behavior settings for the volumetric system."""
+
+    enabled: bool = True
+    quality: str = "medium"
+    froxel_width: int = 64
+    froxel_height: int = 64
+    froxel_depth_slices: int = 32
+    near_distance: float = 0.1
+    far_distance: float = 500.0
+    depth_distribution: str = "logarithmic"
+    max_integration_distance: float = 500.0
+    integration_steps: int = 32
+    scattering_enabled: bool = True
+    shadow_enabled: bool = True
+    density_injection_enabled: bool = True
+    light_injection_enabled: bool = True
+
+
+@dataclass(slots=True)
 class RendererSettings:
     quality: str = "high"
     shadow_resolution: int = 1024
@@ -352,6 +375,7 @@ class RendererSettings:
     ao: AOSettings = None
     ssr: SSRSettings = None
     refraction: RefractionSettings = None
+    volumetric: VolumetricSettings = None
 
     def __post_init__(self) -> None:
         if self.ssrt is None:
@@ -364,6 +388,8 @@ class RendererSettings:
             self.ssr = SSRSettings()
         if self.refraction is None:
             self.refraction = RefractionSettings()
+        if self.volumetric is None:
+            self.volumetric = VolumetricSettings()
 
 
 @dataclass(slots=True)
@@ -388,6 +414,17 @@ class RendererDiagnostics:
     ssrt_misses: int = 0
     ssrt_hierarchy_skips: int = 0
     ssrt_pass_count: int = 0
+    volumetric_active_sources: int = 0
+    volumetric_froxel_count: int = 0
+    volumetric_density_injection_passes: int = 0
+    volumetric_light_injection_passes: int = 0
+    volumetric_integration_passes: int = 0
+    volumetric_composition_passes: int = 0
+    particle_active_emitters: int = 0
+    particle_active_particles: int = 0
+    particle_simulation_dispatches: int = 0
+    particle_billboard_draws: int = 0
+    particle_density_injection_dispatches: int = 0
 
     def reset(self) -> None:
         self.submitted_instances = 0
@@ -410,6 +447,17 @@ class RendererDiagnostics:
         self.ssrt_misses = 0
         self.ssrt_hierarchy_skips = 0
         self.ssrt_pass_count = 0
+        self.volumetric_active_sources = 0
+        self.volumetric_froxel_count = 0
+        self.volumetric_density_injection_passes = 0
+        self.volumetric_light_injection_passes = 0
+        self.volumetric_integration_passes = 0
+        self.volumetric_composition_passes = 0
+        self.particle_active_emitters = 0
+        self.particle_active_particles = 0
+        self.particle_simulation_dispatches = 0
+        self.particle_billboard_draws = 0
+        self.particle_density_injection_dispatches = 0
 
     def snapshot(self) -> dict[str, object]:
         return {
@@ -433,6 +481,17 @@ class RendererDiagnostics:
             "ssrt_misses": self.ssrt_misses,
             "ssrt_hierarchy_skips": self.ssrt_hierarchy_skips,
             "ssrt_pass_count": self.ssrt_pass_count,
+            "volumetric_active_sources": self.volumetric_active_sources,
+            "volumetric_froxel_count": self.volumetric_froxel_count,
+            "volumetric_density_injection_passes": self.volumetric_density_injection_passes,
+            "volumetric_light_injection_passes": self.volumetric_light_injection_passes,
+            "volumetric_integration_passes": self.volumetric_integration_passes,
+            "volumetric_composition_passes": self.volumetric_composition_passes,
+            "particle_active_emitters": self.particle_active_emitters,
+            "particle_active_particles": self.particle_active_particles,
+            "particle_simulation_dispatches": self.particle_simulation_dispatches,
+            "particle_billboard_draws": self.particle_billboard_draws,
+            "particle_density_injection_dispatches": self.particle_density_injection_dispatches,
         }
 
 
@@ -468,6 +527,11 @@ class FirstPartyRenderer:
         self.ssrt_ssr = SSRTReflections(self.ssrt, settings.ssr)
         self.ssrt_refraction = SSRTRefraction(self.ssrt, settings.refraction)
         self.ssrt_gpu = None
+        self.volumetric_system = VolumetricSystem(self.graphics, settings.volumetric)
+        self.particle_system = GPUParticleSystem(self.graphics, max_particles=2048)
+        self.volumetric_passes = VolumetricPasses(
+            self.graphics, self.volumetric_system, self.particle_system, settings.volumetric
+        )
 
     def create_patch_mesh(self) -> object:
         return self.create_box_mesh(PrimitiveTopology.PATCHES)
@@ -703,6 +767,7 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
             self._hiz_targets.append(target)
         self.ssrt_gpu = SSRTGpuPasses(self.graphics, self.settings, self.hiz, self._fullscreen_mesh)
         self.ssrt_gpu.initialize()
+        self.volumetric_passes.initialize()
 
     def shutdown(self) -> None:
         if not self._initialized:
@@ -721,6 +786,8 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
             self.graphics.destroy_mesh(self._fullscreen_mesh)
         if self.ssrt_gpu is not None:
             self.ssrt_gpu.destroy()
+        if self.volumetric_passes is not None:
+            self.volumetric_passes.shutdown()
         for target in self._hiz_targets:
             self.graphics.destroy_render_target(target)
         self._hiz_targets=[]
@@ -849,6 +916,111 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
         self.diagnostics.ssrt_misses = 0
         self.diagnostics.ssrt_hierarchy_skips = 0
         self.diagnostics.ssrt_pass_count = gpu.diagnostics["ssrt_pass_count"]
+
+    def render_volumetric(self, view: RenderView, vp, camera_position) -> None:
+        """GPU volumetric pipeline: density injection, particle simulation,
+        density injection, composition.
+
+        Inserted after SSRT/OpaqueHDR and before late transparency, per the
+        W3-4 frame ordering:
+
+            OpaqueHDR -> Volumetric Density -> Volumetric Lighting ->
+            Volumetric Integration -> Volumetric Composition -> Transparency
+
+        No Python per-froxel or per-particle work occurs here.
+        """
+        vsys = self.volumetric_system
+        vp_sys = self.volumetric_passes
+        if vsys is None or vp_sys is None:
+            return
+        if not self.settings.volumetric.enabled:
+            return
+
+        # Update sources (coarse Python parameters only).
+        vsys.update_sources(0.0, 0.016)
+
+        # Semantic GPU resources.
+        depth_tex = (
+            self._surface_targets.depth.depth_texture
+            if getattr(self, "_surface_targets", None) is not None
+            else self._hdr_target.depth_texture
+        )
+        if depth_tex is None:
+            return
+
+        inv_proj = np.linalg.inv(vp)
+        cam_pos = np.array(camera_position, dtype=np.float32)
+        inv_view = np.eye(4, dtype=np.float32)
+        inv_view[:3, 3] = cam_pos
+        inv_view_proj = inv_view @ inv_proj
+
+        near_plane = self.settings.volumetric.near_distance
+        far_plane = self.settings.volumetric.far_distance
+        time = 0.0
+
+        # Phase 1: GPU density injection into froxel grid.
+        vp_sys.render_density_injection(
+            depth_tex, inv_view_proj, near_plane, far_plane, time,
+        )
+
+        # Phase 2: GPU particle simulation.
+        vp_sys.render_particle_simulation(
+            gravity=(0.0, -9.81, 0.0),
+            wind=(1.0, 0.0, 0.0),
+            wind_strength=0.5,
+            turbulence=0.1,
+            buoyancy=0.5,
+            dt=0.016,
+            time=time,
+        )
+
+        # Phase 3: GPU particle density injection into shared froxel medium.
+        grid = vsys.grid
+        vp_sys.render_particle_density_injection(
+            froxel_origin=(0.0, 0.0, 0.0),
+            froxel_size=(1.0, 1.0, 1.0),
+            grid_width=grid.width,
+            grid_height=grid.height,
+            grid_depth=grid.depth_slices,
+        )
+
+        # Phase 4: Volumetric composition over OpaqueHDR.
+        radiance_tex = vsys.grid.radiance_texture
+        transmittance_tex = vsys.grid.transmittance_texture
+        vp_sys.render_composition(
+            opaque_hdr_tex=self._hdr_target.color_texture,
+            scene_depth_tex=depth_tex,
+            volume_radiance_tex=radiance_tex,
+            volume_transmittance_tex=transmittance_tex,
+            inv_view_projection=inv_view_proj,
+            near_plane=near_plane,
+            far_plane=far_plane,
+            output_target=self._hdr_target,
+        )
+
+        # Phase 5: GPU particle billboards (render into HDR after volume).
+        vp_sys.render_particle_billboards(
+            view_projection=vp,
+            camera_right=(1.0, 0.0, 0.0),
+            camera_up=(0.0, 1.0, 0.0),
+            output_target=self._hdr_target,
+        )
+
+        # Diagnostics reflect real GPU pass execution.
+        d = vp_sys.diagnostics
+        self.diagnostics.volumetric_active_sources = vsys.diagnostics.active_sources
+        self.diagnostics.volumetric_froxel_count = vsys.diagnostics.froxel_count
+        self.diagnostics.volumetric_density_injection_passes = d["density_injection_passes"]
+        self.diagnostics.volumetric_light_injection_passes = d["light_injection_passes"]
+        self.diagnostics.volumetric_integration_passes = d["integration_passes"]
+        self.diagnostics.volumetric_composition_passes = d["composition_passes"]
+        self.diagnostics.particle_active_emitters = (
+            self.particle_system.diagnostics.active_emitters
+            if self.particle_system is not None else 0
+        )
+        self.diagnostics.particle_simulation_dispatches = d["particle_simulation_dispatches"]
+        self.diagnostics.particle_billboard_draws = d["particle_billboard_draws"]
+        self.diagnostics.particle_density_injection_dispatches = d["particle_density_injection_dispatches"]
 
     def build_hiz(self) -> None:
         if not self._initialized:
@@ -1081,6 +1253,7 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
         self.build_hiz()
         self.render_geaa()
         self.render_ssrt(view, vp, camera_position)
+        self.render_volumetric(view, vp, camera_position)
 
         # Tone mapping + bounded FXAA to final screen.
         self.graphics.device.begin_pass(None,clear=True)

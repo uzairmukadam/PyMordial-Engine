@@ -58,3 +58,24 @@ Renderer-layer policy, not in Core Graphics.
 Opaque-first pipeline is preserved: SurfaceData -> Direct Lighting ->
 SSRT GI/AO/SSR -> Opaque HDR Scene Radiance -> Transparent/Transmission ->
 Final composition.
+
+W3-4 adds the centralized volumetric and particle system:
+
+- `VolumetricSystem` — centralized GPU volumetric medium management owning
+  density-source registration, froxel GPU resources, density injection, light
+  injection, scattering/extinction/transmittance, integration, and composition.
+- `VolumeDensitySource` — shared density-source contract (global atmosphere,
+  height fog, local box/sphere, procedural, cloud, particle density, custom).
+- `VolumeMaterial` — renderer-owned optical model (scattering, absorption,
+  extinction = scattering + absorption, anisotropy, emission).
+- `FroxelGrid` — camera-frustum-aligned 3D volumetric grid with logarithmic
+  depth distribution and GPU 3D textures.
+- `GPUParticleSystem` — GPU-resident particle pool with emitters, spawn,
+  simulation (gravity/drag/wind/buoyancy/turbulence), lifetime, billboard
+  rendering, and particle-to-volume density injection.
+- `VolumetricPasses` — real GPU density injection, particle simulation,
+  particle density injection, and depth-aware composition passes.
+
+W3-4 frame ordering preserves W3-3: OpaqueHDR -> Volumetric Density ->
+Volumetric Lighting -> Volumetric Integration -> Volumetric Composition ->
+Transparent/Transmission -> FinalHDR.

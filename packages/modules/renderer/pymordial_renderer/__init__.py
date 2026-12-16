@@ -23,6 +23,21 @@ from .ssrt_effects import (
 from .renderer import FirstPartyRenderer, RendererSettings, RendererDiagnostics
 from .renderer import SSRTSettings, GISettings, AOSettings, SSRSettings, RefractionSettings
 from .animation import pose_to_skin_palette
+from .volumetric_system import VolumetricSettings, VolumetricSystem, VolumetricDiagnostics
+from .volumetric_passes import VolumetricPasses
+from .particle_system import GPUParticleSystem, ParticleEmitter, ParticleOutputMode
+from .volumetrics import (
+    VolumeSourceType,
+    VolumeMaterial,
+    VolumeDensitySource,
+    GlobalAtmosphereSource,
+    HeightFogSource,
+    LocalBoxSource,
+    LocalSphereSource,
+    ProceduralSource,
+    CloudSource,
+)
+from .froxel import FroxelGrid
 
 __all__ = [
     "RenderScene", "RenderView", "RenderInstance", "RenderLight", "SurfaceData",
@@ -39,4 +54,12 @@ __all__ = [
     "SSRTSettings", "GISettings", "AOSettings", "SSRSettings", "RefractionSettings",
     "FirstPartyRenderer", "RendererSettings", "RendererDiagnostics",
     "pose_to_skin_palette",
+    "VolumetricSettings", "VolumetricSystem",
+    "VolumetricPasses",
+    "VolumetricDiagnostics",
+    "GPUParticleSystem", "ParticleEmitter", "ParticleOutputMode",
+    "VolumeSourceType", "VolumeMaterial", "VolumeDensitySource",
+    "GlobalAtmosphereSource", "HeightFogSource", "LocalBoxSource",
+    "LocalSphereSource", "ProceduralSource", "CloudSource",
+    "FroxelGrid",
 ]
