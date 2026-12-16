@@ -79,3 +79,22 @@ W3-4 adds the centralized volumetric and particle system:
 W3-4 frame ordering preserves W3-3: OpaqueHDR -> Volumetric Density ->
 Volumetric Lighting -> Volumetric Integration -> Volumetric Composition ->
 Transparent/Transmission -> FinalHDR.
+
+W3-5 adds the final composition, presentation, debugging, and UI layer:
+
+- `PresentationPipeline` — authoritative presentation path with HDR_INPUT,
+  CONSTANT_COLOR, and PROCEDURAL_GRADIENT modes; exposure, ACES tone mapping,
+  gamma correction, and color-space handling.
+- `DebugVisualization` — centralized debug-view selection (normals, depth,
+  HDR lighting, volumetric density, shadow visibility) over existing
+  intermediate resources.
+- `TriangleVisualization` — permanent geometry debug feature (triangle ID
+  colors, wireframe, ID colors with edges, backface highlight, X-ray) using
+  the real mesh submission path.
+- `DebugOverlay` — optional renderer diagnostics overlay (FPS, frame time,
+  resolution, backend, debug view, features, draw calls, triangle count).
+- `UIRenderer` — basic screen-space UI rendering (solid/textured quads, text,
+  alpha blending, top-left origin pixel coordinates).
+
+W3-5 frame ordering: OpaqueHDR -> Exposure/Tone Mapping -> Debug View ->
+Triangle Viz -> UI -> Debug Overlay -> Presentation.

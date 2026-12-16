@@ -116,6 +116,38 @@ class BlendMode(Enum):
     REVERSE_SUBTRACT = "reverse_subtract"
 
 
+class PolygonMode(Enum):
+    """Rasterization polygon mode."""
+
+    FILL = "fill"
+    LINE = "line"
+    POINT = "point"
+
+
+class CompareMode(Enum):
+    """Depth/stencil comparison mode."""
+
+    NEVER = "never"
+    LESS = "less"
+    EQUAL = "equal"
+    LESS_EQUAL = "less_equal"
+    GREATER = "greater"
+    NOT_EQUAL = "not_equal"
+    GREATER_EQUAL = "greater_equal"
+    ALWAYS = "always"
+
+
+class StencilAction(Enum):
+    """Stencil operation."""
+
+    KEEP = "keep"
+    ZERO = "zero"
+    REPLACE = "replace"
+    INCREMENT = "increment"
+    DECREMENT = "decrement"
+    INVERT = "invert"
+
+
 class VertexFormat(Enum):
     """Vertex attribute component format."""
 

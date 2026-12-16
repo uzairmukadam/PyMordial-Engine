@@ -26,6 +26,11 @@ from .animation import pose_to_skin_palette
 from .volumetric_system import VolumetricSettings, VolumetricSystem, VolumetricDiagnostics
 from .volumetric_passes import VolumetricPasses
 from .particle_system import GPUParticleSystem, ParticleEmitter, ParticleOutputMode
+from .presentation import PresentationSettings, PresentationPipeline, PresentationMode
+from .debug_views import DebugView, DebugViewSettings, DebugVisualization
+from .triangle_viz import TriangleDebugMode, TriangleDebugSettings, TriangleVisualization
+from .debug_overlay import DebugOverlaySettings, DebugOverlay
+from .ui import UISettings, UIRenderer, UIAnchor, UIRect, UIText
 from .volumetrics import (
     VolumeSourceType,
     VolumeMaterial,
@@ -62,4 +67,9 @@ __all__ = [
     "GlobalAtmosphereSource", "HeightFogSource", "LocalBoxSource",
     "LocalSphereSource", "ProceduralSource", "CloudSource",
     "FroxelGrid",
+    "PresentationSettings", "PresentationPipeline", "PresentationMode",
+    "DebugView", "DebugViewSettings", "DebugVisualization",
+    "TriangleDebugMode", "TriangleDebugSettings", "TriangleVisualization",
+    "DebugOverlaySettings", "DebugOverlay",
+    "UISettings", "UIRenderer", "UIAnchor", "UIRect", "UIText",
 ]

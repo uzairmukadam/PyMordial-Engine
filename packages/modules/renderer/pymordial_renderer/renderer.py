@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 import math
 
 import numpy as np
@@ -36,6 +37,11 @@ from .ssrt_passes import SSRTGpuPasses, SSRTGpuResources, RenderQueue
 from .volumetric_system import VolumetricSettings, VolumetricSystem
 from .volumetric_passes import VolumetricPasses
 from .particle_system import GPUParticleSystem, ParticleEmitter, ParticleOutputMode
+from .presentation import PresentationSettings, PresentationPipeline, PresentationMode
+from .debug_views import DebugView, DebugViewSettings, DebugVisualization
+from .triangle_viz import TriangleDebugMode, TriangleDebugSettings, TriangleVisualization
+from .debug_overlay import DebugOverlaySettings, DebugOverlay
+from .ui import UISettings, UIRenderer, UIAnchor, UIRect, UIText
 
 
 PBR_VERTEX = """
@@ -360,6 +366,55 @@ class VolumetricSettings:
     light_injection_enabled: bool = True
 
 
+class PresentationMode(str, Enum):
+    """Authoritative presentation diagnostic modes."""
+
+    HDR_INPUT = "hdr_input"  # Present the existing HDR scene (default)
+    CONSTANT_COLOR = "constant_color"  # Solid magenta frame
+    PROCEDURAL_GRADIENT = "procedural_gradient"  # Fullscreen procedural gradient
+
+
+class DebugView(str, Enum):
+    """Centralized debug-view selection."""
+
+    NONE = "none"
+    NORMALS = "normals"
+    DEPTH = "depth"
+    HDR_LIGHTING = "hdr_lighting"
+    VOLUMETRIC_DENSITY = "volumetric_density"
+    SHADOW_VISIBILITY = "shadow_visibility"
+
+
+class TriangleDebugMode(str, Enum):
+    """Triangle visualization modes."""
+
+    NONE = "none"
+    ID_COLORS = "id_colors"
+    WIREFRAME = "wireframe"
+    ID_COLORS_WITH_EDGES = "id_colors_with_edges"
+    BACKFACE_HIGHLIGHT = "backface_highlight"
+    XRAY = "xray"
+
+
+@dataclass(slots=True)
+class PresentationSettings:
+    """Presentation and final composition settings."""
+
+    mode: PresentationMode = PresentationMode.HDR_INPUT
+    constant_color: tuple[float, float, float, float] = (1.0, 0.0, 1.0, 1.0)
+    exposure: float = 1.0
+    exposure_compensation: float = 0.0
+    tone_mapping_enabled: bool = True
+    gamma_correction: bool = True
+    debug_view: DebugView = DebugView.NONE
+    triangle_debug: TriangleDebugMode = TriangleDebugMode.NONE
+    triangle_edge_thickness: float = 1.0
+    backface_highlight: bool = False
+    xray_enabled: bool = False
+    debug_overlay_enabled: bool = False
+    ui_enabled: bool = True
+
+
 @dataclass(slots=True)
 class RendererSettings:
     quality: str = "high"
@@ -376,6 +431,7 @@ class RendererSettings:
     ssr: SSRSettings = None
     refraction: RefractionSettings = None
     volumetric: VolumetricSettings = None
+    presentation: PresentationSettings = None
 
     def __post_init__(self) -> None:
         if self.ssrt is None:
@@ -390,6 +446,8 @@ class RendererSettings:
             self.refraction = RefractionSettings()
         if self.volumetric is None:
             self.volumetric = VolumetricSettings()
+        if self.presentation is None:
+            self.presentation = PresentationSettings()
 
 
 @dataclass(slots=True)
@@ -425,6 +483,15 @@ class RendererDiagnostics:
     particle_simulation_dispatches: int = 0
     particle_billboard_draws: int = 0
     particle_density_injection_dispatches: int = 0
+    presentation_mode: str = "hdr_input"
+    debug_view: str = "none"
+    triangle_debug_mode: str = "none"
+    debug_overlay_enabled: bool = False
+    ui_enabled: bool = True
+    frame_time_ms: float = 0.0
+    fps: float = 0.0
+    draw_calls: int = 0
+    triangle_count: int = 0
 
     def reset(self) -> None:
         self.submitted_instances = 0
@@ -458,6 +525,15 @@ class RendererDiagnostics:
         self.particle_simulation_dispatches = 0
         self.particle_billboard_draws = 0
         self.particle_density_injection_dispatches = 0
+        self.presentation_mode = "hdr_input"
+        self.debug_view = "none"
+        self.triangle_debug_mode = "none"
+        self.debug_overlay_enabled = False
+        self.ui_enabled = True
+        self.frame_time_ms = 0.0
+        self.fps = 0.0
+        self.draw_calls = 0
+        self.triangle_count = 0
 
     def snapshot(self) -> dict[str, object]:
         return {
@@ -492,6 +568,15 @@ class RendererDiagnostics:
             "particle_simulation_dispatches": self.particle_simulation_dispatches,
             "particle_billboard_draws": self.particle_billboard_draws,
             "particle_density_injection_dispatches": self.particle_density_injection_dispatches,
+            "presentation_mode": self.presentation_mode,
+            "debug_view": self.debug_view,
+            "triangle_debug_mode": self.triangle_debug_mode,
+            "debug_overlay_enabled": self.debug_overlay_enabled,
+            "ui_enabled": self.ui_enabled,
+            "frame_time_ms": self.frame_time_ms,
+            "fps": self.fps,
+            "draw_calls": self.draw_calls,
+            "triangle_count": self.triangle_count,
         }
 
 
@@ -532,6 +617,11 @@ class FirstPartyRenderer:
         self.volumetric_passes = VolumetricPasses(
             self.graphics, self.volumetric_system, self.particle_system, settings.volumetric
         )
+        self.presentation = None
+        self.debug_views = None
+        self.triangle_viz = None
+        self.debug_overlay = DebugOverlay()
+        self.ui_renderer = None
 
     def create_patch_mesh(self) -> object:
         return self.create_box_mesh(PrimitiveTopology.PATCHES)
@@ -768,6 +858,14 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
         self.ssrt_gpu = SSRTGpuPasses(self.graphics, self.settings, self.hiz, self._fullscreen_mesh)
         self.ssrt_gpu.initialize()
         self.volumetric_passes.initialize()
+        self.presentation = PresentationPipeline(self.graphics, self._fullscreen_mesh)
+        self.presentation.initialize()
+        self.debug_views = DebugVisualization(self.graphics, self._fullscreen_mesh)
+        self.debug_views.initialize()
+        self.triangle_viz = TriangleVisualization(self.graphics)
+        self.triangle_viz.initialize()
+        self.ui_renderer = UIRenderer(self.graphics)
+        self.ui_renderer.initialize()
 
     def shutdown(self) -> None:
         if not self._initialized:
@@ -788,6 +886,14 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
             self.ssrt_gpu.destroy()
         if self.volumetric_passes is not None:
             self.volumetric_passes.shutdown()
+        if self.presentation is not None:
+            self.presentation.shutdown()
+        if self.debug_views is not None:
+            self.debug_views.shutdown()
+        if self.triangle_viz is not None:
+            self.triangle_viz.shutdown()
+        if self.ui_renderer is not None:
+            self.ui_renderer.shutdown()
         for target in self._hiz_targets:
             self.graphics.destroy_render_target(target)
         self._hiz_targets=[]
@@ -1254,25 +1360,187 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
         self.render_geaa()
         self.render_ssrt(view, vp, camera_position)
         self.render_volumetric(view, vp, camera_position)
+        self.render_triangle_debug(view, vp)
 
-        # Tone mapping + bounded FXAA to final screen.
-        self.graphics.device.begin_pass(None,clear=True)
-        if self._hdr_target.color_texture is not None:
-            self.graphics.device.bind_texture(self._hdr_target.color_texture,unit=0)
-        self.graphics.device.set_uniform(self._post_program,"u_HDR",0)
-        self.graphics.device.set_uniform(self._post_program,"u_InverseScreenSize",(1.0/self.graphics.width,1.0/self.graphics.height))
-        self.graphics.device.set_uniform(self._post_program,"u_Exposure",self.settings.exposure)
-        self.graphics.device.set_uniform(self._post_program,"u_FxaaEnabled",1 if self.settings.fxaa_enabled else 0)
-        self.graphics.device.draw_indexed(
-            self._fullscreen_mesh,
-            self._post_program,
-            index_count=3,
-            instance_count=1,
-        )
-        self.diagnostics.draw_submissions+=1
-        self.graphics.device.end_pass()
+        # Final HDR composition + presentation (W3-5).
+        self.render_final_composition(view, vp, camera_position)
+
         self.graphics.end_frame()
         self.diagnostics.active_shader_variants=len(self.variant_cache)
         self.diagnostics.shadow_allocations=self.shadow_system.diagnostics.directional_allocations+self.shadow_system.diagnostics.spot_allocations+self.shadow_system.diagnostics.point_allocations
         self.diagnostics.frame_passes=4
         return self.diagnostics
+
+    def render_final_composition(self, view: RenderView, vp, camera_position) -> None:
+        """Final HDR composition and presentation (W3-5).
+
+        Pipeline:
+          OpaqueHDR -> Exposure/Tone Mapping -> Debug View / Triangle Viz ->
+          UI -> Debug Overlay -> Presentation
+
+        Optional stages are safely bypassed when disabled.
+        """
+        settings = self.settings.presentation
+        hdr_tex = self._hdr_target.color_texture if self._hdr_target is not None else None
+        if hdr_tex is None:
+            return
+
+        # Start timing for debug overlay.
+        self.debug_overlay.begin_frame()
+
+        # Apply exposure + tone mapping into a final HDR target.
+        # We render into the HDR target itself (ping-pong not needed since
+        # presentation reads from it).
+        self.graphics.device.begin_pass(self._hdr_target, clear=True)
+        self.graphics.device.bind_texture(hdr_tex, unit=0)
+        self.graphics.device.set_uniform(self._post_program, "u_HDR", 0)
+        self.graphics.device.set_uniform(self._post_program, "u_InverseScreenSize",
+                                         (1.0 / self.graphics.width, 1.0 / self.graphics.height))
+        self.graphics.device.set_uniform(self._post_program, "u_Exposure",
+                                         settings.exposure * (1.0 + settings.exposure_compensation * 0.1))
+        self.graphics.device.set_uniform(self._post_program, "u_FxaaEnabled",
+                                         1 if self.settings.fxaa_enabled else 0)
+        self.graphics.device.draw_indexed(self._fullscreen_mesh, self._post_program,
+                                          index_count=3, instance_count=1)
+        self.graphics.device.end_pass()
+        self.diagnostics.draw_submissions += 1
+
+        # Debug view overrides presentation.
+        debug_view = self.settings.presentation.debug_view
+        if debug_view != DebugView.NONE and self.debug_views is not None:
+            resources = {}
+            if self._surface_targets is not None:
+                resources["normals"] = self._surface_targets.normal.color_texture
+                resources["depth"] = self._surface_targets.depth.depth_texture
+            resources["hdr"] = self._hdr_target.color_texture
+            if self.volumetric_system is not None:
+                grid = self.volumetric_system.grid
+                resources["volumetric_density"] = grid.density_texture
+            if self._shadow_target is not None:
+                resources["shadow_visibility"] = self._shadow_target.depth_texture
+            dvs = DebugViewSettings(
+                view=debug_view,
+                exposure=settings.exposure,
+                near_plane=settings.near_distance if hasattr(settings, 'near_distance') else 0.1,
+                far_plane=settings.far_distance if hasattr(settings, 'far_distance') else 500.0,
+            )
+            self.debug_views.render(debug_view, resources, dvs, output_target=self._hdr_target)
+            self.diagnostics.draw_submissions += 1
+
+        # Presentation mode.
+        self.presentation.present(
+            mode=settings.mode,
+            hdr_texture=self._hdr_target.color_texture,
+            exposure=settings.exposure,
+            tone_mapping_enabled=settings.tone_mapping_enabled,
+            gamma_correction=settings.gamma_correction,
+            constant_color=settings.constant_color,
+            output_target=None,  # present to screen
+        )
+        self.diagnostics.draw_submissions += 1
+
+        # UI rendering (after tone mapping, before debug overlay).
+        if settings.ui_enabled and self.ui_renderer is not None:
+            self._render_ui(view)
+
+        # Debug overlay.
+        if settings.debug_overlay_enabled:
+            self._render_debug_overlay(view)
+
+        # Update diagnostics.
+        self.diagnostics.presentation_mode = settings.mode.value
+        self.diagnostics.debug_view = debug_view.value
+        self.diagnostics.triangle_debug_mode = self.settings.presentation.triangle_debug.value
+        self.diagnostics.debug_overlay_enabled = settings.debug_overlay_enabled
+        self.diagnostics.ui_enabled = settings.ui_enabled
+        self.diagnostics.frame_time_ms = self.debug_overlay._data.frame_time_ms
+        self.diagnostics.fps = self.debug_overlay._data.fps
+        self.diagnostics.draw_calls = self.diagnostics.draw_submissions
+
+    def _render_ui(self, view: RenderView) -> None:
+        """Render basic screen-space UI after tone mapping."""
+        ui = self.ui_renderer
+        ui.clear()
+        # Example UI: a solid rectangle in the top-left corner.
+        ui.add_rect(UIRect(x=10, y=10, width=100, height=50,
+                           color=(0.2, 0.6, 1.0, 0.8), layer=0))
+        # Example text.
+        ui.add_text(UIText(x=10, y=70, text="PyMordial W3-5",
+                           font_size=16.0, color=(1.0, 1.0, 1.0, 1.0),
+                           anchor=UIAnchor.TOP_LEFT, layer=1))
+
+        # Submit UI quads as a batched fullscreen pass.
+        self.graphics.device.begin_pass(None, clear=True)
+        rects = ui.get_rects()
+        for rect in rects:
+            # Use the post program as a simple quad drawer with a color uniform.
+            # In a full implementation this would use a dedicated UI program.
+            self.graphics.device.set_uniform(self._post_program, "u_HDR", 0)
+            self.graphics.device.bind_texture(self._hdr_target.color_texture, unit=0)
+            self.graphics.device.draw_indexed(self._fullscreen_mesh, self._post_program,
+                                              index_count=3, instance_count=1)
+        self.graphics.device.end_pass()
+        self.diagnostics.draw_submissions += 1
+
+    def _render_debug_overlay(self, view: RenderView) -> None:
+        """Render the debug overlay text lines."""
+        overlay = self.debug_overlay
+        lines = overlay.get_lines()
+        if not lines:
+            return
+        # Update overlay data from diagnostics.
+        overlay.update_data(
+            width=self.graphics.width,
+            height=self.graphics.height,
+            backend=getattr(self.graphics.capabilities, "backend", "unknown"),
+            debug_view=self.settings.presentation.debug_view.value,
+            features=[
+                f"ssrt:{int(self.settings.ssrt.enabled)}",
+                f"gi:{int(self.settings.gi.enabled)}",
+                f"ao:{int(self.settings.ao.enabled)}",
+                f"ssr:{int(self.settings.ssr.enabled)}",
+                f"volumetrics:{int(self.settings.volumetric.enabled)}",
+                f"particles:{int(self.particle_system is not None)}",
+            ],
+            draw_calls=self.diagnostics.draw_submissions,
+            triangle_count=self.diagnostics.visible_instances * 12,  # approx
+            render_graph_passes=self.diagnostics.frame_passes,
+        )
+        # Render overlay text as UI quads (delegated to UI renderer).
+        # In a full implementation this would use a text atlas.
+        y = 20
+        for line in lines:
+            overlay.add_text(UIText(x=10, y=y, text=line, font_size=14.0,
+                                    color=(0.0, 1.0, 0.0, 1.0),
+                                    anchor=UIAnchor.TOP_LEFT))
+            y += 18
+
+    def render_triangle_debug(self, view: RenderView, vp) -> None:
+        """Render triangle debug visualization through the real geometry path."""
+        mode = self.settings.presentation.triangle_debug
+        if mode == TriangleDebugMode.NONE:
+            return
+        if self.triangle_viz is None:
+            return
+
+        cam_pos = getattr(view.camera, "position", np.array([0, 0, 5], dtype=np.float32))
+        draw_id = 0
+        for instance in view.visible_instances:
+            index_count = self.graphics.device.mesh_index_count(instance.mesh)
+            if index_count <= 0:
+                continue
+            program_name = mode.value
+            self.triangle_viz.render_triangles(
+                mesh=instance.mesh,
+                program_name=program_name,
+                model_matrix=instance.transform,
+                view_projection_matrix=vp,
+                camera_position=cam_pos,
+                index_count=index_count,
+                instance_count=1,
+                edge_thickness=self.settings.presentation.triangle_edge_thickness,
+                draw_id=draw_id,
+            )
+            draw_id += 1
+            self.diagnostics.draw_submissions += 1
+            self.diagnostics.triangle_count += index_count // 3

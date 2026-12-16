@@ -1,0 +1,173 @@
+"""W3-5 Presentation pipeline.
+
+Provides the authoritative presentation path with three diagnostic modes:
+
+- HDR_INPUT: present the existing HDR scene (default)
+- CONSTANT_COLOR: solid magenta frame (bypasses all scene rendering)
+- PROCEDURAL_GRADIENT: fullscreen procedural gradient
+
+Also handles HDR finishing: exposure, ACES tone mapping, gamma correction,
+and color-space handling.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+
+from engine import ShaderStage
+
+
+class PresentationMode(str, Enum):
+    HDR_INPUT = "hdr_input"
+    CONSTANT_COLOR = "constant_color"
+    PROCEDURAL_GRADIENT = "procedural_gradient"
+
+
+@dataclass(slots=True)
+class PresentationSettings:
+    mode: PresentationMode = PresentationMode.HDR_INPUT
+    constant_color: tuple[float, float, float, float] = (1.0, 0.0, 1.0, 1.0)
+    exposure: float = 1.0
+    exposure_compensation: float = 0.0
+    tone_mapping_enabled: bool = True
+    gamma_correction: bool = True
+
+
+class PresentationPipeline:
+    """Manages the final presentation path.
+
+    Owns the presentation shader programs and executes the selected
+    presentation mode. Does not modify upstream HDR resources.
+    """
+
+    def __init__(self, graphics, fullscreen_mesh) -> None:
+        self.graphics = graphics
+        self._fullscreen_mesh = fullscreen_mesh
+        self._programs: dict[str, object] = {}
+        self._initialized = False
+
+    def initialize(self) -> None:
+        if self._initialized:
+            return
+        self._initialized = True
+        gfx = self.graphics.device
+        fs_vert = (
+            "#version 450 core\n"
+            "out vec2 v_UV;\n"
+            "void main() {\n"
+            "    vec2 p;\n"
+            "    if (gl_VertexID == 0) p = vec2(-1.0, -1.0);\n"
+            "    else if (gl_VertexID == 1) p = vec2(3.0, -1.0);\n"
+            "    else p = vec2(-1.0, 3.0);\n"
+            "    gl_Position = vec4(p, 0.0, 1.0);\n"
+            "    v_UV = p * 0.5 + 0.5;\n"
+            "}\n"
+        )
+
+        # Constant color presentation.
+        const_frag = (
+            "#version 450 core\n"
+            "in vec2 v_UV;\n"
+            "layout(location=0) out vec4 out_Color;\n"
+            "uniform vec4 u_Color;\n"
+            "void main() { out_Color = u_Color; }\n"
+        )
+        self._programs["constant"] = gfx.create_program({
+            ShaderStage.VERTEX: gfx.create_shader(ShaderStage.VERTEX, fs_vert, "pres_const.vert"),
+            ShaderStage.FRAGMENT: gfx.create_shader(ShaderStage.FRAGMENT, const_frag, "pres_const.frag"),
+        }, name="pres_constant")
+
+        # Procedural gradient presentation.
+        grad_frag = (
+            "#version 450 core\n"
+            "in vec2 v_UV;\n"
+            "layout(location=0) out vec4 out_Color;\n"
+            "uniform vec2 u_InvScreenSize;\n"
+            "void main() {\n"
+            "    vec2 uv = v_UV;\n"
+            "    vec3 g = vec3(uv.x, uv.y, 0.5 + 0.5 * sin(uv.x * 6.28318));\n"
+            "    out_Color = vec4(g, 1.0);\n"
+            "}\n"
+        )
+        self._programs["gradient"] = gfx.create_program({
+            ShaderStage.VERTEX: gfx.create_shader(ShaderStage.VERTEX, fs_vert, "pres_grad.vert"),
+            ShaderStage.FRAGMENT: gfx.create_shader(ShaderStage.FRAGMENT, grad_frag, "pres_grad.frag"),
+        }, name="pres_gradient")
+
+        # HDR input presentation (exposure + tone mapping + gamma).
+        hdr_frag = (
+            "#version 450 core\n"
+            "in vec2 v_UV;\n"
+            "layout(location=0) out vec4 out_Color;\n"
+            "uniform sampler2D u_HDR;\n"
+            "uniform vec2 u_InvScreenSize;\n"
+            "uniform float u_Exposure;\n"
+            "uniform int u_ToneMapEnabled;\n"
+            "uniform int u_GammaEnabled;\n"
+            "vec3 aces(vec3 x) {\n"
+            "    float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;\n"
+            "    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);\n"
+            "}\n"
+            "void main() {\n"
+            "    vec3 c = texture(u_HDR, v_UV).rgb * u_Exposure;\n"
+            "    if (u_ToneMapEnabled == 1) c = aces(c);\n"
+            "    if (u_GammaEnabled == 1) c = pow(c, vec3(1.0 / 2.2));\n"
+            "    out_Color = vec4(c, 1.0);\n"
+            "}\n"
+        )
+        self._programs["hdr_input"] = gfx.create_program({
+            ShaderStage.VERTEX: gfx.create_shader(ShaderStage.VERTEX, fs_vert, "pres_hdr.vert"),
+            ShaderStage.FRAGMENT: gfx.create_shader(ShaderStage.FRAGMENT, hdr_frag, "pres_hdr.frag"),
+        }, name="pres_hdr_input")
+
+    def present(
+        self,
+        mode: PresentationMode,
+        hdr_texture,
+        exposure: float,
+        tone_mapping_enabled: bool,
+        gamma_correction: bool,
+        constant_color: tuple[float, float, float, float],
+        output_target=None,
+    ) -> None:
+        """Execute the selected presentation mode.
+
+        Writes to output_target (defaults to the screen/default framebuffer).
+        """
+        gfx = self.graphics
+        device = gfx.device
+        prog = self._programs.get(mode.value)
+        if prog is None:
+            prog = self._programs["hdr_input"]
+
+        device.begin_pass(output_target, clear=True)
+        if mode == PresentationMode.CONSTANT_COLOR:
+            device.bind_texture(hdr_texture, unit=0)  # bind to avoid unbound sampler
+            device.set_uniform(prog, "u_Color", constant_color)
+        elif mode == PresentationMode.PROCEDURAL_GRADIENT:
+            device.bind_texture(hdr_texture, unit=0)
+            device.set_uniform(prog, "u_InvScreenSize",
+                               (1.0 / gfx.width, 1.0 / gfx.height))
+        else:  # HDR_INPUT
+            device.bind_texture(hdr_texture, unit=0)
+            device.set_uniform(prog, "u_HDR", 0)
+            device.set_uniform(prog, "u_InvScreenSize",
+                               (1.0 / gfx.width, 1.0 / gfx.height))
+            device.set_uniform(prog, "u_Exposure", exposure)
+            device.set_uniform(prog, "u_ToneMapEnabled", 1 if tone_mapping_enabled else 0)
+            device.set_uniform(prog, "u_GammaEnabled", 1 if gamma_correction else 0)
+
+        device.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
+        device.end_pass()
+
+    def shutdown(self) -> None:
+        self._initialized = False
+        self._programs = {}
+
+
+__all__ = [
+    "PresentationMode",
+    "PresentationSettings",
+    "PresentationPipeline",
+]
