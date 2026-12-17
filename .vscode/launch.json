@@ -1,0 +1,15 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Debug PyMordial Graphics",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "playability_testbed.main",
+            "cwd": "${workspaceFolder}/projects/playability-testbed",
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            "subProcess": false
+        }
+    ]
+}

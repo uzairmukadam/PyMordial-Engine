@@ -11,6 +11,7 @@ from typing import Optional
 
 import pygame
 
+from engine.graphics.device import WindowPresenter
 from engine.input.device import InputDevice, InputDeviceError
 from engine.input.types import (
     GamepadAxis,
@@ -164,6 +165,18 @@ _PYGAME_TO_GAMEPAD_AXIS = {
     4: GamepadAxis.LEFT_TRIGGER,
     5: GamepadAxis.RIGHT_TRIGGER,
 }
+
+
+class PygameWindowPresenter:
+    """Window presenter for the pygame-owned window.
+
+    Performs buffer swapping via ``pygame.display.flip()`` for the window
+    created and owned by the pygame input backend.
+    """
+
+    def present(self) -> None:
+        """Present the completed frame to the visible pygame window."""
+        pygame.display.flip()
 
 
 class PygameInputDevice(InputDevice):
@@ -407,6 +420,16 @@ class PygameInputDevice(InputDevice):
 
     def set_window_title(self, title: str) -> None:
         pygame.display.set_caption(title)
+
+    @property
+    def presenter(self) -> Optional[PygameWindowPresenter]:
+        """Return the window presenter for the pygame-owned window.
+
+        Returns None until the window has been created (start() called).
+        """
+        if not self._started or pygame.display.get_surface() is None:
+            return None
+        return PygameWindowPresenter()
 
     @property
     def quit_requested(self) -> bool:

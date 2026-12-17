@@ -11,7 +11,11 @@ from typing import Optional
 import moderngl
 import numpy as np
 
-from engine.graphics.device import GraphicsDevice, GraphicsDeviceError
+from engine.graphics.device import (
+    GraphicsDevice,
+    GraphicsDeviceError,
+    WindowPresenter,
+)
 from engine.graphics.handles import (
     BufferHandle,
     MeshHandle,
@@ -183,6 +187,7 @@ class OpenGLBackend(GraphicsDevice):
         "_width",
         "_height",
         "_headless",
+        "_presenter",
         "_buffers",
         "_textures",
         "_samplers",
@@ -202,7 +207,13 @@ class OpenGLBackend(GraphicsDevice):
         "_blend_dst",
     )
 
-    def __init__(self, width: int = 1280, height: int = 720, headless: bool = False) -> None:
+    def __init__(
+        self,
+        width: int = 1280,
+        height: int = 720,
+        headless: bool = False,
+        presenter: Optional[WindowPresenter] = None,
+    ) -> None:
         try:
             if headless:
                 self._ctx = moderngl.create_context(standalone=True)
@@ -217,6 +228,7 @@ class OpenGLBackend(GraphicsDevice):
         self._width = width
         self._height = height
         self._headless = headless
+        self._presenter = presenter
 
         self._buffers = _ResourceTable()
         self._textures = _ResourceTable()
@@ -263,11 +275,15 @@ class OpenGLBackend(GraphicsDevice):
         self._ctx.enable(moderngl.CULL_FACE)
 
     def end_frame(self) -> None:
-        if not self._headless and self._ctx.screen is not None:
-            try:
-                self._ctx.screen.swap_buffers()
-            except Exception:
-                pass
+        if self._headless:
+            return
+        if self._presenter is None:
+            raise GraphicsDeviceError(
+                "No window presenter configured for OpenGLBackend.end_frame(). "
+                "The active window backend must provide a WindowPresenter to "
+                "perform buffer swapping. OpenGLBackend does not own the window."
+            )
+        self._presenter.present()
 
     def resize(self, width: int, height: int) -> None:
         if width <= 0 or height <= 0:
@@ -587,7 +603,8 @@ class OpenGLBackend(GraphicsDevice):
     def _use_framebuffer(self, fbo) -> None:
         if self._current_framebuffer is not fbo:
             self._current_framebuffer = fbo
-            self._ctx.framebuffer = fbo
+            if fbo is not None:
+                fbo.use()
 
     def _apply_default_state(self) -> None:
         self._ctx.enable(moderngl.DEPTH_TEST)

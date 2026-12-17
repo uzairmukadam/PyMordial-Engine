@@ -182,6 +182,7 @@ class PlayabilityTestbed:
             width=1280,
             height=720,
             headless=False,
+            presenter=self.app.input.device.presenter,
         )
         self.app.start_audio()
 

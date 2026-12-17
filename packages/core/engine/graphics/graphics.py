@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from engine.graphics.device import GraphicsDevice
+from engine.graphics.device import GraphicsDevice, WindowPresenter
 from engine.graphics.handles import (
     MeshHandle,
     NULL_HANDLE,
@@ -52,6 +52,7 @@ class Graphics:
         height: int = 720,
         headless: bool = False,
         device: Optional[GraphicsDevice] = None,
+        presenter: Optional[WindowPresenter] = None,
     ) -> None:
         if device is not None and not isinstance(device, GraphicsDevice):
             raise TypeError("Graphics device must implement GraphicsDevice")
@@ -61,6 +62,7 @@ class Graphics:
                 width=width,
                 height=height,
                 headless=headless,
+                presenter=presenter,
             )
         self._device: GraphicsDevice = device
         self._width = width

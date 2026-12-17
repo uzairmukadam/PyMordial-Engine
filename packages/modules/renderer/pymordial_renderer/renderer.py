@@ -697,6 +697,34 @@ void main() {
     v_UV=p*0.5+0.5;
 }
 """, POST_FRAGMENT)
+        # UI program: draws screen-space colored rects with alpha blending over
+        # the existing final image. Does not clear or overwrite the full frame.
+        self._ui_program=self._compile("renderer_ui",
+            """
+#version 450 core
+in vec2 uv0;
+out vec2 v_UV;
+void main() {
+    vec2 p=vec2(gl_VertexID==1 ? 3.0 : -1.0, gl_VertexID==2 ? 3.0 : -1.0);
+    gl_Position=vec4(p,0.0,1.0);
+    v_UV=p*0.5+0.5;
+}
+""",
+            """
+#version 450 core
+in vec2 v_UV;
+layout(location=0) out vec4 out_Color;
+uniform vec4 u_Color;
+uniform vec2 u_RectMin;
+uniform vec2 u_RectMax;
+void main() {
+    if (v_UV.x < u_RectMin.x || v_UV.x > u_RectMax.x ||
+        v_UV.y < u_RectMin.y || v_UV.y > u_RectMax.y) {
+        discard;
+    }
+    out_Color = u_Color;
+}
+""")
         surface_vert=PBR_VERTEX
         self._surface_normal_program=self._compile("renderer_surface_normal",surface_vert,"""#version 450 core
 in vec3 v_Normal; layout(location=0) out vec4 out_Normal; void main(){ out_Normal=vec4(normalize(v_Normal)*0.5+0.5,1); }""")
@@ -1264,8 +1292,8 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
 
         # HDR surface pass.
         self.graphics.begin_frame()
+        self.graphics.device.begin_pass(self._hdr_target, clear=False)
         self.graphics.clear((0.04,0.06,0.10,1.0),depth=1.0)
-        self.graphics.device.begin_pass(self._hdr_target,clear=True)
         point=next((l for l in view.lights if l.kind=="point"),None)
         spot=next((l for l in view.lights if l.kind=="spot"),None)
         for key,batch in batches.items():
@@ -1388,24 +1416,11 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
         # Start timing for debug overlay.
         self.debug_overlay.begin_frame()
 
-        # Apply exposure + tone mapping into a final HDR target.
-        # We render into the HDR target itself (ping-pong not needed since
-        # presentation reads from it).
-        self.graphics.device.begin_pass(self._hdr_target, clear=True)
-        self.graphics.device.bind_texture(hdr_tex, unit=0)
-        self.graphics.device.set_uniform(self._post_program, "u_HDR", 0)
-        self.graphics.device.set_uniform(self._post_program, "u_InverseScreenSize",
-                                         (1.0 / self.graphics.width, 1.0 / self.graphics.height))
-        self.graphics.device.set_uniform(self._post_program, "u_Exposure",
-                                         settings.exposure * (1.0 + settings.exposure_compensation * 0.1))
-        self.graphics.device.set_uniform(self._post_program, "u_FxaaEnabled",
-                                         1 if self.settings.fxaa_enabled else 0)
-        self.graphics.device.draw_indexed(self._fullscreen_mesh, self._post_program,
-                                          index_count=3, instance_count=1)
-        self.graphics.device.end_pass()
-        self.diagnostics.draw_submissions += 1
-
-        # Debug view overrides presentation.
+        # Apply exposure + tone mapping during presentation (HDR_INPUT mode).
+        # The HDR target is the source only; presentation writes to the final
+        # framebuffer. Writing tone mapping back into _hdr_target here would
+        # bind the same texture as both input and output (feedback loop, GPA2-001).
+        # Do not render into _hdr_target; keep it valid as the tone-mapping source.
         debug_view = self.settings.presentation.debug_view
         if debug_view != DebugView.NONE and self.debug_views is not None:
             resources = {}
@@ -1458,28 +1473,36 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
         self.diagnostics.draw_calls = self.diagnostics.draw_submissions
 
     def _render_ui(self, view: RenderView) -> None:
-        """Render basic screen-space UI after tone mapping."""
+        """Render screen-space UI over the existing final image.
+
+        UI is drawn without clearing the default framebuffer so the presented
+        image is preserved. Rects are drawn over the existing content; no
+        fullscreen overwrite occurs.
+        """
         ui = self.ui_renderer
         ui.clear()
         # Example UI: a solid rectangle in the top-left corner.
         ui.add_rect(UIRect(x=10, y=10, width=100, height=50,
                            color=(0.2, 0.6, 1.0, 0.8), layer=0))
-        # Example text.
+        # Example text placeholder (drawn as a rect in this minimal path).
         ui.add_text(UIText(x=10, y=70, text="PyMordial W3-5",
                            font_size=16.0, color=(1.0, 1.0, 1.0, 1.0),
                            anchor=UIAnchor.TOP_LEFT, layer=1))
 
-        # Submit UI quads as a batched fullscreen pass.
-        self.graphics.device.begin_pass(None, clear=True)
+        device = self.graphics.device
         rects = ui.get_rects()
         for rect in rects:
-            # Use the post program as a simple quad drawer with a color uniform.
-            # In a full implementation this would use a dedicated UI program.
-            self.graphics.device.set_uniform(self._post_program, "u_HDR", 0)
-            self.graphics.device.bind_texture(self._hdr_target.color_texture, unit=0)
-            self.graphics.device.draw_indexed(self._fullscreen_mesh, self._post_program,
-                                              index_count=3, instance_count=1)
-        self.graphics.device.end_pass()
+            x, y = ui.anchor_position(rect, self.graphics.width, self.graphics.height)
+            w, h = ui.convert_size_to_ndc(rect.width, rect.height,
+                                          self.graphics.width, self.graphics.height)
+            nx, ny = ui.convert_to_ndc(x, y, self.graphics.width, self.graphics.height)
+            device.set_uniform(self._ui_program, "u_Color", rect.color)
+            device.set_uniform(self._ui_program, "u_RectMin",
+                               (nx, ny - h))
+            device.set_uniform(self._ui_program, "u_RectMax",
+                               (nx + w, ny))
+            device.draw_indexed(self._fullscreen_mesh, self._ui_program,
+                                index_count=3, instance_count=1)
         self.diagnostics.draw_submissions += 1
 
     def _render_debug_overlay(self, view: RenderView) -> None:

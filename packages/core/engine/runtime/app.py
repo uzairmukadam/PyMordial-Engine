@@ -129,11 +129,18 @@ class Application:
         height: int = 720,
         headless: bool = False,
         device=None,
+        presenter=None,
     ) -> Graphics:
         """Initialize Graphics and wire CPU->GPU resource finalization."""
         if self.graphics is not None:
             return self.graphics
-        graphics = Graphics(width=width, height=height, headless=headless, device=device)
+        graphics = Graphics(
+            width=width,
+            height=height,
+            headless=headless,
+            device=device,
+            presenter=presenter,
+        )
         graphics.start()
         self.graphics = graphics
         self._gpu_cache = bind_gpu_finalization(self.resources, self.graphics)

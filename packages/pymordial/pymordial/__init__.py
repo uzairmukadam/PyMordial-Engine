@@ -26,10 +26,10 @@ def _create_audio_device():
     return PygameAudioDevice()
 
 
-def _create_graphics_device(*, width=1280, height=720, headless=False):
+def _create_graphics_device(*, width=1280, height=720, headless=False, presenter=None):
     from pymordial_graphics_opengl import OpenGLBackend
 
-    return OpenGLBackend(width=width, height=height, headless=headless)
+    return OpenGLBackend(width=width, height=height, headless=headless, presenter=presenter)
 
 
 def install_standard_providers() -> None:

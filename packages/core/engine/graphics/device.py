@@ -7,7 +7,7 @@ Backend objects remain private to the backend module.
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, Protocol
 
 from engine.graphics.handles import (
     BufferHandle,
@@ -272,7 +272,25 @@ class GraphicsDevice:
         raise NotImplementedError
 
 
+class WindowPresenter(Protocol):
+    """Minimal presentation contract for the active window backend.
+
+    The window backend that creates and owns the visible window is
+    responsible for presenting (buffer swapping) the completed frame.
+    Graphics providers must not assume which library owns the window.
+    """
+
+    def present(self) -> None:
+        """Present the completed frame to the visible window.
+
+        Raises:
+            GraphicsDeviceError: if presentation fails.
+        """
+        ...
+
+
 __all__ = [
     "GraphicsDevice",
     "GraphicsDeviceError",
+    "WindowPresenter",
 ]

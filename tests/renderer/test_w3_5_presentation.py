@@ -28,6 +28,10 @@ from pymordial_renderer import (
     UISettings,
 )
 
+import numpy as np
+
+from engine.graphics.device import WindowPresenter
+
 
 def test_presentation_modes():
     """All three presentation modes are valid enum values."""
@@ -171,3 +175,215 @@ def test_ui_settings_defaults():
     assert s.reference_width == 1280
     assert s.reference_height == 720
     assert s.scale_to_reference is False
+
+
+# --------------------------------------------------------------------------- #
+# GPA2-002: Presentation ownership
+# --------------------------------------------------------------------------- #
+
+class _RecordingPresenter:
+    """Test double implementing WindowPresenter."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.fail = False
+
+    def present(self) -> None:
+        self.calls += 1
+        if self.fail:
+            raise RuntimeError("presentation failed")
+
+
+def test_presenter_protocol_is_callable():
+    """WindowPresenter is a structural protocol with a present() method."""
+    p = _RecordingPresenter()
+    assert callable(p.present)
+    p.present()
+    assert p.calls == 1
+
+
+def test_end_frame_delegates_to_presenter_once():
+    """OpenGLBackend.end_frame invokes the configured presenter exactly once."""
+    from pymordial_graphics_opengl import OpenGLBackend
+
+    presenter = _RecordingPresenter()
+    backend = OpenGLBackend(width=64, height=64, headless=True, presenter=presenter)
+    try:
+        # Simulate a visible (non-headless) backend without a real window.
+        backend._headless = False
+        backend.end_frame()
+        assert presenter.calls == 1
+    finally:
+        backend.shutdown()
+
+
+def test_end_frame_headless_no_presenter():
+    """Headless end_frame does not require a presenter."""
+    from pymordial_graphics_opengl import OpenGLBackend
+
+    backend = OpenGLBackend(width=64, height=64, headless=True, presenter=None)
+    try:
+        backend.end_frame()
+    finally:
+        backend.shutdown()
+
+
+def test_end_frame_missing_presenter_raises():
+    """Visible end_frame without a presenter raises a clear error."""
+    from pymordial_graphics_opengl import OpenGLBackend
+
+    backend = OpenGLBackend(width=64, height=64, headless=True, presenter=None)
+    try:
+        backend._headless = False
+        try:
+            backend.end_frame()
+            assert False, "expected GraphicsDeviceError"
+        except Exception as exc:
+            assert "No window presenter" in str(exc)
+    finally:
+        backend.shutdown()
+
+
+def test_end_frame_presentation_error_propagates():
+    """Presentation failures are not silently swallowed."""
+    from pymordial_graphics_opengl import OpenGLBackend
+
+    presenter = _RecordingPresenter()
+    presenter.fail = True
+    backend = OpenGLBackend(width=64, height=64, headless=True, presenter=presenter)
+    try:
+        backend._headless = False
+        try:
+            backend.end_frame()
+            assert False, "expected presentation error to propagate"
+        except RuntimeError as exc:
+            assert "presentation failed" in str(exc)
+    finally:
+        backend.shutdown()
+
+
+# --------------------------------------------------------------------------- #
+# GPA2-001: HDR framebuffer feedback loop
+# --------------------------------------------------------------------------- #
+
+def test_tone_mapping_writes_to_distinct_destination(monkeypatch):
+    """render_final_composition must not bind _hdr_target as both input and output.
+
+    The tone-mapping pass that previously read _hdr_target.color_texture while
+    drawing into _hdr_target is removed; presentation now performs tone mapping
+    into the final framebuffer. This test verifies the renderer no longer
+    begins a pass targeting _hdr_target for tone mapping.
+    """
+    import engine
+    from pymordial_renderer import (
+        FirstPartyRenderer,
+        RendererSettings,
+        RendererMaterial,
+        ShadingModel,
+        AlphaMode,
+        RenderLight,
+    )
+
+    app = engine.Application(engine.AppConfig(name="feedback", headless=True))
+    gfx = app.start_graphics(headless=True)
+    ecs = engine.World()
+    entity = ecs.create_entity()
+    ecs.add_transform(entity)
+    ecs.set_trs(entity, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), (1.0, 1.0, 1.0))
+    renderer = FirstPartyRenderer(gfx, ecs, RendererSettings())
+    mesh = renderer.create_box_mesh()
+    renderer.register_entity(
+        entity, mesh,
+        RendererMaterial("pbr", base_color=(0.8, 0.2, 0.1, 1.0), shading_model=ShadingModel.STANDARD_PBR),
+    )
+    renderer.register_scene_light(RenderLight(
+        kind="directional", direction=(0.0, -1.0, 0.0), color=(1.0, 1.0, 1.0), intensity=3.0,
+    ))
+    renderer.initialize()
+    renderer.extract_scene()
+    camera = engine.PerspectiveCamera(position=np.array([0.0, 3.0, 8.0], dtype=np.float32),
+                                      target=np.array([0.0, 0.0, 0.0], dtype=np.float32))
+    view = renderer.create_view(camera)
+
+    # Count how many times _hdr_target is used as a draw target during
+    # render_final_composition (tone mapping / final composition). The removed
+    # tone-mapping pass previously drew into _hdr_target while sampling it
+    # (feedback loop, GPA2-001). It must not draw into _hdr_target at all.
+    hdr_draw_count = 0
+    real_begin_pass = gfx.device.begin_pass
+
+    def capturing_begin_pass(target, clear=True):
+        nonlocal hdr_draw_count
+        if target is renderer._hdr_target:
+            hdr_draw_count += 1
+        return real_begin_pass(target, clear=clear)
+
+    monkeypatch.setattr(gfx.device, "begin_pass", capturing_begin_pass)
+
+    # Only measure during final composition; earlier SSRT/volumetric passes
+    # legitimately compose into _hdr_target and are not part of the loop.
+    renderer.render_final_composition(view, view.camera.view_projection_matrix(),
+                                      np.array([0.0, 3.0, 8.0], dtype=np.float32))
+
+    renderer.shutdown()
+    app.shutdown()
+
+    # render_final_composition must not draw into _hdr_target.
+    assert hdr_draw_count == 0
+
+
+# --------------------------------------------------------------------------- #
+# GPA2-003: UI composition
+# --------------------------------------------------------------------------- #
+
+def test_ui_render_does_not_clear_default_framebuffer(monkeypatch):
+    """_render_ui must not call begin_pass(None, clear=True) on the default framebuffer."""
+    import engine
+    from pymordial_renderer import (
+        FirstPartyRenderer,
+        RendererSettings,
+        RendererMaterial,
+        ShadingModel,
+        AlphaMode,
+        RenderLight,
+    )
+
+    app = engine.Application(engine.AppConfig(name="ui-clear", headless=True))
+    gfx = app.start_graphics(headless=True)
+    ecs = engine.World()
+    entity = ecs.create_entity()
+    ecs.add_transform(entity)
+    ecs.set_trs(entity, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), (1.0, 1.0, 1.0))
+    renderer = FirstPartyRenderer(gfx, ecs, RendererSettings())
+    mesh = renderer.create_box_mesh()
+    renderer.register_entity(
+        entity, mesh,
+        RendererMaterial("pbr", base_color=(0.8, 0.2, 0.1, 1.0), shading_model=ShadingModel.STANDARD_PBR),
+    )
+    renderer.register_scene_light(RenderLight(
+        kind="directional", direction=(0.0, -1.0, 0.0), color=(1.0, 1.0, 1.0), intensity=3.0,
+    ))
+    renderer.initialize()
+    renderer.extract_scene()
+    camera = engine.PerspectiveCamera(position=np.array([0.0, 3.0, 8.0], dtype=np.float32),
+                                      target=np.array([0.0, 0.0, 0.0], dtype=np.float32))
+    view = renderer.create_view(camera)
+
+    # _render_ui no longer calls begin_pass at all; verify it directly.
+    ui_cleared_default = []
+    real_begin_pass = gfx.device.begin_pass
+
+    def capturing_begin_pass(target, clear=True):
+        if target is None and clear:
+            ui_cleared_default.append(True)
+        return real_begin_pass(target, clear=clear)
+
+    monkeypatch.setattr(gfx.device, "begin_pass", capturing_begin_pass)
+
+    renderer._render_ui(view)
+
+    renderer.shutdown()
+    app.shutdown()
+
+    # UI must not clear the default framebuffer.
+    assert ui_cleared_default == []
