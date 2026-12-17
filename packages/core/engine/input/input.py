@@ -117,6 +117,15 @@ class Input:
     def set_window_title(self, title: str) -> None:
         self._device.set_window_title(title)
 
+    def set_mouse_captured(self, captured: bool) -> None:
+        """Enable or disable persistent mouse capture."""
+        self._device.set_mouse_captured(captured)
+
+    @property
+    def mouse_captured(self) -> bool:
+        """Return True when mouse capture is currently active."""
+        return self._device.mouse_captured
+
     @property
     def quit_requested(self) -> bool:
         return self._device.quit_requested

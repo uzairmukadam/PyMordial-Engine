@@ -263,3 +263,73 @@ def test_key_code_isolation():
     assert inp.key_pressed(Key.SPACE) is False
     inp.end_frame()
     inp.shutdown()
+
+
+# --------------------------------------------------------------------------- #
+# Persistent mouse capture and focus safety
+# --------------------------------------------------------------------------- #
+
+
+def test_persistent_mouse_capture_focus_and_shutdown(monkeypatch):
+    grab_calls: list[bool] = []
+    visible_calls: list[bool] = []
+    monkeypatch.setattr(pygame.event, "set_grab", lambda value: grab_calls.append(bool(value)))
+    monkeypatch.setattr(pygame.mouse, "set_visible", lambda value: visible_calls.append(bool(value)))
+
+    inp = Input()
+    inp.start()
+    inp.set_mouse_captured(True)
+    assert inp.mouse_captured is True
+    assert grab_calls[-1] is True
+    assert visible_calls[-1] is False
+
+    # First motion after enabling capture is discarded to avoid initial jump.
+    inp.begin_frame()
+    inp.process_event(_make_mouse_motion(100, 100, 50, -30))
+    assert inp.mouse_delta() == (0.0, 0.0)
+    inp.process_event(_make_mouse_motion(110, 105, 10, 5))
+    assert inp.mouse_delta() == (10.0, 5.0)
+    inp.end_frame()
+
+    # Mouse button release and Escape do not release capture.
+    inp.begin_frame()
+    inp.process_event(_make_mouse_button_event(1, False))
+    inp.process_event(_make_key_event(pygame.K_ESCAPE, True))
+    assert inp.mouse_captured is True
+    assert grab_calls[-1] is True
+    assert visible_calls[-1] is False
+    inp.end_frame()
+
+    # Focus loss releases OS grab, restores cursor, stops mouse delta, and clears held keys/buttons.
+    inp.begin_frame()
+    inp.process_event(_make_key_event(pygame.K_w, True))
+    inp.process_event(_make_mouse_button_event(1, True))
+    assert inp.key_down(Key.W) is True
+    assert inp.mouse_button_down(MouseButton.LEFT) is True
+    inp.process_event(pygame.event.Event(pygame.WINDOWFOCUSLOST))
+    assert inp.mouse_captured is False
+    assert inp.key_down(Key.W) is False
+    assert inp.mouse_button_down(MouseButton.LEFT) is False
+    assert grab_calls[-1] is False
+    assert visible_calls[-1] is True
+    inp.process_event(_make_mouse_motion(200, 200, 40, -20))
+    assert inp.mouse_delta() == (0.0, 0.0)
+    inp.end_frame()
+
+    # Focus regain restores capture and discards stale first delta.
+    inp.begin_frame()
+    inp.process_event(pygame.event.Event(pygame.WINDOWFOCUSGAINED))
+    assert inp.mouse_captured is True
+    assert grab_calls[-1] is True
+    assert visible_calls[-1] is False
+    inp.process_event(_make_mouse_motion(150, 150, -80, 60))
+    assert inp.mouse_delta() == (0.0, 0.0)
+    inp.process_event(_make_mouse_motion(155, 152, 5, 2))
+    assert inp.mouse_delta() == (5.0, 2.0)
+    inp.end_frame()
+
+    # Shutdown restores normal cursor and releases grab.
+    inp.shutdown()
+    assert inp.mouse_captured is False
+    assert grab_calls[-1] is False
+    assert visible_calls[-1] is True

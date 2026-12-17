@@ -214,3 +214,22 @@ def test_mouse_1d_and_2d_axis():
     device.mouse_delta_value = (4.0, -2.0)
     actions.update(device)
     assert actions.axis2d("camera") == (4.0, -2.0)
+
+
+def test_gamepad_disconnect_clears_active_id_and_resets_axes():
+    actions = make_actions()
+    device = FakeInput()
+    device.gamepads = (GamepadDeviceInfo(12, "Pad"),)
+    device.gamepad_axes[12] = {GamepadAxis.LEFT_X: 0.8, GamepadAxis.RIGHT_X: 0.9}
+    actions.update(device)
+    assert actions.active_control_scheme is ControlScheme.GAMEPAD
+    assert actions.active_gamepad_id == 12
+    assert actions.axis2d("move") == (0.8, 0.0)
+
+    # Simulate disconnect: gamepad removed from device list.
+    device.gamepads = ()
+    device.gamepad_axes.clear()
+    actions.update(device)
+    assert actions.active_gamepad_id is None
+    assert actions.axis2d("move") == (0.0, 0.0)
+    assert actions.axis2d("camera") == (0.0, 0.0)

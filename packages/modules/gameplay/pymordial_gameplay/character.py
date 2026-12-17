@@ -26,6 +26,18 @@ class CharacterConfig:
     collider_half_height: float = 0.45
     collider_radius: float = 0.30
 
+    def __post_init__(self) -> None:
+        if self.acceleration < 0.0 or self.deceleration < 0.0:
+            raise ValueError("CharacterConfig acceleration and deceleration must be >= 0")
+        if self.max_speed < 0.0:
+            raise ValueError("CharacterConfig.max_speed must be >= 0")
+        if self.jump_impulse < 0.0:
+            raise ValueError("CharacterConfig.jump_impulse must be >= 0")
+        if self.ground_probe_distance < 0.0:
+            raise ValueError("CharacterConfig.ground_probe_distance must be >= 0")
+        if self.collider_half_height <= 0.0 or self.collider_radius <= 0.0:
+            raise ValueError("CharacterConfig collider dimensions must be > 0")
+
 
 @dataclass(frozen=True, slots=True)
 class MovementIntent:
@@ -115,8 +127,12 @@ class CharacterMotor:
         *,
         jump_requested: bool = False,
     ) -> None:
-        x = max(-1.0, min(1.0, float(planar[0])))
-        y = max(-1.0, min(1.0, float(planar[1])))
+        raw_x = float(planar[0])
+        raw_y = float(planar[1])
+        if not (math.isfinite(raw_x) and math.isfinite(raw_y)):
+            raw_x, raw_y = 0.0, 0.0
+        x = max(-1.0, min(1.0, raw_x))
+        y = max(-1.0, min(1.0, raw_y))
         self._intent = MovementIntent((x, y), jump_requested)
 
     def request_jump(self) -> None:
@@ -139,6 +155,8 @@ class CharacterMotor:
         self._external_velocity_decay = max(0.0, min(1.0, float(decay)))
 
     def fixed_update(self, dt: float) -> None:
+        if not math.isfinite(dt) or dt <= 0.0:
+            return
         transform = self.ecs.get_transform(self.entity)
         if transform is not None:
             position = tuple(float(v) for v in transform.position)
@@ -240,20 +258,56 @@ class PlayerControllerModule(Module):
     def __init__(self) -> None:
         self.motor: CharacterMotor | None = None
         self.actions = None
+        self.camera = None
+        self._camera_module = None
 
     def bind_motor(self, motor: CharacterMotor) -> None:
         self.motor = motor
 
+    def bind_camera(self, camera) -> None:
+        self.camera = camera
+
     def on_attach(self, app) -> None:
         module = app.modules.get("pymordial.gameplay.actions")
         self.actions = None if module is None else getattr(module, "actions", None)
+        self._camera_module = app.modules.get("pymordial.gameplay.camera")
+
+    def _horizontal_camera_basis(self) -> tuple[tuple[float, float], tuple[float, float]]:
+        cam = self.camera
+        if cam is None and self._camera_module is not None:
+            rigs = getattr(self._camera_module, "rigs", None)
+            if rigs:
+                cam = getattr(rigs[0], "camera", None)
+        if cam is None:
+            return (1.0, 0.0), (0.0, -1.0)
+        fwd_x = float(cam.target[0] - cam.position[0])
+        fwd_z = float(cam.target[2] - cam.position[2])
+        fwd_len = math.hypot(fwd_x, fwd_z)
+        if fwd_len > 1e-6:
+            fwd_x /= fwd_len
+            fwd_z /= fwd_len
+        else:
+            fwd_x, fwd_z = 0.0, -1.0
+        # World up is (0, 1, 0): right = cross(forward_xz, up) = (-fwd_z, fwd_x).
+        right = (-fwd_z, fwd_x)
+        forward = (fwd_x, fwd_z)
+        return right, forward
 
     def on_fixed_update(self, app, dt: float) -> None:
         if self.motor is None or self.actions is None:
             return
-        move_x, move_y = self.actions.axis2d("move")
+        move_right, move_forward = self.actions.axis2d("move")
+        if not (math.isfinite(move_right) and math.isfinite(move_forward)):
+            move_right, move_forward = 0.0, 0.0
+        mag = math.hypot(move_right, move_forward)
+        if mag > 1.0:
+            move_right /= mag
+            move_forward /= mag
+        right, forward = self._horizontal_camera_basis()
+        world_x = right[0] * move_right + forward[0] * move_forward
+        world_z = right[1] * move_right + forward[1] * move_forward
         self.motor.set_movement_intent(
-            (move_x, move_y),
+            (world_x, world_z),
             jump_requested=self.actions.pressed("jump"),
         )
         self.motor.fixed_update(dt)

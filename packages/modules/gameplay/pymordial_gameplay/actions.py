@@ -204,6 +204,10 @@ class ActionSet:
 
     def update(self, input_service, dt: float = 0.0) -> None:
         self._cooldown = max(0.0, self._cooldown - max(0.0, dt))
+        if self.active_gamepad_id is not None:
+            connected_ids = {d.device_id for d in input_service.gamepad_devices()}
+            if self.active_gamepad_id not in connected_ids:
+                self.active_gamepad_id = None
         if self.scheme_mode is SchemeMode.AUTO:
             self._auto_switch(input_service)
 

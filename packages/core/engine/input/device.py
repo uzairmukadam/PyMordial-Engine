@@ -110,6 +110,15 @@ class InputDevice:
         """Set the provider-owned window title when a window is available."""
         return None
 
+    def set_mouse_captured(self, captured: bool) -> None:
+        """Enable or disable persistent mouse capture when supported."""
+        return None
+
+    @property
+    def mouse_captured(self) -> bool:
+        """Return True when mouse capture is currently active."""
+        return False
+
     @property
     def quit_requested(self) -> bool:
         """Return True when the input provider has observed a window quit."""

@@ -197,6 +197,9 @@ class PygameInputDevice(InputDevice):
         "_mouse_scroll_x",
         "_mouse_scroll_y",
         "_quit_requested",
+        "_mouse_capture_requested",
+        "_window_focused",
+        "_discard_next_mouse_motion",
         "_gamepads",
         "_gamepad_buttons_down",
         "_gamepad_buttons_pressed",
@@ -219,6 +222,9 @@ class PygameInputDevice(InputDevice):
         self._mouse_scroll_x = 0.0
         self._mouse_scroll_y = 0.0
         self._quit_requested = False
+        self._mouse_capture_requested = False
+        self._window_focused = True
+        self._discard_next_mouse_motion = False
         self._gamepads: dict[int, object] = {}
         self._gamepad_buttons_down: dict[int, set[GamepadButton]] = {}
         self._gamepad_buttons_pressed: dict[int, set[GamepadButton]] = {}
@@ -246,11 +252,19 @@ class PygameInputDevice(InputDevice):
             self._gamepad_buttons_pressed.setdefault(device_id, set())
             self._gamepad_buttons_released.setdefault(device_id, set())
             self._gamepad_axes.setdefault(device_id, {})
+        self._window_focused = True
+        self._discard_next_mouse_motion = False
         self._started = True
+        if self._mouse_capture_requested:
+            self._apply_mouse_capture(True)
 
     def shutdown(self) -> None:
         if not self._started:
             return
+        self._apply_mouse_capture(False)
+        self._mouse_capture_requested = False
+        self._window_focused = False
+        self._discard_next_mouse_motion = False
         self._keys_down.clear()
         self._keys_pressed.clear()
         self._keys_released.clear()
@@ -328,8 +342,38 @@ class PygameInputDevice(InputDevice):
         elif etype == pygame.MOUSEMOTION:
             self._mouse_x = float(event.pos[0])
             self._mouse_y = float(event.pos[1])
+            if not self._window_focused:
+                return
+            if self._discard_next_mouse_motion:
+                self._discard_next_mouse_motion = False
+                return
             self._mouse_dx += float(event.rel[0])
             self._mouse_dy += float(event.rel[1])
+        elif etype in (
+            getattr(pygame, "WINDOWFOCUSLOST", -1),
+            getattr(pygame, "WINDOWMINIMIZED", -1),
+        ):
+            self._window_focused = False
+            self._keys_down.clear()
+            self._keys_pressed.clear()
+            self._mouse_buttons_down.clear()
+            self._mouse_buttons_pressed.clear()
+            self._mouse_dx = 0.0
+            self._mouse_dy = 0.0
+            self._mouse_scroll_x = 0.0
+            self._mouse_scroll_y = 0.0
+            if self._mouse_capture_requested:
+                self._apply_mouse_capture(False)
+        elif etype in (
+            getattr(pygame, "WINDOWFOCUSGAINED", -1),
+            getattr(pygame, "WINDOWRESTORED", -1),
+        ):
+            self._window_focused = True
+            self._mouse_dx = 0.0
+            self._mouse_dy = 0.0
+            self._discard_next_mouse_motion = True
+            if self._mouse_capture_requested:
+                self._apply_mouse_capture(True)
         elif etype == pygame.MOUSEWHEEL:
             self._mouse_scroll_x += float(event.x)
             self._mouse_scroll_y += float(event.y)
@@ -420,6 +464,35 @@ class PygameInputDevice(InputDevice):
 
     def set_window_title(self, title: str) -> None:
         pygame.display.set_caption(title)
+
+    def _apply_mouse_capture(self, active: bool) -> None:
+        if pygame.display.get_surface() is None:
+            return
+        pygame.event.set_grab(active)
+        pygame.mouse.set_visible(not active)
+        if active:
+            # Drain any pending relative delta so enabling capture does not jump.
+            pygame.mouse.get_rel()
+
+    def set_mouse_captured(self, captured: bool) -> None:
+        self._mouse_capture_requested = bool(captured)
+        if not self._started:
+            return
+        if self._mouse_capture_requested and self._window_focused:
+            self._mouse_dx = 0.0
+            self._mouse_dy = 0.0
+            self._discard_next_mouse_motion = True
+            self._apply_mouse_capture(True)
+        else:
+            self._apply_mouse_capture(False)
+
+    @property
+    def mouse_captured(self) -> bool:
+        return bool(
+            self._started
+            and self._mouse_capture_requested
+            and self._window_focused
+        )
 
     @property
     def presenter(self) -> Optional[PygameWindowPresenter]:

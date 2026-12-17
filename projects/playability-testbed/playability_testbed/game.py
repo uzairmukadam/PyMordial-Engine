@@ -99,8 +99,8 @@ def make_actions() -> ActionSet:
         ActionValueType.AXIS_2D,
         ActionBinding.key_composite(pymordial.Key.D, pymordial.Key.A, axis="x"),
         ActionBinding.key_composite(pymordial.Key.W, pymordial.Key.S, axis="y"),
-        ActionBinding.gamepad_axis(pymordial.GamepadAxis.LEFT_X),
-        ActionBinding.gamepad_axis(pymordial.GamepadAxis.LEFT_Y),
+        ActionBinding.gamepad_axis(pymordial.GamepadAxis.LEFT_X, deadzone=0.12),
+        ActionBinding.gamepad_axis(pymordial.GamepadAxis.LEFT_Y, scale=-1.0, deadzone=0.12),
     )
     gameplay.bind(
         "jump",
@@ -112,8 +112,8 @@ def make_actions() -> ActionSet:
         "camera",
         ActionValueType.AXIS_2D,
         ActionBinding.mouse_delta("delta", 1.0),
-        ActionBinding.gamepad_axis(pymordial.GamepadAxis.RIGHT_X),
-        ActionBinding.gamepad_axis(pymordial.GamepadAxis.RIGHT_Y),
+        ActionBinding.gamepad_axis(pymordial.GamepadAxis.RIGHT_X, deadzone=0.0),
+        ActionBinding.gamepad_axis(pymordial.GamepadAxis.RIGHT_Y, deadzone=0.0),
     )
     for name, key in (
         ("reset", pymordial.Key.R),
@@ -163,6 +163,10 @@ class PlayabilityTestbed:
             pitch_max=0.60,
             responsiveness=10.0,
             sensitivity=0.003,
+            gamepad_deadzone=0.12,
+            gamepad_response_exponent=1.5,
+            gamepad_yaw_speed=240.0,
+            gamepad_pitch_speed=180.0,
         )
         self.camera_module = CameraRigModule()
         self.camera_module.add_rig(self.camera_rig)
@@ -184,6 +188,7 @@ class PlayabilityTestbed:
             headless=False,
             presenter=self.app.input.device.presenter,
         )
+        self.app.input.set_mouse_captured(True)
         self.app.start_audio()
 
         self.app.add_module_instance(self.action_module)

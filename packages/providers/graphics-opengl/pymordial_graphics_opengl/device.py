@@ -1,4 +1,4 @@
-﻿"""OpenGL/ModernGL backend for GraphicsDevice.
+"""OpenGL/ModernGL backend for GraphicsDevice.
 
 ModernGL/OpenGL objects remain private to this module. Higher layers hold a
 GraphicsDevice and opaque handles only.
