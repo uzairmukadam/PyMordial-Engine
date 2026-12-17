@@ -42,6 +42,29 @@ from engine.graphics.types import (
 )
 
 # --------------------------------------------------------------------------- #
+# Debugging
+# --------------------------------------------------------------------------- #
+
+import os
+
+_GRAPHICS_DEBUG = os.environ.get("PYMORDIAL_GRAPHICS_DEBUG") == "1"
+_GRAPHICS_DEBUG_COUNT = 0
+_GRAPHICS_DEBUG_LIMIT = 30
+
+
+def _graphics_debug(message: str) -> None:
+    global _GRAPHICS_DEBUG_COUNT
+
+    if not _GRAPHICS_DEBUG:
+        return
+
+    if _GRAPHICS_DEBUG_COUNT >= _GRAPHICS_DEBUG_LIMIT:
+        return
+
+    print(f"[GRAPHICS DEBUG] {message}", flush=True)
+    _GRAPHICS_DEBUG_COUNT += 1
+
+# --------------------------------------------------------------------------- #
 # Backend-neutral -> ModernGL translations
 # --------------------------------------------------------------------------- #
 
@@ -174,6 +197,7 @@ class _ResourceTable:
                     obj.release()
                 except Exception:
                     pass
+
         self._objects.clear()
         self._generations.clear()
         self._free.clear()
@@ -554,6 +578,16 @@ class OpenGLBackend(GraphicsDevice):
         vbo, ibo, vertex_count, index_count, topology, layout = mesh_entry
         active = set(program._attribute_locations) if hasattr(program, "_attribute_locations") else set()
         attribute_names = [attr.name for attr in layout.attributes if attr.name in active]
+
+        _graphics_debug(
+                        f"VAO: "
+                        f"active={sorted(active)} "
+                        f"bound={attribute_names} "
+                        f"layout={[a.name for a in layout.attributes]} "
+                        f"vertices={vertex_count} "
+                        f"indices={index_count}"
+                    )
+
         mode = _PRIMITIVE_TOPOLOGY_TO_MGL.get(topology, moderngl.TRIANGLES)
         if not attribute_names:
             return self._ctx.vertex_array(program, [], index_buffer=ibo, mode=mode)
@@ -601,8 +635,18 @@ class OpenGLBackend(GraphicsDevice):
             self._ctx.program = program
 
     def _use_framebuffer(self, fbo) -> None:
-        if self._current_framebuffer is not fbo:
+        previous = self._current_framebuffer
+
+        if previous is not fbo:
+            _graphics_debug(
+                f"FBO BIND: "
+                f"previous={getattr(previous, 'glo', None)} "
+                f"next={getattr(fbo, 'glo', None)} "
+                f"size={getattr(fbo, 'size', None)}"
+            )
+
             self._current_framebuffer = fbo
+
             if fbo is not None:
                 fbo.use()
 
@@ -669,6 +713,15 @@ class OpenGLBackend(GraphicsDevice):
             raise GraphicsDeviceError(f"Invalid or stale shader handle: {program}")
         self._use_program(prog)
         vao = self._vao_for(prog, entry)
+
+        _graphics_debug(
+                        f"DRAW: "
+                        f"indices={index_count} "
+                        f"instances={instance_count} "
+                        f"fbo={getattr(self._current_framebuffer, 'glo', None)} "
+                        f"viewport={self._ctx.viewport}"
+                    )
+
         vao.render(
             instances=instance_count,
             first=first_index,
@@ -791,7 +844,7 @@ class OpenGLBackend(GraphicsDevice):
             fbo.release()
             self._use_framebuffer(self._ctx.screen)
             return data
-        return self._ctx.screen.read()
+        return self._ctx.screen.read(viewport=(0, 0, w, h), components=4, dtype="f1")
 
 
 __all__ = ["OpenGLBackend"]

@@ -493,7 +493,7 @@ void main() {
     float refl_w = clamp(r_conf, 0.0, 1.0);
     float trans_w = clamp(t_conf, 0.0, 1.0);
     float total = refl_w + trans_w;
-    if (total > 0.0) {
+    if (total > 1.0) {
         refl_w /= total;
         trans_w /= total;
     }

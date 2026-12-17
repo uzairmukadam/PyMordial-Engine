@@ -595,6 +595,8 @@ class FirstPartyRenderer:
         self._programs: dict[object, object] = {}
         self._shadow_target = None
         self._hdr_target = None
+        self._hdr_scratch_target = None
+        self._copy_program = None
         self._surface_targets = None
         self._fullscreen_mesh = None
         self._post_program = None
@@ -856,6 +858,31 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
             TextureFormat.RGBA8_UNORM,
             TextureFormat.DEPTH32_FLOAT,
         )
+        self._hdr_scratch_target=self.graphics.create_render_target(
+            self.graphics.width,
+            self.graphics.height,
+            TextureFormat.RGBA8_UNORM,
+        )
+        self._copy_program=self._compile("renderer_copy",
+            """
+#version 450 core
+out vec2 v_UV;
+void main() {
+    vec2 p=vec2(gl_VertexID==1 ? 3.0 : -1.0, gl_VertexID==2 ? 3.0 : -1.0);
+    gl_Position=vec4(p,0.0,1.0);
+    v_UV=p*0.5+0.5;
+}
+""",
+            """
+#version 450 core
+in vec2 v_UV;
+layout(location=0) out vec4 out_Color;
+uniform sampler2D u_Source;
+void main() {
+    out_Color = texture(u_Source, v_UV);
+}
+""",
+        )
         self._height_texture=self.graphics.device.create_texture(TextureFormat.R8_UNORM,1,1,data=b"\x80")
         self._surface_targets = SurfaceDataTargets(
             self.graphics,
@@ -902,6 +929,8 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
             self.graphics.destroy_render_target(self._shadow_target)
         if self._hdr_target is not None:
             self.graphics.destroy_render_target(self._hdr_target)
+        if self._hdr_scratch_target is not None:
+            self.graphics.destroy_render_target(self._hdr_scratch_target)
         if self._surface_targets is not None:
             self._surface_targets.destroy()
         if self._height_texture is not None:
@@ -1119,10 +1148,20 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
         )
 
         # Phase 4: Volumetric composition over OpaqueHDR.
+        # Copy _hdr_target into _hdr_scratch_target so render_composition does not
+        # clear _hdr_target before sampling it or bind it as both input and output.
         radiance_tex = vsys.grid.radiance_texture
         transmittance_tex = vsys.grid.transmittance_texture
+        opaque_hdr_input = self._hdr_target.color_texture
+        if self._hdr_scratch_target is not None and self._copy_program is not None:
+            self.graphics.device.begin_pass(self._hdr_scratch_target, clear=True)
+            self.graphics.device.bind_texture(self._hdr_target.color_texture, unit=0)
+            self.graphics.device.set_uniform(self._copy_program, "u_Source", 0)
+            self.graphics.device.draw_indexed(self._fullscreen_mesh, self._copy_program, index_count=3, instance_count=1)
+            self.graphics.device.end_pass()
+            opaque_hdr_input = self._hdr_scratch_target.color_texture
         vp_sys.render_composition(
-            opaque_hdr_tex=self._hdr_target.color_texture,
+            opaque_hdr_tex=opaque_hdr_input,
             scene_depth_tex=depth_tex,
             volume_radiance_tex=radiance_tex,
             volume_transmittance_tex=transmittance_tex,

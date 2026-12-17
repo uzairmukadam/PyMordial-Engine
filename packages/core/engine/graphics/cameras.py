@@ -30,8 +30,8 @@ class PerspectiveCamera:
             [
                 [f / self.aspect, 0, 0, 0],
                 [0, f, 0, 0],
-                [0, 0, (self.far + self.near) * nf, -1.0],
-                [0, 0, 2.0 * self.far * self.near * nf, 0],
+                [0, 0, (self.far + self.near) * nf, 2.0 * self.far * self.near * nf],
+                [0, 0, -1.0, 0],
             ],
             dtype=np.float32,
         )
@@ -43,9 +43,9 @@ class PerspectiveCamera:
         right = right / np.linalg.norm(right)
         up = np.cross(right, forward)
         m = np.eye(4, dtype=np.float32)
-        m[0:3, 0] = right
-        m[0:3, 1] = up
-        m[0:3, 2] = -forward
+        m[0, 0:3] = right
+        m[1, 0:3] = up
+        m[2, 0:3] = -forward
         m[0:3, 3] = -np.array(
             [np.dot(right, self.position), np.dot(up, self.position), -np.dot(forward, self.position)]
         )
@@ -98,9 +98,9 @@ class OrthographicCamera:
         right = right / np.linalg.norm(right)
         up = np.cross(right, forward)
         m = np.eye(4, dtype=np.float32)
-        m[0:3, 0] = right
-        m[0:3, 1] = up
-        m[0:3, 2] = -forward
+        m[0, 0:3] = right
+        m[1, 0:3] = up
+        m[2, 0:3] = -forward
         m[0:3, 3] = -np.array(
             [np.dot(right, self.position), np.dot(up, self.position), -np.dot(forward, self.position)]
         )

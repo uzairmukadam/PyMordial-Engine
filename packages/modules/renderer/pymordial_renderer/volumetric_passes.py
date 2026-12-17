@@ -411,7 +411,7 @@ class VolumetricPasses:
         if prog is None:
             return
         gfx = self.graphics
-        gfx.device.begin_pass(output_target, clear=True)
+        gfx.device.begin_pass(output_target, clear=False)
         gfx.device.set_uniform(prog, "u_ViewProjection", view_projection)
         gfx.device.set_uniform(prog, "u_CameraRight", camera_right)
         gfx.device.set_uniform(prog, "u_CameraUp", camera_up)

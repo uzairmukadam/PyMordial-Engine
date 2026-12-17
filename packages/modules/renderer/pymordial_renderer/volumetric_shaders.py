@@ -299,10 +299,10 @@ vec4 vol_compose(
 ) {
     // Only apply volumetric contribution where froxel is in front of opaque geometry.
     float volume_visible = (froxel_depth < opaque_depth) ? 1.0 : 0.0;
-    float effective_T = 1.0 - density_factor * (1.0 - transmittance);
-    effective_T = clamp(effective_T, 0.0, 1.0) * volume_visible;
+    float raw_T = clamp(1.0 - density_factor * (1.0 - transmittance), 0.0, 1.0);
+    float effective_T = mix(1.0, raw_T, volume_visible);
 
-    vec3 result = opaque_hdr * effective_T + integrated_radiance;
+    vec3 result = opaque_hdr * effective_T + integrated_radiance * volume_visible;
     return vec4(result, 1.0);
 }
 """
