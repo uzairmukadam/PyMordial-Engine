@@ -48,6 +48,55 @@ def test_render_scene_static_extraction():
     app.shutdown()
 
 
+def test_registered_lights_survive_extraction():
+    """Independently registered scene lights must survive ECS instance extraction.
+
+    Regression test: extract_from_ecs() previously cleared self.lights, dropping
+    all registered lights so the renderer received zero lights and direct
+    lighting fell back to zero intensity.
+    """
+    ecs = engine.World()
+    entity = ecs.create_entity()
+    ecs.add_transform(entity)
+    ecs.set_trs(entity, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), (1.0, 1.0, 1.0))
+    app = engine.Application(engine.AppConfig(name="renderer-lights", headless=True))
+    gfx = app.start_graphics(headless=True)
+    renderer = FirstPartyRenderer(gfx, ecs, RendererSettings())
+    mesh = renderer.create_box_mesh()
+    material = RendererMaterial("pbr", base_color=(0.8, 0.2, 0.1, 1.0))
+    renderer.register_entity(entity, mesh, material)
+
+    # Register two lights independently of ECS.
+    renderer.register_scene_light(RenderLight(
+        kind="directional", direction=(0.0, -1.0, 0.0),
+        color=(1.0, 1.0, 1.0), intensity=3.0,
+    ))
+    renderer.register_scene_light(RenderLight(
+        kind="point", position=(5.0, 5.0, 5.0),
+        color=(1.0, 0.0, 0.0), intensity=2.0, radius=10.0,
+    ))
+
+    # First extraction: both lights survive.
+    scene = renderer.extract_scene()
+    assert len(scene.lights) == 2, f"expected 2 lights, got {len(scene.lights)}"
+    view = scene.create_view(engine.PerspectiveCamera(), (64, 64))
+    assert len(view.lights) == 2, f"expected 2 view lights, got {len(view.lights)}"
+
+    # Second extraction: no duplicate lights.
+    scene = renderer.extract_scene()
+    assert len(scene.lights) == 2, f"expected 2 lights after re-extract, got {len(scene.lights)}"
+    view = scene.create_view(engine.PerspectiveCamera(), (64, 64))
+    assert len(view.lights) == 2, f"expected 2 view lights after re-extract, got {len(view.lights)}"
+
+    # Explicit clearing still works.
+    renderer.clear_scene_lights()
+    scene = renderer.extract_scene()
+    assert len(scene.lights) == 0, f"expected 0 lights after clear, got {len(scene.lights)}"
+
+    renderer.shutdown()
+    app.shutdown()
+
+
 def test_skin_palette_from_animation_pose():
     skeleton = Skeleton((
         SkeletonBone("root"),

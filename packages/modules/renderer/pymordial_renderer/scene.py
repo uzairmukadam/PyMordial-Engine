@@ -70,9 +70,12 @@ class RenderScene:
         self.cameras.clear()
 
     def extract_from_ecs(self, ecs, registrations: dict) -> "RenderScene":
-        """Bounded extraction: ECS is queried once; renderer objects are reused."""
+        """Bounded extraction: ECS is queried once; renderer objects are reused.
+
+        Lights are independently managed via register_scene_light() /
+        clear_scene_lights() and must not be cleared by instance extraction.
+        """
         self.instances.clear()
-        self.lights.clear()
         for entity, registration in tuple(registrations.items()):
             if not ecs.is_alive(entity):
                 continue
