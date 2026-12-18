@@ -229,6 +229,7 @@ class OpenGLBackend(GraphicsDevice):
         "_blend_mode",
         "_blend_src",
         "_blend_dst",
+        "_subset_vao_cache",
     )
 
     def __init__(
@@ -287,6 +288,10 @@ class OpenGLBackend(GraphicsDevice):
         self._blend_mode = BlendMode.ADD
         self._blend_src = BlendFactor.ONE
         self._blend_dst = BlendFactor.ONE_MINUS_SRC_ALPHA
+        # VAOs built for programs that bind only a subset of the interleaved
+        # vertex attributes (e.g. the position-only shadow shader). Keyed by
+        # (program, mesh) so each is built once per mesh lifetime.
+        self._subset_vao_cache: dict[tuple, object] = {}
 
         self._apply_default_state()
 
@@ -331,6 +336,7 @@ class OpenGLBackend(GraphicsDevice):
         self._shaders.clear()
         self._render_targets.clear()
         self._meshes.clear()
+        self._subset_vao_cache.clear()
         try:
             self._ctx.release()
         except Exception:
@@ -574,6 +580,13 @@ class OpenGLBackend(GraphicsDevice):
 
         Only attributes active in the program are bound; ModernGL requires
         every bound attribute to be an active program attribute.
+
+        When the program consumes only a subset of the interleaved vertex
+        attributes (e.g. the position-only shadow shader), ModernGL deduces a
+        tightly-packed stride from the bound attributes alone, which is wrong
+        for an interleaved buffer. In that case a tightly-packed buffer
+        containing only the bound attributes is built and cached per mesh so
+        each vertex is read at the correct offset.
         """
         vbo, ibo, vertex_count, index_count, topology, layout = mesh_entry
         active = set(program._attribute_locations) if hasattr(program, "_attribute_locations") else set()
@@ -591,9 +604,57 @@ class OpenGLBackend(GraphicsDevice):
         mode = _PRIMITIVE_TOPOLOGY_TO_MGL.get(topology, moderngl.TRIANGLES)
         if not attribute_names:
             return self._ctx.vertex_array(program, [], index_buffer=ibo, mode=mode)
+        if len(attribute_names) == len(layout.attributes):
+            # All layout attributes are bound: the deduced stride matches the
+            # interleaved layout exactly.
+            return self._ctx.simple_vertex_array(
+                program,
+                vbo,
+                *attribute_names,
+                index_buffer=ibo,
+                mode=mode,
+            )
+        # Subset binding: build a tightly-packed buffer of just the bound
+        # attributes and cache the resulting VAO per mesh/program.
+        key = (id(program), id(vbo))
+        cached = self._subset_vao_cache.get(key)
+        if cached is not None:
+            return cached
+        vao = self._build_subset_vao(program, mesh_entry, attribute_names)
+        self._subset_vao_cache[key] = vao
+        return vao
+
+    def _build_subset_vao(self, program, mesh_entry, attribute_names):
+        """Build a VAO binding only ``attribute_names`` from an interleaved
+        vertex buffer.
+
+        ModernGL deduces a tightly-packed stride from the bound attributes,
+        which is wrong for an interleaved layout. The bound attributes are
+        copied into a tightly-packed buffer so each vertex is read at its real
+        offset with the mesh stride preserved.
+        """
+        vbo, ibo, vertex_count, index_count, topology, layout = mesh_entry
+        stride = int(layout.stride or 0)
+        if stride <= 0:
+            stride = sum(
+                _VERTEX_FORMAT_SIZE[attr.format] * 4 for attr in layout.attributes
+            )
+        bound_attrs = [attr for attr in layout.attributes if attr.name in set(attribute_names)]
+        elem = sum(_VERTEX_FORMAT_SIZE[a.format] * 4 for a in bound_attrs)
+        raw = vbo.read()
+        packed = bytearray(vertex_count * elem)
+        dst = 0
+        for vi in range(vertex_count):
+            src = vi * stride
+            for attr in bound_attrs:
+                n = _VERTEX_FORMAT_SIZE[attr.format] * 4
+                packed[dst:dst + n] = raw[src + attr.offset:src + attr.offset + n]
+                dst += n
+        new_vbo = self._ctx.buffer(bytes(packed))
+        mode = _PRIMITIVE_TOPOLOGY_TO_MGL.get(topology, moderngl.TRIANGLES)
         return self._ctx.simple_vertex_array(
             program,
-            vbo,
+            new_vbo,
             *attribute_names,
             index_buffer=ibo,
             mode=mode,

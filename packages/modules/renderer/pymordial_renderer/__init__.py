@@ -7,7 +7,14 @@ from .visibility import Bounds, Visibility, VisibilityDiagnostics
 from .displacement import DisplacementMode, DisplacementSettings, reference_pom_uv
 from .geaa import GEAAConfig, GEAAQuality, internal_edge
 from .materials import ShadingModel, AlphaMode, RendererMaterial, ShaderVariantKey, ShaderVariantCache
-from .shadows import ShadowSystem, ShadowDiagnostics
+from .shadows import (
+    ShadowSystem,
+    ShadowDiagnostics,
+    ShadowSettings,
+    ShadowCaster,
+    ShadowLight,
+    ShadowManager,
+)
 from .ssrt import SSRTHit, SSRTTraceParams, SSRTTransport, jitter_for_pixel
 from .ssrt import depth_to_view_position, view_to_world_position, world_to_uv
 from .ssrt_effects import (

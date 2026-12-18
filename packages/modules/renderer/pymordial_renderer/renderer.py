@@ -24,7 +24,12 @@ from .materials import (
     ShadingModel,
 )
 from .scene import RenderScene, RenderView
-from .shadows import ShadowSystem
+from .shadows import (
+    ShadowSystem,
+    ShadowSettings,
+    ShadowLight,
+    ShadowManager,
+)
 from .graph import RendererGraph
 from .hiz import HiZPyramid
 from .visibility import Visibility
@@ -91,6 +96,7 @@ uniform float u_SpotOuterCos;
 uniform mat4 u_ShadowMatrix;
 uniform sampler2D u_ShadowMap;
 uniform int u_ShadowEnabled;
+uniform int u_ReceiveShadow;
 uniform sampler2D u_HeightTexture;
 uniform int u_POMEnabled;
 uniform int u_POMMode;
@@ -153,7 +159,7 @@ vec2 pomDisplace(vec2 uv, vec3 viewDir) {
 }
 
 float shadowFactor(vec3 worldPosition, vec3 normal) {
-    if(u_ShadowEnabled==0) return 1.0;
+    if(u_ShadowEnabled==0 || u_ReceiveShadow==0) return 1.0;
     vec4 lp=u_ShadowMatrix*vec4(worldPosition+normal*0.015,1.0);
     vec3 p=lp.xyz/lp.w;
     p=p*0.5+0.5;
@@ -587,11 +593,15 @@ class FirstPartyRenderer:
         self.settings = settings if settings is not None else RendererSettings()
         self.scene = RenderScene()
         self.shadow_system = ShadowSystem(self.settings.shadow_resolution)
+        self.shadow_manager = ShadowManager(
+            ShadowSettings(resolution=self.settings.shadow_resolution)
+        )
         self.variant_cache = ShaderVariantCache()
         self.diagnostics = RendererDiagnostics()
         self.graph = RendererGraph()
         self.registrations: dict[object, dict] = {}
         self._mesh_cache: dict[tuple, object] = {}
+        self._mesh_local_bounds: dict[object, tuple] = {}
         self._programs: dict[object, object] = {}
         self._shadow_target = None
         self._hdr_target = None
@@ -628,13 +638,15 @@ class FirstPartyRenderer:
     def create_patch_mesh(self) -> object:
         return self.create_box_mesh(PrimitiveTopology.PATCHES)
 
-    def register_entity(self, entity, mesh, material: RendererMaterial, *, skinned=False, skin_palette=None, cast_shadow=True) -> None:
+    def register_entity(self, entity, mesh, material: RendererMaterial, *, skinned=False, skin_palette=None, cast_shadow=True, receive_shadow=True, bounds=None) -> None:
         self.registrations[entity] = {
             "mesh": mesh,
             "material": material,
             "skinned": skinned,
             "skin_palette": skin_palette,
             "cast_shadow": cast_shadow,
+            "receive_shadow": receive_shadow,
+            "bounds": bounds,
         }
 
     def unregister_entity(self, entity) -> bool:
@@ -673,7 +685,12 @@ class FirstPartyRenderer:
             uvs=np.asarray(uvs,dtype=np.float32),
             indices=np.asarray(indices,dtype=np.uint32),
         )
-        return self.graphics.create_mesh_from_cpu(cpu, topology=topology)
+        handle = self.graphics.create_mesh_from_cpu(cpu, topology=topology)
+        self._mesh_local_bounds[handle] = (
+            (-1.0, -1.0, -1.0),
+            (1.0, 1.0, 1.0),
+        )
+        return handle
 
     def _compile(self, name: str, vertex: str, fragment: str) -> object:
         vs=self.graphics.device.create_shader(ShaderStage.VERTEX,vertex,name=f"{name}.vert")
@@ -1270,6 +1287,80 @@ void main() {
             batches.setdefault(key,[]).append(instance)
         return batches
 
+    def _world_bounds_points(self, inst) -> list[np.ndarray]:
+        """World-space AABB corner points describing an instance.
+
+        Explicit world-space bounds (centre + half extents) are used when
+        supplied. Otherwise the world AABB is derived from the mesh's local
+        bounds and the instance transform, falling back to the instance world
+        position when neither is known.
+        """
+        bounds = getattr(inst, "bounds", None)
+        if bounds is not None:
+            cx, cy, cz, ex, ey, ez = (float(v) for v in bounds)
+            ex, ey, ez = abs(ex), abs(ey), abs(ez)
+            return [
+                np.array(
+                    [cx + sx * ex, cy + sy * ey, cz + sz * ez], dtype=np.float32
+                )
+                for sx in (-1.0, 1.0)
+                for sy in (-1.0, 1.0)
+                for sz in (-1.0, 1.0)
+            ]
+        local = self._mesh_local_bounds.get(getattr(inst, "mesh", None))
+        transform = np.asarray(
+            getattr(inst, "transform", np.eye(4)), dtype=np.float32
+        )
+        if local is not None:
+            lo, hi = local
+            points = []
+            for x in (lo[0], hi[0]):
+                for y in (lo[1], hi[1]):
+                    for z in (lo[2], hi[2]):
+                        world = transform @ np.array([x, y, z, 1.0], dtype=np.float32)
+                        points.append(world[:3].astype(np.float32))
+            return points
+        return [transform[:3, 3].astype(np.float32).copy()]
+
+    def _light_space_bounds(
+        self, view_m: np.ndarray, instances: list
+    ) -> tuple[np.ndarray | None, np.ndarray | None]:
+        mins: np.ndarray | None = None
+        maxs: np.ndarray | None = None
+        for inst in instances:
+            for p in self._world_bounds_points(inst):
+                p3 = (view_m @ np.append(p, 1.0))[:3]
+                if mins is None:
+                    mins = p3.copy()
+                    maxs = p3.copy()
+                else:
+                    mins = np.minimum(mins, p3)
+                    maxs = np.maximum(maxs, p3)
+        return mins, maxs
+
+    def _fit_light_bounds(
+        self, view_m: np.ndarray, casters: list, receivers: list | None = None
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
+        """Light-space bounds for the shadow projection.
+
+        XY is fitted to eligible casters (for a directional light the shadow
+        footprint has the same light-space XY as the caster). Z additionally
+        covers receivers so their depth coordinates stay inside the shadow
+        frustum instead of early-outing as lit. Returns
+        (caster_mins, caster_maxs, depth_mins, depth_maxs), or None when there
+        are no casters.
+        """
+        caster_mins, caster_maxs = self._light_space_bounds(view_m, casters)
+        if caster_mins is None:
+            return None
+        depth_instances = list(casters)
+        if receivers:
+            depth_instances.extend(
+                i for i in receivers if getattr(i, "receive_shadow", False)
+            )
+        depth_mins, depth_maxs = self._light_space_bounds(view_m, depth_instances)
+        return caster_mins, caster_maxs, depth_mins, depth_maxs
+
     def render_frame(self, view: RenderView) -> RendererDiagnostics:
         self.initialize()
         self.diagnostics.reset()
@@ -1288,44 +1379,133 @@ void main() {
         camera_position=getattr(view.camera,"position",np.array([0,0,5],dtype=np.float32))
 
         # Directional shadow pass.
-        directional=next((l for l in view.lights if l.kind=="directional"),None)
-        if directional is not None:
-            key=("directional",tuple(directional.direction),tuple(directional.position))
-            if self.shadow_system.allocate_directional(key):
-                self.graphics.device.begin_pass(self._shadow_target,clear=True)
-                light_direction=np.asarray(directional.direction,dtype=np.float32)
-                target=np.array([0,0,0],dtype=np.float32)
-                eye=-light_direction*20.0
-                look=np.array([0,0,-1],dtype=np.float32)
-                right=np.cross(look,np.asarray([0,1,0],dtype=np.float32))
-                if np.linalg.norm(right)<1e-4: right=np.array([1,0,0],dtype=np.float32)
-                else: right=right/np.linalg.norm(right)
-                up=np.cross(right,look)
-                up=up/np.linalg.norm(up)
-                view_m=np.eye(4,dtype=np.float32)
-                view_m[:3,0]=right
-                view_m[:3,1]=up
-                view_m[:3,2]=-look
-                view_m[:3,3]=-np.array([
-                    np.dot(right,eye),np.dot(up,eye),-np.dot(look,eye)
-                ],dtype=np.float32)
-                proj=np.array([
-                    [0.05,0,0,0],[0,0.05,0,0],[0,0,-1.0/100.0,0],[0,0,0,1]
-                ],dtype=np.float32)
-                light_vp=proj@view_m
-                self._shadow_matrix=light_vp
-                for instance in view.visible_instances:
-                    if not instance.cast_shadow:
-                        continue
-                    self.graphics.device.set_uniform(self._shadow_program,"u_Model",instance.transform)
-                    self.graphics.device.set_uniform(self._shadow_program,"u_LightViewProjection",light_vp)
+        directional = next((l for l in view.lights if l.kind == "directional"), None)
+        shadow_enabled = (
+            directional is not None
+            and bool(getattr(directional, "cast_shadow", False))
+            and self._shadow_target is not None
+            and self._shadow_target.depth_texture is not None
+        )
+        if shadow_enabled:
+            self.shadow_manager.register_light(
+                "directional",
+                ShadowLight(
+                    kind="directional",
+                    position=tuple(float(v) for v in directional.position),
+                    direction=tuple(float(v) for v in directional.direction),
+                    color=tuple(float(v) for v in directional.color),
+                    intensity=float(directional.intensity),
+                    cast_shadow=True,
+                ),
+            )
+            # Shadow casters come from the full extracted scene, not the
+            # camera-visible instance list, so off-screen geometry still casts.
+            shadow_instances = self.scene.instances or view.visible_instances
+            casters = [
+                i for i in shadow_instances if getattr(i, "cast_shadow", False)
+            ]
+            receivers = [
+                i for i in shadow_instances if getattr(i, "receive_shadow", False)
+            ]
+            for instance in casters:
+                self.shadow_manager.register_caster_update(
+                    instance.entity,
+                    instance.mesh,
+                    instance.material,
+                    instance.transform,
+                    bounds=instance.bounds,
+                    cast_shadow=instance.cast_shadow,
+                    receive_shadow=instance.receive_shadow,
+                    skinned=instance.skinned,
+                    skin_palette=instance.skin_palette,
+                )
+            self.graphics.device.begin_pass(self._shadow_target, clear=True)
+            light_direction = np.asarray(directional.direction, dtype=np.float32)
+            norm = float(np.linalg.norm(light_direction))
+            if norm < 1e-6:
+                light_direction = np.array([0.0, -1.0, 0.0], dtype=np.float32)
+            else:
+                light_direction = light_direction / norm
+            eye = -light_direction * 20.0
+            look = light_direction
+            world_up = np.asarray([0.0, 1.0, 0.0], dtype=np.float32)
+            right = np.cross(look, world_up)
+            if np.linalg.norm(right) < 1e-4:
+                right = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+            else:
+                right = right / np.linalg.norm(right)
+            up = np.cross(right, look)
+            up = up / np.linalg.norm(up)
+            view_m = np.eye(4, dtype=np.float32)
+            view_m[0, :3] = right
+            view_m[1, :3] = up
+            view_m[2, :3] = -look
+            view_m[:3, 3] = -np.array(
+                [np.dot(right, eye), np.dot(up, eye), -np.dot(look, eye)],
+                dtype=np.float32,
+            )
+            # Fit the orthographic projection to the light-space bounds of the
+            # shadow casters so every eligible caster is covered instead of being
+            # clipped by a fixed box. Receiver depth extent is included so
+            # receiver fragments do not early-out of the shadow comparison.
+            bounds = self._fit_light_bounds(view_m, casters, receivers)
+            if bounds is not None:
+                caster_mn, caster_mx, depth_mn, depth_mx = bounds
+                pad = 1.0
+                mn_xy = caster_mn[:2] - pad
+                mx_xy = caster_mx[:2] + pad
+                rx = max(float(mx_xy[0] - mn_xy[0]), 1e-4)
+                ry = max(float(mx_xy[1] - mn_xy[1]), 1e-4)
+                # Light-space view Z is negative for objects in front of the
+                # camera (standard lookAt convention). The nearest element has
+                # the least-negative Z (depth_mx[2]), the farthest the most
+                # negative (depth_mn[2]).
+                near_dist = -float(depth_mx[2]) - pad
+                far_dist = -float(depth_mn[2]) + pad
+                if far_dist <= near_dist:
+                    far_dist = near_dist + 1.0
+                rz = far_dist - near_dist
+                proj = np.array(
+                    [
+                        [2.0 / rx, 0, 0, -(mx_xy[0] + mn_xy[0]) / rx],
+                        [0, 2.0 / ry, 0, -(mx_xy[1] + mn_xy[1]) / ry],
+                        [0, 0, -2.0 / rz, -(far_dist + near_dist) / rz],
+                        [0, 0, 0, 1],
+                    ],
+                    dtype=np.float32,
+                )
+            else:
+                proj = np.array(
+                    [
+                        [0.05, 0, 0, 0],
+                        [0, 0.05, 0, 0],
+                        [0, 0, -1.0 / 100.0, 0],
+                        [0, 0, 0, 1],
+                    ],
+                    dtype=np.float32,
+                )
+            light_vp = proj @ view_m
+            self._shadow_matrix = light_vp
+            self.shadow_manager.set_shadow_matrix(light_vp)
+            draw_count = 0
+            for caster in self.shadow_manager.shadow_casters():
+                self.graphics.device.set_uniform(
+                    self._shadow_program, "u_Model", caster.transform
+                )
+                self.graphics.device.set_uniform(
+                    self._shadow_program, "u_LightViewProjection", light_vp
+                )
+                index_count = self.graphics.device.mesh_index_count(caster.mesh)
+                if index_count > 0:
                     self.graphics.device.draw_indexed(
-                        mesh=instance.mesh,
+                        mesh=caster.mesh,
                         program=self._shadow_program,
-                        index_count=self.graphics.device.mesh_index_count(instance.mesh),
+                        index_count=index_count,
                     )
-                self.graphics.device.end_pass()
-                self.shadow_system.mark_rendered()
+                    draw_count += 1
+            self.graphics.device.end_pass()
+            self.shadow_system.mark_rendered(draw_count)
+            self.shadow_manager.diagnostics.rendered = draw_count
 
         self.render_surface_data(view,vp)
 
@@ -1409,8 +1589,9 @@ void main() {
                     self.graphics.device.bind_texture(self._shadow_target.depth_texture,unit=0)
                 if is_pbr:
                     self.graphics.device.set_uniform(program,"u_ShadowMap",0)
-                    self.graphics.device.set_uniform(program,"u_ShadowEnabled",1 if directional is not None and self._shadow_target.depth_texture is not None else 0)
-                    self.graphics.device.set_uniform(program,"u_ShadowMatrix",self._shadow_matrix)
+                    self.graphics.device.set_uniform(program,"u_ShadowEnabled",1 if shadow_enabled else 0)
+                    self.graphics.device.set_uniform(program,"u_ShadowMatrix",self.shadow_manager.shadow_matrix())
+                    self.graphics.device.set_uniform(program,"u_ReceiveShadow",1 if instance.receive_shadow else 0)
                 if skinned and instance.skin_palette is not None:
                     palette=np.asarray(instance.skin_palette,dtype=np.float32).reshape(-1,16)
                     for bone_index,row in enumerate(palette[:64]):

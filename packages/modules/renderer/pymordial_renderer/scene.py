@@ -18,6 +18,7 @@ class RenderInstance:
     skinned: bool = False
     skin_palette: np.ndarray | None = None
     cast_shadow: bool = True
+    receive_shadow: bool = True
 
 
 @dataclass(slots=True)
@@ -95,6 +96,8 @@ class RenderScene:
                 skinned=bool(registration.get("skinned", False)),
                 skin_palette=registration.get("skin_palette"),
                 cast_shadow=bool(registration.get("cast_shadow", True)),
+                receive_shadow=bool(registration.get("receive_shadow", True)),
+                bounds=registration.get("bounds"),
             ))
         return self
 
