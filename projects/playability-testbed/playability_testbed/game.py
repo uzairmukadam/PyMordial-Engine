@@ -24,6 +24,7 @@ from pymordial_renderer import (
     FirstPartyRenderer,
     RendererMaterial,
     RendererSettings,
+    ShadowSettings,
     ShadingModel,
     AlphaMode,
     RenderLight,
@@ -177,6 +178,7 @@ class PlayabilityTestbed:
         self.renderer_box_mesh = None
         self.hiz = None
         self.visibility = None
+        self._validation_entities = []
 
     def start(self) -> None:
         self.app.start_input()
@@ -203,6 +205,16 @@ class PlayabilityTestbed:
             self.app.world.ecs,
             RendererSettings(
                 shadow_resolution=1024,
+                # S2 project override: four cascades, PCF 3x3, 512-unit range.
+                shadow=ShadowSettings(
+                    cascade_count=4,
+                    cascade_splits=(16.0, 32.0, 64.0),
+                    cascade_resolutions=(2048, 2048, 1024, 2048),
+                    max_distance=512.0,
+                    filter_mode="pcf",
+                    pcf_kernel=3,
+                    cascade_blend=0.1,
+                ),
                 exposure=1.2,
                 fxaa_enabled=True,
             ),
@@ -229,6 +241,7 @@ class PlayabilityTestbed:
         self.level_manager.current = self.layout_a.level
         self._install_layout(self.layout_a)
         self._create_player(self.layout_a.level.active_spawn)
+        self._install_shadow_validation_scene()
         self.state.level_status = "active"
         self._update_window_title()
 
@@ -282,6 +295,81 @@ class PlayabilityTestbed:
                 roughness=roughness,
             )
             self.renderer.register_entity(entity, self.renderer_box_mesh, material, cast_shadow=True)
+
+    def _install_shadow_validation_scene(self) -> None:
+        """S2 extended validation scene (additive; existing layout preserved).
+
+        Adds explicit ground receivers, casters at measured +Z distances
+        (8, 16, 32, 64, 128, 256, 512 world units), elevated casters, and
+        visible posts marking each distance. Entities are registered without
+        explicit bounds so the renderer's mesh-bounds derivation is exercised.
+        """
+        if self.renderer is None or self.renderer_box_mesh is None:
+            return
+        ecs = self.app.world.ecs
+
+        def add(name, half, position, color, cast):
+            entity = ecs.create_entity()
+            ecs.add_transform(entity)
+            ecs.set_trs(entity, position, (0.0, 0.0, 0.0, 1.0), half)
+            material = RendererMaterial(
+                name=f"shadow_validation_{name}",
+                shading_model=ShadingModel.STANDARD_PBR,
+                alpha_mode=AlphaMode.OPAQUE,
+                base_color=color,
+                metallic=0.05,
+                roughness=0.72,
+            )
+            self.renderer.register_entity(
+                entity,
+                self.renderer_box_mesh,
+                material,
+                cast_shadow=cast,
+                receive_shadow=True,
+            )
+            self._validation_entities.append(entity)
+
+        add(
+            "ground_receiver",
+            (80.0, 0.1, 300.0),
+            (0.0, -0.15, 250.0),
+            (0.45, 0.47, 0.5, 1.0),
+            False,
+        )
+        palette = (
+            (0.90, 0.25, 0.20, 1.0),
+            (0.95, 0.60, 0.15, 1.0),
+            (0.95, 0.90, 0.20, 1.0),
+            (0.25, 0.85, 0.35, 1.0),
+            (0.20, 0.70, 0.95, 1.0),
+            (0.55, 0.35, 0.95, 1.0),
+            (0.95, 0.35, 0.75, 1.0),
+        )
+        for index, distance in enumerate((8.0, 16.0, 32.0, 64.0, 128.0, 256.0, 512.0)):
+            color = palette[index % len(palette)]
+            add(
+                f"caster_{int(distance)}",
+                (1.5, 1.5, 1.5),
+                (0.0, 3.0, distance),
+                color,
+                True,
+            )
+            marker_half_height = max(0.5, distance * 0.02)
+            add(
+                f"marker_{int(distance)}",
+                (0.15, marker_half_height, 0.15),
+                (2.0, marker_half_height, distance),
+                color,
+                False,
+            )
+        for distance, height in ((12.0, 6.0), (24.0, 8.0), (48.0, 10.0), (96.0, 12.0)):
+            add(
+                f"elevated_{int(distance)}",
+                (1.2, 1.2, 1.2),
+                (-4.0, height, distance),
+                (0.85, 0.85, 0.9, 1.0),
+                True,
+            )
 
     def _create_player(self, spawn) -> None:
         if spawn is None:

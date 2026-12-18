@@ -28,6 +28,9 @@ class DebugView(str, Enum):
     HDR_LIGHTING = "hdr_lighting"
     VOLUMETRIC_DENSITY = "volumetric_density"
     SHADOW_VISIBILITY = "shadow_visibility"
+    SHADOW_CASCADE_INDEX = "shadow_cascade_index"
+    SHADOW_COVERAGE = "shadow_coverage"
+    SHADOW_TRANSITION = "shadow_transition"
 
 
 @dataclass(slots=True)

@@ -1,7 +1,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 import numpy as np
+
+
+def _is_power_of_two(value: object) -> bool:
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and value >= 16
+        and (value & (value - 1)) == 0
+    )
 
 
 @dataclass(slots=True)
@@ -17,15 +27,130 @@ class ShadowDiagnostics:
 
 @dataclass(slots=True)
 class ShadowSettings:
-    """Shadow configuration owned by the ShadowManager."""
+    """Typed shadow configuration owned by the ShadowManager.
+
+    S2 defaults describe four cascaded directional shadow maps. A single
+    cascade (``cascade_count=1``) is the preserved S1 fallback; use
+    :meth:`single` to construct it without specifying split/resolution tuples.
+    Distances are project world units.
+    """
 
     enabled: bool = True
     resolution: int = 1024
     bias: float = 0.0015
     normal_offset: float = 0.015
     pcf_enabled: bool = True
-    max_distance: float = 100.0
-    cascade_count: int = 1
+    max_distance: float = 512.0
+    cascade_count: int = 4
+    cascade_splits: tuple[float, ...] = (16.0, 32.0, 64.0)
+    cascade_resolutions: tuple[int, ...] = (2048, 2048, 1024, 2048)
+    filter_mode: str = "pcf"
+    pcf_kernel: int = 3
+    pcss_samples: int = 16
+    pcss_light_size: float = 1.5
+    cascade_blend: float = 0.1
+    # Configuration only for S3/S4 scheduling; S2 never defers updates.
+    update_intervals: tuple[int, ...] = (1, 1, 2, 4)
+
+    def __post_init__(self) -> None:
+        self.validate()
+
+    @classmethod
+    def single(cls, resolution: int = 1024, **overrides) -> "ShadowSettings":
+        """Build a validated single-cascade (S1 fallback) configuration."""
+        overrides.setdefault("resolution", resolution)
+        overrides.setdefault("cascade_count", 1)
+        overrides.setdefault("cascade_splits", ())
+        overrides.setdefault("cascade_resolutions", (resolution,))
+        overrides.setdefault("update_intervals", (1,))
+        return cls(**overrides)
+
+    def validate(self) -> None:
+        """Validate the complete configuration contract.
+
+        Raises ``ValueError`` for an invalid cascade count, non-increasing or
+        mismatched splits, mismatched/non-power-of-two resolutions, a finite
+        maximum distance not greater than the final split, invalid filter
+        choices, sample budgets, or transition widths.
+        """
+        if not _is_power_of_two(self.resolution):
+            raise ValueError(
+                "shadow resolution must be a positive power of two >= 16"
+            )
+        if not 1 <= int(self.cascade_count) <= 4:
+            raise ValueError("cascade_count must be between 1 and 4")
+        if not math.isfinite(float(self.max_distance)) or self.max_distance <= 0.0:
+            raise ValueError("max_distance must be finite and positive")
+        if self.filter_mode not in ("hard", "pcf", "pcss"):
+            raise ValueError("filter_mode must be 'hard', 'pcf', or 'pcss'")
+        if int(self.pcf_kernel) not in (1, 3, 5):
+            raise ValueError("pcf_kernel must be 1, 3, or 5")
+        if not 1 <= int(self.pcss_samples) <= 16:
+            raise ValueError("pcss_samples must be between 1 and 16")
+        if not math.isfinite(float(self.cascade_blend)) or not (
+            0.0 <= self.cascade_blend < 1.0
+        ):
+            raise ValueError("cascade_blend must be in [0, 1)")
+        if not math.isfinite(float(self.bias)) or self.bias <= 0.0:
+            raise ValueError("shadow bias must be finite and positive")
+        if not math.isfinite(float(self.normal_offset)) or self.normal_offset < 0.0:
+            raise ValueError("normal_offset must be finite and non-negative")
+        if not math.isfinite(float(self.pcss_light_size)) or self.pcss_light_size <= 0.0:
+            raise ValueError("pcss_light_size must be finite and positive")
+
+        if self.cascade_count == 1:
+            return
+
+        splits = tuple(float(s) for s in self.cascade_splits)
+        if len(splits) != self.cascade_count - 1:
+            raise ValueError(
+                "cascade_splits must contain cascade_count - 1 boundaries"
+            )
+        previous = 0.0
+        for split in splits:
+            if not math.isfinite(split) or split <= previous:
+                raise ValueError("cascade_splits must be finite and strictly increasing")
+            previous = split
+        if float(self.max_distance) <= splits[-1]:
+            raise ValueError("max_distance must be greater than the final split")
+
+        resolutions = tuple(self.cascade_resolutions)
+        if len(resolutions) != self.cascade_count:
+            raise ValueError(
+                "cascade_resolutions must contain one entry per cascade"
+            )
+        if not all(_is_power_of_two(r) for r in resolutions):
+            raise ValueError(
+                "cascade_resolutions must all be positive powers of two >= 16"
+            )
+        intervals = tuple(self.update_intervals)
+        if len(intervals) != self.cascade_count or any(
+            not isinstance(i, int) or isinstance(i, bool) or i < 1 for i in intervals
+        ):
+            raise ValueError(
+                "update_intervals must contain one positive integer per cascade"
+            )
+
+    def effective_resolutions(self) -> tuple[int, ...]:
+        if self.cascade_count == 1:
+            return (int(self.resolution),)
+        return tuple(int(r) for r in self.cascade_resolutions[: self.cascade_count])
+
+    def effective_splits(self) -> tuple[float, ...]:
+        """Far view-depth bound per cascade, including ``max_distance``."""
+        if self.cascade_count == 1:
+            return (float(self.max_distance),)
+        return tuple(float(s) for s in self.cascade_splits) + (
+            float(self.max_distance),
+        )
+
+    def effective_filter_mode(self) -> str:
+        if not self.pcf_enabled:
+            return "hard"
+        return self.filter_mode
+
+    def filter_mode_index(self) -> int:
+        return {"hard": 0, "pcf": 1, "pcss": 2}[self.effective_filter_mode()]
 
 
 @dataclass(slots=True)
@@ -137,6 +262,9 @@ class ShadowManager:
         self._next_light_id = 0
         self._directional_light: ShadowLight | None = None
         self._shadow_matrix = np.eye(4, dtype=np.float32)
+        self._cascade_matrices: list[np.ndarray] = []
+        self._cascade_splits: tuple[float, ...] = ()
+        self._cascade_resolutions: tuple[int, ...] = ()
         self._shadow_dirty = True
 
     # ------------------------------------------------------------------ lights
@@ -304,6 +432,42 @@ class ShadowManager:
         self._shadow_matrix = np.asarray(matrix, dtype=np.float32)
         self._shadow_dirty = False
 
+    # ------------------------------------------------------------ cascade matrices
+    def set_cascade_matrices(
+        self,
+        matrices: list[np.ndarray] | tuple[np.ndarray, ...],
+        *,
+        splits: tuple[float, ...] | None = None,
+        resolutions: tuple[int, ...] | None = None,
+    ) -> None:
+        """Store per-cascade light view-projection matrices.
+
+        The first cascade remains the single-cascade ``shadow_matrix`` so the
+        S1 API and consumers keep working unchanged.
+        """
+        self._cascade_matrices = [
+            np.asarray(matrix, dtype=np.float32) for matrix in matrices
+        ]
+        if self._cascade_matrices:
+            self._shadow_matrix = self._cascade_matrices[0]
+        if splits is not None:
+            self._cascade_splits = tuple(float(s) for s in splits)
+        if resolutions is not None:
+            self._cascade_resolutions = tuple(int(r) for r in resolutions)
+        self._shadow_dirty = False
+
+    def cascade_matrices(self) -> list[np.ndarray]:
+        return list(self._cascade_matrices)
+
+    def cascade_matrix(self, index: int) -> np.ndarray:
+        return self._cascade_matrices[index]
+
+    def cascade_splits(self) -> tuple[float, ...]:
+        return self._cascade_splits
+
+    def cascade_resolutions(self) -> tuple[int, ...]:
+        return self._cascade_resolutions
+
     def is_dirty(self) -> bool:
         return self._shadow_dirty
 
@@ -331,6 +495,14 @@ class ShadowManager:
             "bias": self.settings.bias,
             "normal_offset": self.settings.normal_offset,
             "pcf_enabled": self.settings.pcf_enabled,
+            "cascade_count": self.settings.cascade_count,
+            "cascade_splits": self.settings.effective_splits(),
+            "cascade_resolutions": self.settings.effective_resolutions(),
+            "filter_mode": self.settings.effective_filter_mode(),
+            "pcf_kernel": self.settings.pcf_kernel,
+            "pcss_samples": self.settings.pcss_samples,
+            "cascade_blend": self.settings.cascade_blend,
+            "update_intervals": tuple(self.settings.update_intervals),
         }
 
     def reset_frame(self) -> None:

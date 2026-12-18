@@ -34,6 +34,9 @@ def _make_renderer():
     settings = RendererSettings(
         ssrt=SSRTSettings(enabled=False),
         volumetric=VolumetricSettings(enabled=False),
+        # Existing S1 correctness tests exercise the preserved single-cascade
+        # fallback path.
+        shadow=ShadowSettings.single(1024),
     )
     renderer = FirstPartyRenderer(gfx, ecs, settings)
     return app, gfx, ecs, renderer
