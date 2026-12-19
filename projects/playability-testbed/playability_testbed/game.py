@@ -179,6 +179,7 @@ class PlayabilityTestbed:
         self.hiz = None
         self.visibility = None
         self._validation_entities = []
+        self._validation_bodies = []
 
     def start(self) -> None:
         self.app.start_input()
@@ -308,7 +309,7 @@ class PlayabilityTestbed:
             return
         ecs = self.app.world.ecs
 
-        def add(name, half, position, color, cast):
+        def add(name, half, position, color, cast, collide=True):
             entity = ecs.create_entity()
             ecs.add_transform(entity)
             ecs.set_trs(entity, position, (0.0, 0.0, 0.0, 1.0), half)
@@ -327,6 +328,25 @@ class PlayabilityTestbed:
                 cast_shadow=cast,
                 receive_shadow=True,
             )
+            if collide:
+                # Same world-owned static body/collider mechanism as layout
+                # scenery, with box dimensions matching the rendered half-size.
+                body = self.app.world.create_body_for_entity(
+                    entity,
+                    pymordial.BodyDescription(
+                        body_type=pymordial.BodyType.STATIC,
+                        position=position,
+                        rotation=(0.0, 0.0, 0.0, 1.0),
+                    ),
+                    pymordial.ColliderDescription(
+                        shape=pymordial.ColliderShape.BOX,
+                        dimensions=half,
+                        density=1.0,
+                        friction=0.8,
+                        restitution=0.0,
+                    ),
+                )
+                self._validation_bodies.append((name, entity, body))
             self._validation_entities.append(entity)
 
         add(
@@ -335,6 +355,7 @@ class PlayabilityTestbed:
             (0.0, -0.15, 250.0),
             (0.45, 0.47, 0.5, 1.0),
             False,
+            True,
         )
         palette = (
             (0.90, 0.25, 0.20, 1.0),
@@ -353,14 +374,18 @@ class PlayabilityTestbed:
                 (0.0, 3.0, distance),
                 color,
                 True,
+                True,
             )
             marker_half_height = max(0.5, distance * 0.02)
+            # Near marker posts are solid static pillars; far markers beyond
+            # the playable validation band stay decorative-only scale posts.
             add(
                 f"marker_{int(distance)}",
                 (0.15, marker_half_height, 0.15),
                 (2.0, marker_half_height, distance),
                 color,
                 False,
+                distance <= 64.0,
             )
         for distance, height in ((12.0, 6.0), (24.0, 8.0), (48.0, 10.0), (96.0, 12.0)):
             add(
@@ -368,6 +393,7 @@ class PlayabilityTestbed:
                 (1.2, 1.2, 1.2),
                 (-4.0, height, distance),
                 (0.85, 0.85, 0.9, 1.0),
+                True,
                 True,
             )
 

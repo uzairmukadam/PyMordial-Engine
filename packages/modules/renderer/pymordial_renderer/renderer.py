@@ -105,6 +105,9 @@ uniform mat4 u_ShadowMatrix2;
 uniform mat4 u_ShadowMatrix3;
 uniform vec4 u_CascadeSplits;
 uniform vec4 u_CascadeTexel;
+uniform vec4 u_CascadeDepthNear;
+uniform vec4 u_CascadeDepthSpan;
+uniform vec4 u_CascadeWorldTexel;
 uniform int u_CascadeCount;
 uniform float u_CascadeBlend;
 uniform int u_FilterMode;
@@ -179,17 +182,6 @@ vec2 pomDisplace(vec2 uv, vec3 viewDir) {
 int g_CascadeIndex = 0;
 float g_CascadeBlend = 0.0;
 
-const vec2 kPoisson16[16] = vec2[16](
-    vec2(-0.94201624, -0.39906216), vec2(0.94558609, -0.76890725),
-    vec2(-0.09418410, -0.92938870), vec2(0.34495938, 0.29387760),
-    vec2(-0.91588581, 0.45771432), vec2(-0.81544232, -0.87912464),
-    vec2(-0.38277543, 0.27676845), vec2(0.97484398, 0.75648379),
-    vec2(0.44323325, -0.97511554), vec2(0.53742981, -0.47373420),
-    vec2(-0.26496911, -0.41893023), vec2(0.79197514, 0.19090188),
-    vec2(-0.24188840, 0.99706507), vec2(-0.81409955, 0.91437590),
-    vec2(0.19984126, 0.78641367), vec2(0.14383161, -0.14100790)
-);
-
 float hardShadow(sampler2D shadowMap, vec3 p, float bias) {
     float depth = texture(shadowMap, p.xy).r;
     return (p.z - bias > depth) ? 0.0 : 1.0;
@@ -210,41 +202,240 @@ float pcfShadow(sampler2D shadowMap, vec3 p, float texel, float bias) {
     return lit / max(count, 1.0);
 }
 
-float pcssShadow(sampler2D shadowMap, vec3 p, float texel, float bias) {
+const float PCSS_SEARCH_RADIUS_TEXELS = 20.0;
+const float PCSS_MIN_FILTER_RADIUS_TEXELS = 1.0;
+const float PCSS_MAX_FILTER_RADIUS_TEXELS = 64.0;
+const float PCSS_MAX_FILTER_TAPS = 96.0;
+const float PCSS_GOLDEN_ANGLE = 2.39996323;
+const float PCSS_CLOSENESS_SCALE = 0.05;
+const int PCSS_SEARCH_TAPS = 16;
+
+// World/texel-anchored tap phase. Identical frame to frame and stable under
+// camera motion (unlike a screen-space phase, which crawls during a pan), yet
+// decorrelated between neighbouring pixels so the dither does not band.
+float shadowTapPhase(vec2 uv, float texel) {
+    vec2 texelCoord = uv / max(texel, 1e-6);
+    return fract(
+        52.9829189 * fract(dot(texelCoord, vec2(0.06711056, 0.00583715)))
+    ) * 6.28318530718;
+}
+
+vec2 vogelDiskSample(int sampleIndex, int sampleCount, float phase) {
+    float count = float(max(sampleCount, 1));
+    float r = sqrt((float(sampleIndex) + 0.5) / count);
+    float theta = float(sampleIndex) * PCSS_GOLDEN_ANGLE + phase;
+    return vec2(r * cos(theta), r * sin(theta));
+}
+
+bool shadowUvValid(vec2 uv) {
+    return uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0;
+}
+
+bool shadowDepthValid(float depth) {
+    return depth >= 0.0 && depth <= 1.0;
+}
+
+float cascadeDepthNear(int index) {
+    if (index <= 0) return u_CascadeDepthNear.x;
+    if (index == 1) return u_CascadeDepthNear.y;
+    if (index == 2) return u_CascadeDepthNear.z;
+    return u_CascadeDepthNear.w;
+}
+
+float cascadeDepthSpan(int index) {
+    if (index <= 0) return u_CascadeDepthSpan.x;
+    if (index == 1) return u_CascadeDepthSpan.y;
+    if (index == 2) return u_CascadeDepthSpan.z;
+    return u_CascadeDepthSpan.w;
+}
+
+float cascadeWorldTexel(int index) {
+    if (index <= 0) return u_CascadeWorldTexel.x;
+    if (index == 1) return u_CascadeWorldTexel.y;
+    if (index == 2) return u_CascadeWorldTexel.z;
+    return u_CascadeWorldTexel.w;
+}
+
+// Accumulate one blocker candidate into both a plain average and a
+// closeness-weighted average.
+//
+// The closeness weight falls off with the receiver-to-blocker gap measured in
+// cascade texels, so a blocker touching the receiver carries weight ~1.0 while
+// distant blockers contribute less. A plain average of blockers at different
+// gaps synthesizes an intermediate radius that matches no real caster and
+// reads as stacked contours; a pure max (closest blocker) is high-variance and
+// lets one outlier tap dominate a whole pixel. The closeness-weighted blend is
+// the reference PCSS estimate: it keeps the nearest caster dominant (contact
+// hardening) while averaging away outlier-tap noise, so overlapping blockers
+// at different depths do not produce artificial layered penumbrae.
+void pcssAccumulateBlocker(
+    float depth, float receiverDepth, float depthNear, float depthSpan,
+    float worldTexel, float receiverLinear,
+    inout float blockerSum, inout int blockerCount,
+    inout float closeBlockerSum, inout float closeWeightSum
+) {
+    if (!shadowDepthValid(depth) || depth >= receiverDepth) return;
+    blockerSum += depth;
+    blockerCount += 1;
+    float blockerLinear = depthNear + depth * depthSpan;
+    float gapTexels = max(receiverLinear - blockerLinear, 0.0)
+        / max(worldTexel, 1e-5);
+    float weight = 1.0 / max(1.0 + gapTexels * PCSS_CLOSENESS_SCALE, 1e-6);
+    closeBlockerSum += depth * weight;
+    closeWeightSum += weight;
+}
+
+float pcssShadow(
+    sampler2D shadowMap, vec3 p, float texel, float bias, int cascadeIndex
+) {
     int samples = clamp(u_PCSSSamples, 1, 16);
-    float searchRadius = 8.0 * texel;
+    float receiverDepth = p.z - bias;
+    float depthNear = cascadeDepthNear(cascadeIndex);
+    float depthSpan = max(cascadeDepthSpan(cascadeIndex), 1e-4);
+    float receiverLinear = depthNear + receiverDepth * depthSpan;
+    float worldTexel = max(cascadeWorldTexel(cascadeIndex), 1e-5);
+    float searchRadius = PCSS_SEARCH_RADIUS_TEXELS * texel;
+    float searchPhi = shadowTapPhase(p.xy, texel);
+
+    // ------------------------------------------------------------------
+    // Step 1: blocker search.
+    //
+    // The centre tap is included explicitly so a receiver directly under an
+    // occluder never reports "no blockers" because coarse search taps
+    // straddled the silhouette. The search radius is deliberately wider than
+    // the filter so the penumbra is always anchored in the region the search
+    // actually covered. A fixed moderate search budget keeps cost bounded and
+    // independent of the configured filter sample count.
+    // ------------------------------------------------------------------
     float blockerSum = 0.0;
     int blockerCount = 0;
-    for (int i = 0; i < 16; ++i) {
-        if (i >= samples) break;
-        float depth = texture(shadowMap, p.xy + kPoisson16[i] * searchRadius).r;
-        if (depth < p.z - bias) {
-            blockerSum += depth;
-            blockerCount += 1;
-        }
+    float closeBlockerSum = 0.0;
+    float closeWeightSum = 0.0;
+    pcssAccumulateBlocker(
+        texture(shadowMap, p.xy).r, receiverDepth, depthNear, depthSpan,
+        worldTexel, receiverLinear, blockerSum, blockerCount,
+        closeBlockerSum, closeWeightSum
+    );
+    for (int i = 0; i < PCSS_SEARCH_TAPS; ++i) {
+        vec2 uv = p.xy
+            + vogelDiskSample(i, PCSS_SEARCH_TAPS, searchPhi) * searchRadius;
+        if (!shadowUvValid(uv)) continue;
+        float depth = texture(shadowMap, uv).r;
+        pcssAccumulateBlocker(
+            depth, receiverDepth, depthNear, depthSpan, worldTexel,
+            receiverLinear, blockerSum, blockerCount,
+            closeBlockerSum, closeWeightSum
+        );
     }
     if (blockerCount == 0) return 1.0;
-    float averageBlocker = blockerSum / float(blockerCount);
-    float penumbra = clamp(
-        (p.z - averageBlocker) * u_PCSSLightSize / max(averageBlocker, 1e-4),
-        0.0, 1.0
-    );
-    float radius = penumbra * 12.0 * texel;
-    if (radius < texel * 0.5) return 0.0;
-    float lit = 0.0;
-    float count = 0.0;
-    for (int i = 0; i < 16; ++i) {
-        if (i >= samples) break;
-        float depth = texture(shadowMap, p.xy + kPoisson16[i] * radius).r;
-        lit += (p.z - bias > depth) ? 0.0 : 1.0;
-        count += 1.0;
+
+    // Stable blocker-depth estimate: closeness-weighted average. Falls back to
+    // the plain average when no weight could be accumulated (should not happen
+    // given blockerCount > 0, but kept defensive).
+    float closeBlocker = closeWeightSum > 1e-6
+        ? closeBlockerSum / closeWeightSum
+        : blockerSum / float(blockerCount);
+    if (!shadowDepthValid(closeBlocker)) return 1.0;
+
+    // ------------------------------------------------------------------
+    // Step 2: penumbra estimation.
+    //
+    // Depths are already consistent linear light-space distances
+    // (depthNear + depth * depthSpan), so the gap converts directly to world
+    // units. The penumbra is the geometric projection of the light source:
+    // penumbra_world = gap_world * lightSize. A contacting caster (gap 0)
+    // yields a zero penumbra and therefore a perfectly sharp edge -- automatic
+    // contact hardening -- while an elevated caster softens in proportion to
+    // its gap.
+    // ------------------------------------------------------------------
+    float blockerLinear = depthNear + closeBlocker * depthSpan;
+    float penumbraWorld = 0.0;
+    if (receiverLinear > blockerLinear && blockerLinear > 0.0) {
+        // Geometric projection of the light source: penumbra = gap * (lightSize
+        // / blockerDistance). Dividing by the blocker's distance from the light
+        // converts the authored light-size factor into an effective angular
+        // size, which is what keeps contact shadows sharp for a directional
+        // (effectively infinite-distance) light while letting elevated casters
+        // soften in proportion to their gap.
+        penumbraWorld = (receiverLinear - blockerLinear)
+            * max(u_PCSSLightSize, 0.0) / blockerLinear;
     }
-    return lit / max(count, 1.0);
+    if (!(penumbraWorld >= 0.0) || penumbraWorld > 1.0e30) {
+        penumbraWorld = 0.0;
+    }
+
+    // World-space penumbra -> shadow texels. The filter may never outgrow the
+    // region the blocker search covered (an unanchored filter reads as a
+    // blurry blob), and is never narrower than one texel so a contact shadow
+    // still resolves its edge instead of stair-stepping.
+    float radiusTexels = PCSS_MIN_FILTER_RADIUS_TEXELS;
+    if (worldTexel > 1e-5) {
+        radiusTexels = penumbraWorld / worldTexel;
+    }
+    if (!(radiusTexels >= 0.0) || radiusTexels > 1.0e30) {
+        radiusTexels = PCSS_MIN_FILTER_RADIUS_TEXELS;
+    }
+    float maxRadiusTexels = min(
+        PCSS_MAX_FILTER_RADIUS_TEXELS,
+        PCSS_SEARCH_RADIUS_TEXELS * 0.9
+    );
+    maxRadiusTexels = max(maxRadiusTexels, PCSS_MIN_FILTER_RADIUS_TEXELS);
+    radiusTexels = clamp(
+        radiusTexels,
+        PCSS_MIN_FILTER_RADIUS_TEXELS,
+        maxRadiusTexels
+    );
+    float radius = radiusTexels * texel;
+
+    // ------------------------------------------------------------------
+    // Step 3: variable-radius PCF over the estimated penumbra.
+    //
+    // A Vogel golden-angle disk gives well-distributed samples; the tap count
+    // scales with the penumbra footprint so taps-per-texel stays roughly
+    // constant (a fixed budget spread over a wide penumbra bands). A Gaussian
+    // radial falloff decays smoothly to zero at the disk rim, removing the
+    // hard rim / contour rings of a box or polynomial kernel. The filter phase
+    // is decorrelated from the search phase so search and filter errors do not
+    // Box (unweighted) average over the Vogel disk. With unweighted taps the
+    // visibility is quantized to ``k / tapCount`` levels, so the configured
+    // sample count stays meaningful: a single sample is binary, while more
+    // samples resolve more distinct penumbra levels (more partial coverage).
+    // The tap budget scales with the penumbra footprint so wide penumbrae stay
+    // adequately sampled at high sample counts.
+    int tapCount = 1;
+    if (samples > 1) {
+        float sampleScale = float(samples) / 16.0;
+        int footprintTaps = int(radiusTexels * radiusTexels * 0.35 * sampleScale);
+        int ceiling = min(int(PCSS_MAX_FILTER_TAPS), samples * 8);
+        tapCount = clamp(footprintTaps, samples, ceiling);
+    }
+    float filterPhi = searchPhi + PCSS_GOLDEN_ANGLE;
+    float lit = 0.0;
+    float weightSum = 0.0;
+    for (int i = 0; i < PCSS_MAX_FILTER_TAPS; ++i) {
+        if (i >= tapCount) break;
+        vec2 offset = vec2(0.0);
+        if (tapCount > 1) {
+            offset = vogelDiskSample(i, tapCount, filterPhi) * radius;
+        }
+        vec2 uv = p.xy + offset;
+        if (!shadowUvValid(uv)) continue;
+        float depth = texture(shadowMap, uv).r;
+        if (!shadowDepthValid(depth)) continue;
+        lit += ((receiverDepth > depth) ? 0.0 : 1.0);
+        weightSum += 1.0;
+    }
+    if (weightSum <= 1e-6) {
+        float centerDepth = texture(shadowMap, p.xy).r;
+        if (!shadowDepthValid(centerDepth)) return 1.0;
+        return (receiverDepth > centerDepth) ? 0.0 : 1.0;
+    }
+    return clamp(lit / max(weightSum, 1e-6), 0.0, 1.0);
 }
 
 float sampleCascade(
     sampler2D shadowMap, mat4 shadowMatrix, float texel,
-    vec3 worldPosition, float bias
+    vec3 worldPosition, float bias, int cascadeIndex
 ) {
     vec4 lp = shadowMatrix * vec4(worldPosition, 1.0);
     vec3 p = lp.xyz / lp.w;
@@ -253,17 +444,17 @@ float sampleCascade(
         p.z < 0.0 || p.z > 1.0) return 1.0;
     if (u_FilterMode == 0) return hardShadow(shadowMap, p, bias);
     if (u_FilterMode == 1) return pcfShadow(shadowMap, p, texel, bias);
-    return pcssShadow(shadowMap, p, texel, bias);
+    return pcssShadow(shadowMap, p, texel, bias, cascadeIndex);
 }
 
 float cascadeVisibility(int index, vec3 worldPosition, float bias) {
     if (index == 0)
-        return sampleCascade(u_ShadowMap0, u_ShadowMatrix0, u_CascadeTexel.x, worldPosition, bias);
+        return sampleCascade(u_ShadowMap0, u_ShadowMatrix0, u_CascadeTexel.x, worldPosition, bias, 0);
     if (index == 1)
-        return sampleCascade(u_ShadowMap1, u_ShadowMatrix1, u_CascadeTexel.y, worldPosition, bias);
+        return sampleCascade(u_ShadowMap1, u_ShadowMatrix1, u_CascadeTexel.y, worldPosition, bias, 1);
     if (index == 2)
-        return sampleCascade(u_ShadowMap2, u_ShadowMatrix2, u_CascadeTexel.z, worldPosition, bias);
-    return sampleCascade(u_ShadowMap3, u_ShadowMatrix3, u_CascadeTexel.w, worldPosition, bias);
+        return sampleCascade(u_ShadowMap2, u_ShadowMatrix2, u_CascadeTexel.z, worldPosition, bias, 2);
+    return sampleCascade(u_ShadowMap3, u_ShadowMatrix3, u_CascadeTexel.w, worldPosition, bias, 3);
 }
 
 float shadowVisibility(vec3 worldPosition, vec3 normal) {
@@ -772,6 +963,8 @@ class FirstPartyRenderer:
         self._cascade_matrices: list[np.ndarray] = []
         self._cascade_splits: tuple[float, ...] = ()
         self._cascade_resolutions: tuple[int, ...] = ()
+        self._cascade_depth_ranges: list[tuple[float, float]] = []
+        self._cascade_world_texels: list[float] = []
         self._shadow_memory_bytes = 0
         self._hdr_target = None
         self._hdr_scratch_target = None
@@ -1126,6 +1319,8 @@ void main() {
         self._shadow_target = None
         self._shadow_memory_bytes = 0
         self._cascade_matrices = []
+        self._cascade_depth_ranges = []
+        self._cascade_world_texels = []
         if self._hdr_target is not None:
             self.graphics.destroy_render_target(self._hdr_target)
         if self._hdr_scratch_target is not None:
@@ -1662,6 +1857,8 @@ void main() {
         settings = self.settings.shadow
         count = len(self._shadow_targets)
         if count <= 0:
+            self._cascade_depth_ranges = []
+            self._cascade_world_texels = []
             return [], view_m
         if count == 1 or settings.cascade_count == 1:
             bounds = self._fit_light_bounds(view_m, casters, receivers)
@@ -1675,6 +1872,8 @@ void main() {
                     ],
                     dtype=np.float32,
                 )
+                self._cascade_depth_ranges = [(-100.0, 100.0)]
+                self._cascade_world_texels = [1.0]
             else:
                 caster_mn, caster_mx, depth_mn, depth_mx = bounds
                 pad = 1.0
@@ -1683,6 +1882,16 @@ void main() {
                 near_dist = -float(depth_mx[2]) - pad
                 far_dist = -float(depth_mn[2]) + pad
                 proj = self._ortho_matrix(mn_xy, mx_xy, near_dist, far_dist)
+                resolution = int(
+                    self._cascade_resolutions[0]
+                    if self._cascade_resolutions
+                    else settings.effective_resolutions()[0]
+                )
+                extent = float(np.max(mx_xy - mn_xy))
+                self._cascade_depth_ranges = [(near_dist, far_dist)]
+                self._cascade_world_texels = [
+                    max(extent / max(resolution - 1, 1), 1e-5)
+                ]
             return [(proj @ view_m).astype(np.float32)], view_m
 
         splits = settings.effective_splits()
@@ -1704,6 +1913,8 @@ void main() {
                 caster_aabbs.append((local_mins, local_maxs))
 
         matrices: list[np.ndarray] = []
+        depth_ranges: list[tuple[float, float]] = []
+        world_texels: list[float] = []
         pad = 1.0
         near_bound = max(float(getattr(view.camera, "near", 0.1)), 1e-3)
         for index in range(count):
@@ -1757,7 +1968,11 @@ void main() {
             )
             proj = self._ortho_matrix(mn_xy, mx_xy, near_dist, far_dist)
             matrices.append((proj @ view_m).astype(np.float32))
+            depth_ranges.append((near_dist, far_dist))
+            world_texels.append(max(float(texel), 1e-5))
             near_bound = far_bound
+        self._cascade_depth_ranges = depth_ranges
+        self._cascade_world_texels = world_texels
         return matrices, view_m
 
     def _debug_shadow_mode(self) -> int:
@@ -1813,6 +2028,27 @@ void main() {
         device.set_uniform(
             program, "u_CascadeTexel", tuple(float(t) for t in texels)
         )
+        depth_ranges = list(self._cascade_depth_ranges[:4])
+        while len(depth_ranges) < 4:
+            depth_ranges.append((0.0, 1.0))
+        world_texels = [
+            max(float(w), 1e-5) for w in self._cascade_world_texels[:4]
+        ]
+        while len(world_texels) < 4:
+            world_texels.append(1.0)
+        device.set_uniform(
+            program,
+            "u_CascadeDepthNear",
+            tuple(float(near) for near, _ in depth_ranges),
+        )
+        device.set_uniform(
+            program,
+            "u_CascadeDepthSpan",
+            tuple(max(float(far - near), 1e-4) for near, far in depth_ranges),
+        )
+        device.set_uniform(
+            program, "u_CascadeWorldTexel", tuple(world_texels)
+        )
         device.set_uniform(program, "u_CascadeCount", int(max(count, 1)))
         device.set_uniform(program, "u_CascadeBlend", float(settings.cascade_blend))
         device.set_uniform(
@@ -1833,6 +2069,75 @@ void main() {
             tuple(float(v) for v in camera_forward),
         )
         device.set_uniform(program, "u_ShadowDebug", int(self._debug_shadow_mode()))
+
+    def apply_shadow_settings(self, settings: ShadowSettings) -> None:
+        """Validate and apply a runtime shadow configuration safely.
+
+        Shader-only settings are picked up by the existing per-frame uniform
+        upload. GPU shadow targets are recreated only when the effective
+        per-cascade resolution tuple changes. Any validation or allocation
+        failure leaves the previous settings and resources untouched.
+        """
+        if not isinstance(settings, ShadowSettings):
+            raise TypeError("settings must be a ShadowSettings instance")
+        settings.validate()
+        new_resolutions = tuple(int(r) for r in settings.effective_resolutions())
+        new_splits = tuple(float(s) for s in settings.effective_splits())
+        rebuild = (
+            self._initialized
+            and new_resolutions != tuple(self._cascade_resolutions)
+        )
+        new_targets: list = []
+        if rebuild:
+            try:
+                for resolution in new_resolutions:
+                    new_targets.append(
+                        self.graphics.create_render_target(
+                            resolution,
+                            resolution,
+                            TextureFormat.RGBA8_UNORM,
+                            TextureFormat.DEPTH32_FLOAT,
+                        )
+                    )
+            except Exception:
+                for target in new_targets:
+                    self.graphics.destroy_render_target(target)
+                raise
+
+        old_targets = list(self._shadow_targets)
+        if rebuild:
+            self._shadow_targets = new_targets
+            self._shadow_target = new_targets[0] if new_targets else None
+            self._shadow_memory_bytes = sum(
+                resolution * resolution * 8 for resolution in new_resolutions
+            )
+            for target in old_targets:
+                self.graphics.destroy_render_target(target)
+
+        self.settings.shadow = settings
+        self.settings.shadow_resolution = new_resolutions[0]
+        self._cascade_resolutions = new_resolutions
+        self._cascade_splits = new_splits
+        self._cascade_matrices = []
+        self._cascade_depth_ranges = []
+        self._cascade_world_texels = []
+        identity = np.eye(4, dtype=np.float32)
+        self._shadow_matrix = identity
+        self.shadow_manager.settings = settings
+        self.shadow_manager.diagnostics.enabled = settings.enabled
+        self.shadow_manager.set_cascade_matrices(
+            [],
+            splits=self._cascade_splits,
+            resolutions=self._cascade_resolutions,
+        )
+        self.shadow_manager.set_shadow_matrix(identity)
+        self.shadow_system.resolution = new_resolutions[0]
+        self.diagnostics.shadow_cascades = len(new_resolutions)
+        self.diagnostics.shadow_cascade_splits = self._cascade_splits
+        self.diagnostics.shadow_cascade_resolutions = self._cascade_resolutions
+        self.diagnostics.shadow_filter_mode = settings.effective_filter_mode()
+        self.diagnostics.shadow_memory_bytes = int(self._shadow_memory_bytes)
+        self.diagnostics.shadow_draw_calls = 0
 
     def shadow_debug_snapshot(self) -> dict[str, object]:
         """Compact S2 diagnostics: cascades, coverage, resolution, cost."""

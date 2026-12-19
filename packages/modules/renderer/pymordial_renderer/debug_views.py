@@ -180,55 +180,55 @@ class DebugVisualization:
             return False
 
         gfx = self.graphics.device
-        gfx.device.begin_pass(output_target, clear=True)
+        gfx.begin_pass(output_target, clear=True)
 
         if view == DebugView.NORMALS:
             tex = resources.get("normals")
             if tex is None:
-                gfx.device.set_uniform(prog, "u_Normals", 0)
-                gfx.device.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
-                gfx.device.end_pass()
+                gfx.set_uniform(prog, "u_Normals", 0)
+                gfx.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
+                gfx.end_pass()
                 return False
-            gfx.device.bind_texture(tex, unit=0)
-            gfx.device.set_uniform(prog, "u_Normals", 0)
+            gfx.bind_texture(tex, unit=0)
+            gfx.set_uniform(prog, "u_Normals", 0)
         elif view == DebugView.DEPTH:
             tex = resources.get("depth")
             if tex is None:
-                gfx.device.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
-                gfx.device.end_pass()
+                gfx.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
+                gfx.end_pass()
                 return False
-            gfx.device.bind_texture(tex, unit=0)
-            gfx.device.set_uniform(prog, "u_Depth", 0)
-            gfx.device.set_uniform(prog, "u_NearPlane", settings.near_plane)
-            gfx.device.set_uniform(prog, "u_FarPlane", settings.far_plane)
+            gfx.bind_texture(tex, unit=0)
+            gfx.set_uniform(prog, "u_Depth", 0)
+            gfx.set_uniform(prog, "u_NearPlane", settings.near_plane)
+            gfx.set_uniform(prog, "u_FarPlane", settings.far_plane)
         elif view == DebugView.HDR_LIGHTING:
             tex = resources.get("hdr")
             if tex is None:
-                gfx.device.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
-                gfx.device.end_pass()
+                gfx.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
+                gfx.end_pass()
                 return False
-            gfx.device.bind_texture(tex, unit=0)
-            gfx.device.set_uniform(prog, "u_HDR", 0)
-            gfx.device.set_uniform(prog, "u_Exposure", settings.exposure)
+            gfx.bind_texture(tex, unit=0)
+            gfx.set_uniform(prog, "u_HDR", 0)
+            gfx.set_uniform(prog, "u_Exposure", settings.exposure)
         elif view == DebugView.VOLUMETRIC_DENSITY:
             tex = resources.get("volumetric_density")
             if tex is None:
-                gfx.device.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
-                gfx.device.end_pass()
+                gfx.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
+                gfx.end_pass()
                 return False
-            gfx.device.bind_texture(tex, unit=0)
-            gfx.device.set_uniform(prog, "u_Density", 0)
+            gfx.bind_texture(tex, unit=0)
+            gfx.set_uniform(prog, "u_Density", 0)
         elif view == DebugView.SHADOW_VISIBILITY:
             tex = resources.get("shadow_visibility")
             if tex is None:
-                gfx.device.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
-                gfx.device.end_pass()
+                gfx.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
+                gfx.end_pass()
                 return False
-            gfx.device.bind_texture(tex, unit=0)
-            gfx.device.set_uniform(prog, "u_Shadow", 0)
+            gfx.bind_texture(tex, unit=0)
+            gfx.set_uniform(prog, "u_Shadow", 0)
 
-        gfx.device.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
-        gfx.device.end_pass()
+        gfx.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
+        gfx.end_pass()
         return True
 
     def shutdown(self) -> None:
