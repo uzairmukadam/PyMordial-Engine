@@ -589,7 +589,7 @@ void main() {
         if prog is None:
             return
         s = self.settings
-        self.graphics.device.begin_pass(None, clear=True)
+        self.graphics.device.begin_pass(self._resources.indirect_diffuse, clear=True)
         self.graphics.device.bind_texture(depth_tex, unit=0)
         self.graphics.device.bind_texture(hiz_tex, unit=1)
         self.graphics.device.bind_texture(radiance_tex, unit=2)
@@ -630,7 +630,7 @@ void main() {
         if prog is None:
             return
         s = self.settings
-        self.graphics.device.begin_pass(None, clear=True)
+        self.graphics.device.begin_pass(self._resources.ambient_visibility, clear=True)
         self.graphics.device.bind_texture(depth_tex, unit=0)
         self.graphics.device.bind_texture(hiz_tex, unit=1)
         self.graphics.device.bind_texture(radiance_tex, unit=2)
@@ -672,7 +672,7 @@ void main() {
         if prog is None:
             return
         s = self.settings
-        self.graphics.device.begin_pass(None, clear=True)
+        self.graphics.device.begin_pass(self._resources.reflection_radiance, clear=True)
         self.graphics.device.bind_texture(depth_tex, unit=0)
         self.graphics.device.bind_texture(hiz_tex, unit=1)
         self.graphics.device.bind_texture(radiance_tex, unit=2)
@@ -716,7 +716,7 @@ void main() {
         if prog is None:
             return
         s = self.settings
-        self.graphics.device.begin_pass(None, clear=True)
+        self.graphics.device.begin_pass(self._resources.refraction_radiance, clear=True)
         self.graphics.device.bind_texture(depth_tex, unit=0)
         self.graphics.device.bind_texture(hiz_tex, unit=1)
         self.graphics.device.bind_texture(radiance_tex, unit=2)
