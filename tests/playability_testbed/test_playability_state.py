@@ -1,8 +1,8 @@
-from playability_testbed.wave2_state import build_wave2_state
+from playability_testbed.playability_state import build_playability_state
 
 
-def test_testbed_wave2_state_builds():
-    state = build_wave2_state()
+def test_playability_state_builds():
+    state = build_playability_state()
     assert state["clip"].name == "idle"
     assert state["menu"].current.element_id == "test_menu"
     assert state["hud"].snapshot()["level"] == "a"

@@ -222,6 +222,20 @@ scratch/
 artifacts/
 assets/
 
+# OS / IDE / editor temporary captures
+.DS_Store
+Thumbs.db
+*~
+*.swp
+*.swo
+*.sublime-workspace
+*.sublime-project
+*.pyc
+
+# IDE project state (uncomment to ignore per-team preference)
+# .vscode/
+# .idea/
+
 # Engine logs & ImGui settings
 logs/
 imgui.ini

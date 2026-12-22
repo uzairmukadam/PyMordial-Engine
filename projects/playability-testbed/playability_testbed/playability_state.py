@@ -5,7 +5,7 @@ from pymordial_ui import Container, Label, Button, HUD, Page, Menu
 from pymordial_developer import DiagnosticRegistry, DeveloperConsole
 
 
-def build_wave2_state():
+def build_playability_state():
     skeleton = Skeleton((
         SkeletonBone("root", name="Root"),
         SkeletonBone("hips", "root", name="Hips"),

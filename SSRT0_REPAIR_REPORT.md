@@ -96,7 +96,7 @@ None. All 33 shadow tests pass (test_pcss_shadow, test_shadow_cascades, test_sha
 
 ## TEST RESULTS
 
-- SSRT tests (`test_w3_3_ssrt.py`, `test_w3_3b_integration.py`): **20 passed**
+- SSRT tests (`test_ssrt.py`, `test_ssrt_gpu_integration.py`): **20 passed**
 - Full renderer suite (`tests/renderer/`): **110 passed**
 - Playability testbed (`tests/playability_testbed/`): **5 passed, 1 pre-existing unrelated failure** (`test_project_does_not_import_provider_implementations` — "pygame" in docstring, fails identically on baseline)
 - Full suite: **457 passed, 1 pre-existing failure**
