@@ -1,0 +1,12 @@
+pyproject.toml
+kit_sandbox/__init__.py
+kit_sandbox/__main__.py
+kit_sandbox/flycam.py
+kit_sandbox/kit.py
+kit_sandbox/layout.py
+pymordial_kit_sandbox.egg-info/PKG-INFO
+pymordial_kit_sandbox.egg-info/SOURCES.txt
+pymordial_kit_sandbox.egg-info/dependency_links.txt
+pymordial_kit_sandbox.egg-info/entry_points.txt
+pymordial_kit_sandbox.egg-info/requires.txt
+pymordial_kit_sandbox.egg-info/top_level.txt

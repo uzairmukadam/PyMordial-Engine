@@ -247,6 +247,8 @@ imgui.ini
 projects/*
 !projects/playability-testbed/
 !projects/playability-testbed/**
+!projects/kit-sandbox/
+!projects/kit-sandbox/**
 
 # Backup
 backup/

@@ -10,6 +10,7 @@ resolution-markers = [
 members = [
     "pymordial",
     "pymordial-core",
+    "pymordial-kit-sandbox",
     "pymordial-module-animation",
     "pymordial-module-developer",
     "pymordial-module-gameplay",
@@ -421,6 +422,25 @@ dependencies = [
 requires-dist = [
     { name = "numpy", specifier = ">=2.0.0" },
     { name = "zstandard", specifier = ">=0.22.0" },
+]
+
+[[package]]
+name = "pymordial-kit-sandbox"
+version = "1.0.0"
+source = { editable = "projects/kit-sandbox" }
+dependencies = [
+    { name = "pymordial" },
+    { name = "pymordial-module-gameplay" },
+    { name = "pymordial-module-level" },
+    { name = "pymordial-renderer" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pymordial", editable = "packages/pymordial" },
+    { name = "pymordial-module-gameplay", editable = "packages/modules/gameplay" },
+    { name = "pymordial-module-level", editable = "packages/modules/level" },
+    { name = "pymordial-renderer", editable = "packages/modules/renderer" },
 ]
 
 [[package]]

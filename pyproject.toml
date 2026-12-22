@@ -20,6 +20,7 @@ members = [
     "packages/modules/developer",
     "packages/modules/renderer",
     "projects/playability-testbed",
+    "projects/kit-sandbox",
     "packages/providers/physics-rapier",
     "packages/providers/physics-reference",
     "packages/providers/input-pygame",
