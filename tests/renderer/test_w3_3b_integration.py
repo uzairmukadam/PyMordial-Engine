@@ -85,6 +85,26 @@ def test_ssr_has_real_shader_declarations():
     assert "u_HiZ" in source  # reads shared Hi-Z
 
 
+def test_refraction_pass_binds_material_params():
+    """The GPU refraction pass binds read-only material/snapshot uniforms
+    (ior, thickness, absorption_color, absorption_distance, roughness) instead
+    of hardcoded shader locals, without touching RendererMaterial."""
+    import inspect
+    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
+    source = inspect.getsource(SSRTGpuPasses)
+    assert "u_Ior" in source
+    assert "u_Thickness" in source
+    assert "u_AbsorptionColor" in source
+    assert "u_AbsorptionDistance" in source
+    assert "u_Roughness" in source
+    # Bound from settings, never from material.* inside render_ssrt.
+    assert "s.refraction.ior" in source
+    assert "s.refraction.thickness" in source
+    assert "s.refraction.absorption_color" in source
+    assert "s.refraction.absorption_distance" in source
+    assert "s.refraction.roughness" in source
+
+
 def test_refraction_thickness_affects_result():
     """Thickness must change the mathematical transmission result."""
     transport = _make_transport()
@@ -211,6 +231,105 @@ def test_disabled_effects_skip_passes():
     assert not settings.ao.enabled
     assert not settings.ssr.enabled
     assert not settings.refraction.enabled
+
+
+def test_disabled_effects_clear_safe_defaults():
+    """Disabled SSRT sub-effects clear outputs to safe defaults instead of
+    leaving stale/zero data that would corrupt composition."""
+    import inspect
+    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
+    source = inspect.getsource(SSRTGpuPasses)
+    assert "_clear_target" in source
+    # GI disabled -> zero radiance (composition falls back to environment)
+    assert "indirect_diffuse, (0.0, 0.0, 0.0, 0.0)" in source
+    # AO disabled -> one visibility (no darkening of indirect lighting)
+    assert "ambient_visibility, (1.0, 1.0, 1.0, 1.0)" in source
+    # SSR/refraction disabled -> zero radiance
+    assert "reflection_radiance, (0.0, 0.0, 0.0, 0.0)" in source
+    assert "refraction_radiance, (0.0, 0.0, 0.0, 0.0)" in source
+
+
+def test_opaque_composition_binds_environment_fallback():
+    """u_Environment must always bind a valid texture (fallback when None)."""
+    import inspect
+    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
+    source = inspect.getsource(SSRTGpuPasses)
+    assert "_environment_fallback" in source
+    assert "environment_tex if environment_tex is not None else self._environment_fallback" in source
+    # The fallback is created during initialization
+    assert "_create_environment_fallback" in source
+
+
+def test_ssrt_gpu_resize_respects_resolution_scale():
+    """SSRTGpuPasses.resize recreates effect targets at render * scale and
+    opaque_hdr at full active resolution; Hi-Z pyramid is resynced by the
+    renderer via resize_targets()."""
+    import pymordial
+    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
+
+    app = pymordial.Application(pymordial.AppConfig(name="ssrt-resize", headless=True))
+    gfx = app.start_graphics(headless=True)
+    try:
+        settings = RendererSettings()
+        settings.ssrt.resolution_scale = 0.5
+        passes = SSRTGpuPasses(gfx, settings, None, None)
+        passes.initialize()
+
+        sw, sh = 128, 128
+        scale = settings.ssrt.resolution_scale
+        exp_w = max(1, int(sw * scale))
+        exp_h = max(1, int(sh * scale))
+
+        def rt_size(rt):
+            entry = gfx.device._render_targets.get(rt.index, rt.generation)
+            return (entry[1].size[0], entry[1].size[1]) if entry is not None else None
+
+        passes.resize(sw, sh)
+        r = passes.resources()
+        # SSRT effect targets live at render * resolution_scale.
+        assert r.indirect_diffuse is not None
+        assert rt_size(r.indirect_diffuse) == (exp_w, exp_h)
+        assert rt_size(r.ambient_visibility) == (exp_w, exp_h)
+        assert rt_size(r.reflection_radiance) == (exp_w, exp_h)
+        assert rt_size(r.refraction_radiance) == (exp_w, exp_h)
+        # OpaqueHDR stays at full active render resolution.
+        assert rt_size(r.opaque_hdr) == (sw, sh)
+        # Environment fallback texture is bound as a valid neutral sampler.
+        assert passes._environment_fallback is not None
+    finally:
+        app.shutdown()
+
+
+def test_ssrt_inverse_screen_size_matches_target_dims():
+    """u_InvScreenSize must be derived from the active target dimensions
+    (ssrt scale for effect targets, full size for opaque_hdr), never from
+    stale drawable dimensions, so fullscreen quads cover each target exactly
+    and effect textures are sampled over their full [0, 1] extent."""
+    import pymordial
+    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
+
+    app = pymordial.Application(pymordial.AppConfig(name="ssrt-inv-screen", headless=True))
+    gfx = app.start_graphics(headless=True)
+    try:
+        settings = RendererSettings()
+        settings.ssrt.resolution_scale = 0.5
+        passes = SSRTGpuPasses(gfx, settings, None, None)
+        passes.initialize()
+
+        dw, dh = gfx.width, gfx.height
+        sw = max(1, int(dw * settings.ssrt.resolution_scale))
+        sh = max(1, int(dh * settings.ssrt.resolution_scale))
+        assert passes._inv_ssrt_size == (1.0 / sw, 1.0 / sh)
+        assert passes._inv_full_size == (1.0 / dw, 1.0 / dh)
+
+        # Resize: sizes track the new render dimensions × scale.
+        passes.resize(200, 150)
+        sw2 = max(1, int(200 * settings.ssrt.resolution_scale))
+        sh2 = max(1, int(150 * settings.ssrt.resolution_scale))
+        assert passes._inv_ssrt_size == (1.0 / sw2, 1.0 / sh2)
+        assert passes._inv_full_size == (1.0 / 200, 1.0 / 150)
+    finally:
+        app.shutdown()
 
 
 def _make_transport():

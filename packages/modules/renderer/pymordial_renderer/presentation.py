@@ -130,10 +130,15 @@ class PresentationPipeline:
         gamma_correction: bool,
         constant_color: tuple[float, float, float, float],
         output_target=None,
+        scaling_mode: str | None = None,
+        color_space: str | None = None,
+        render_scale: float | None = None,
     ) -> None:
         """Execute the selected presentation mode.
 
         Writes to output_target (defaults to the screen/default framebuffer).
+        Accepts optional ``scaling_mode``, ``color_space``, and ``render_scale``
+        metadata with backward-compatible defaults.
         """
         gfx = self.graphics
         device = gfx.device
@@ -141,22 +146,35 @@ class PresentationPipeline:
         if prog is None:
             prog = self._programs["hdr_input"]
 
+        # Compute u_InvScreenSize from active render dimensions.
+        # render_scale, when present, scales the inverse of drawable size to
+        # match the render-buffer dimensions; otherwise fall back to gfx size.
+        inv_w = 1.0 / max(gfx.width, 1)
+        inv_h = 1.0 / max(gfx.height, 1)
+        if render_scale is not None and render_scale > 0.0:
+            inv_w = inv_w / render_scale
+            inv_h = inv_h / render_scale
+
+        # Guard tone-mapping and gamma against double-application when the
+        # color space indicates pre-encoded output (e.g. "srgb").
+        pre_encoded = color_space is not None and color_space.lower() == "srgb"
+        tone_map_flag = 0 if pre_encoded else (1 if tone_mapping_enabled else 0)
+        gamma_flag = 0 if pre_encoded else (1 if gamma_correction else 0)
+
         device.begin_pass(output_target, clear=True)
         if mode == PresentationMode.CONSTANT_COLOR:
             device.bind_texture(hdr_texture, unit=0)  # bind to avoid unbound sampler
             device.set_uniform(prog, "u_Color", constant_color)
         elif mode == PresentationMode.PROCEDURAL_GRADIENT:
             device.bind_texture(hdr_texture, unit=0)
-            device.set_uniform(prog, "u_InvScreenSize",
-                               (1.0 / gfx.width, 1.0 / gfx.height))
+            device.set_uniform(prog, "u_InvScreenSize", (inv_w, inv_h))
         else:  # HDR_INPUT
             device.bind_texture(hdr_texture, unit=0)
             device.set_uniform(prog, "u_HDR", 0)
-            device.set_uniform(prog, "u_InvScreenSize",
-                               (1.0 / gfx.width, 1.0 / gfx.height))
+            device.set_uniform(prog, "u_InvScreenSize", (inv_w, inv_h))
             device.set_uniform(prog, "u_Exposure", exposure)
-            device.set_uniform(prog, "u_ToneMapEnabled", 1 if tone_mapping_enabled else 0)
-            device.set_uniform(prog, "u_GammaEnabled", 1 if gamma_correction else 0)
+            device.set_uniform(prog, "u_ToneMapEnabled", tone_map_flag)
+            device.set_uniform(prog, "u_GammaEnabled", gamma_flag)
 
         device.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
         device.end_pass()

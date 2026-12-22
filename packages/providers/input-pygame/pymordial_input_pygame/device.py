@@ -11,7 +11,12 @@ from typing import Optional
 
 import pygame
 
-from engine.graphics.device import WindowPresenter
+from engine.graphics.device import (
+    DisplayConfig,
+    DisplayMetrics,
+    WindowPresenter,
+    compute_render_size,
+)
 from engine.input.device import InputDevice, InputDeviceError
 from engine.input.types import (
     GamepadAxis,
@@ -166,17 +171,101 @@ _PYGAME_TO_GAMEPAD_AXIS = {
     5: GamepadAxis.RIGHT_TRIGGER,
 }
 
+# Resizable OpenGL window owned by the input backend.
+_DISPLAY_FLAGS = pygame.DOUBLEBUF | pygame.OPENGL | getattr(pygame, "RESIZABLE", 0)
+
 
 class PygameWindowPresenter:
     """Window presenter for the pygame-owned window.
 
     Performs buffer swapping via ``pygame.display.flip()`` for the window
     created and owned by the pygame input backend.
+
+    ``resize_window`` and ``apply_display_config`` are optional extensions of
+    the ``WindowPresenter`` protocol implemented here so the testbed can
+    resize the pygame-owned window at runtime.
     """
+
+    def __init__(self) -> None:
+        self._generation = 0
 
     def present(self) -> None:
         """Present the completed frame to the visible pygame window."""
         pygame.display.flip()
+
+    def resize_window(self, width: int, height: int) -> None:
+        """Request the pygame backend resize the window/drawable.
+
+        Non-positive dimensions are ignored.
+        """
+        if width <= 0 or height <= 0:
+            return
+        pygame.display.set_mode((width, height), _DISPLAY_FLAGS)
+
+    def apply_display_config(self, config: DisplayConfig) -> DisplayMetrics:
+        """Apply a display configuration and return resolved metrics.
+
+        Resizes the pygame display surface, applies vsync/swap interval, and
+        reports the actual drawable size, refresh rate, and monotonic
+        generation.
+        """
+        flags = _DISPLAY_FLAGS
+        pygame.display.set_mode((config.window_width, config.window_height), flags)
+
+        if config.vsync:
+            try:
+                pygame.display.set_swap_interval(1)
+            except Exception:
+                pass
+        else:
+            try:
+                pygame.display.set_swap_interval(0)
+            except Exception:
+                pass
+
+        requested = (int(config.window_width), int(config.window_height))
+        surface = pygame.display.get_surface()
+        surface_size: tuple[int, int] | None = None
+        if surface is not None:
+            surface_size = surface.get_size()
+        # On pygame-ce's OPENGL displays the cached surface size can be stale
+        # after a window resize; the SDL window size is authoritative. Trust
+        # the surface when it already matches the requested config (e.g.
+        # mocked displays), otherwise prefer the live SDL window size.
+        win_size: tuple[int, int] | None = None
+        try:
+            win_w, win_h = pygame.display.get_window_size()
+            if win_w > 0 and win_h > 0:
+                win_size = (int(win_w), int(win_h))
+        except Exception:
+            pass
+        if surface_size == requested:
+            drawable_w, drawable_h = surface_size
+        elif win_size is not None:
+            drawable_w, drawable_h = win_size
+        elif surface_size is not None:
+            drawable_w, drawable_h = surface_size
+        else:
+            drawable_w, drawable_h = requested
+
+        try:
+            refresh_hz = float(pygame.display.get_current_refresh_rate())
+        except Exception:
+            refresh_hz = 0.0
+
+        scale = config.scaling.scale if config.scaling else 1.0
+        render_w, render_h = compute_render_size(drawable_w, drawable_h, scale)
+
+        self._generation += 1
+        return DisplayMetrics(
+            window_size=(drawable_w, drawable_h),
+            drawable_size=(drawable_w, drawable_h),
+            render_size=(render_w, render_h),
+            dpi_scale=1.0,
+            active_refresh_hz=refresh_hz,
+            active_color_space=config.color_space,
+            generation=self._generation,
+        )
 
 
 class PygameInputDevice(InputDevice):
@@ -205,6 +294,8 @@ class PygameInputDevice(InputDevice):
         "_gamepad_buttons_pressed",
         "_gamepad_buttons_released",
         "_gamepad_axes",
+        "_pending_resize",
+        "_presenter",
     )
 
     def __init__(self) -> None:
@@ -230,6 +321,8 @@ class PygameInputDevice(InputDevice):
         self._gamepad_buttons_pressed: dict[int, set[GamepadButton]] = {}
         self._gamepad_buttons_released: dict[int, set[GamepadButton]] = {}
         self._gamepad_axes: dict[int, dict[GamepadAxis, float]] = {}
+        self._pending_resize: Optional[tuple[int, int]] = None
+        self._presenter: Optional[PygameWindowPresenter] = None
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -239,7 +332,7 @@ class PygameInputDevice(InputDevice):
             pygame.display.init()
             pygame.joystick.init()
             if pygame.display.get_surface() is None:
-                pygame.display.set_mode((1280, 720), pygame.DOUBLEBUF | pygame.OPENGL)
+                pygame.display.set_mode((1280, 720), _DISPLAY_FLAGS)
             pygame.display.set_caption("PyMordial Playability Testbed")
         except Exception as exc:
             raise InputDeviceError(f"Failed to initialize input backend: {exc}") from exc
@@ -377,6 +470,12 @@ class PygameInputDevice(InputDevice):
         elif etype == pygame.MOUSEWHEEL:
             self._mouse_scroll_x += float(event.x)
             self._mouse_scroll_y += float(event.y)
+        elif etype == pygame.VIDEORESIZE or etype == getattr(
+            pygame, "WINDOWRESIZED", -1
+        ):
+            w = int(getattr(event, "w", getattr(event, "data1", 0)))
+            h = int(getattr(event, "h", getattr(event, "data2", 0)))
+            self._pending_resize = (w, h)
         elif etype == pygame.JOYDEVICEADDED:
             joystick = pygame.joystick.Joystick(event.device_index)
             joystick.init()
@@ -499,10 +598,40 @@ class PygameInputDevice(InputDevice):
         """Return the window presenter for the pygame-owned window.
 
         Returns None until the window has been created (start() called).
+        The presenter instance is cached so generation state persists across
+        calls.
         """
         if not self._started or pygame.display.get_surface() is None:
             return None
-        return PygameWindowPresenter()
+        if self._presenter is None:
+            self._presenter = PygameWindowPresenter()
+        return self._presenter
+
+    # ------------------------------------------------------------------ pending resize
+    @property
+    def drawable_size(self) -> tuple[int, int]:
+        """Return the current drawable size of the window surface."""
+        try:
+            win_w, win_h = pygame.display.get_window_size()
+            if win_w > 0 and win_h > 0:
+                return int(win_w), int(win_h)
+        except Exception:
+            pass
+        surface = pygame.display.get_surface()
+        if surface is not None:
+            return surface.get_size()
+        return (1280, 720)
+
+    @property
+    def pending_resize(self) -> Optional[tuple[int, int]]:
+        """Return the pending resize dimensions, if any, without clearing."""
+        return self._pending_resize
+
+    def drain_pending_resize(self) -> Optional[tuple[int, int]]:
+        """Return and clear the pending resize dimensions."""
+        pending = self._pending_resize
+        self._pending_resize = None
+        return pending
 
     @property
     def quit_requested(self) -> bool:

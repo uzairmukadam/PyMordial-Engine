@@ -38,6 +38,17 @@ from .debug_views import DebugView, DebugViewSettings, DebugVisualization
 from .triangle_viz import TriangleDebugMode, TriangleDebugSettings, TriangleVisualization
 from .debug_overlay import DebugOverlaySettings, DebugOverlay
 from .ui import UISettings, UIRenderer, UIAnchor, UIRect, UIText
+from .overlay import (
+    OverlayPanel,
+    OverlaySubmission,
+    OverlayRenderer,
+    ortho_projection,
+    build_bitmap_font_atlas,
+    glyph_uv,
+    white_uv,
+    compute_panel_rects,
+    text_pixel_width,
+)
 from .volumetrics import (
     VolumeSourceType,
     VolumeMaterial,
@@ -79,4 +90,7 @@ __all__ = [
     "TriangleDebugMode", "TriangleDebugSettings", "TriangleVisualization",
     "DebugOverlaySettings", "DebugOverlay",
     "UISettings", "UIRenderer", "UIAnchor", "UIRect", "UIText",
+    "OverlayPanel", "OverlaySubmission", "OverlayRenderer",
+    "ortho_projection", "build_bitmap_font_atlas", "glyph_uv", "white_uv",
+    "compute_panel_rects", "text_pixel_width",
 ]

@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 import math
+import time
 
 import numpy as np
 
@@ -14,6 +15,7 @@ from engine import (
     VertexAttribute,
     VertexLayout,
 )
+from engine.graphics.device import compute_render_size
 from engine.resources.mesh_format import build_cpu_mesh
 
 from .materials import (
@@ -47,6 +49,7 @@ from .debug_views import DebugView, DebugViewSettings, DebugVisualization
 from .triangle_viz import TriangleDebugMode, TriangleDebugSettings, TriangleVisualization
 from .debug_overlay import DebugOverlaySettings, DebugOverlay
 from .ui import UISettings, UIRenderer, UIAnchor, UIRect, UIText
+from .overlay import OverlayPanel, OverlayRenderer, OverlaySubmission
 
 
 PBR_VERTEX = """
@@ -62,7 +65,7 @@ out vec2 v_UV;
 void main() {
     vec4 world = u_Model * vec4(position, 1.0);
     v_WorldPosition = world.xyz;
-    v_Normal = normalize(mat3(u_Model) * normal);
+    v_Normal = normalize(transpose(inverse(mat3(u_Model))) * normal);
     v_UV = uv0;
     gl_Position = u_ViewProjection * world;
 }
@@ -563,9 +566,10 @@ void main() {
         u_SkinPalette[boneIndices.z]*boneWeights.z +
         u_SkinPalette[boneIndices.w]*boneWeights.w;
     vec4 skinned=skin*vec4(position,1.0);
-    vec4 world=u_Model*skinned;
+    mat4 world_transform=u_Model*skin;
+    vec4 world=world_transform*vec4(position,1.0);
     v_WorldPosition=world.xyz;
-    v_Normal=normalize(mat3(u_Model)*mat3(skin)*normal);
+    v_Normal=normalize(transpose(inverse(mat3(world_transform)))*normal);
     v_UV=uv0;
     gl_Position=u_ViewProjection*world;
 }
@@ -681,6 +685,15 @@ class RefractionSettings:
     quality: str = "medium"
     max_distance: float = 50.0
     fallback_to_environment: bool = True
+    # Read-only material/snapshot parameters bound as uniforms to the GPU
+    # refraction pass. These are defaults; they are never used to mutate a
+    # RendererMaterial and are never read as `material.roughness` inside
+    # render_ssrt (preserving test_no_material_mutation_from_lighting).
+    ior: float = 1.5
+    thickness: float = 0.0
+    absorption_color: tuple[float, float, float] = (1.0, 1.0, 1.0)
+    absorption_distance: float = 1.0
+    roughness: float = 0.0
 
 
 @dataclass(slots=True)
@@ -944,10 +957,25 @@ class RendererDiagnostics:
 
 
 class FirstPartyRenderer:
-    def __init__(self, graphics, ecs, settings: RendererSettings | None = None) -> None:
+    def __init__(
+        self,
+        graphics,
+        ecs,
+        settings: RendererSettings | None = None,
+        *,
+        overlay_provider=None,
+        overlay_context_provider=None,
+    ) -> None:
         self.graphics = graphics
         self.ecs = ecs
         self.settings = settings if settings is not None else RendererSettings()
+        self.overlay_provider = overlay_provider
+        self.overlay_context_provider = overlay_context_provider
+        self.overlay_renderer = None
+        self.last_overlay_submission = None
+        self._overlay_last_time: float | None = None
+        self._overlay_fps: float = 0.0
+        self._overlay_frame_ms: float = 0.0
         self.scene = RenderScene()
         self.shadow_system = ShadowSystem(self.settings.shadow_resolution)
         self.shadow_manager = ShadowManager(self.settings.shadow)
@@ -969,6 +997,7 @@ class FirstPartyRenderer:
         self._hdr_target = None
         self._hdr_scratch_target = None
         self._copy_program = None
+        self._hiz_copy_program = None
         self._surface_targets = None
         self._fullscreen_mesh = None
         self._post_program = None
@@ -976,6 +1005,16 @@ class FirstPartyRenderer:
         self._hiz_targets = []
         self._height_texture = None
         self._initialized = False
+        # Coordinated resize state for size-dependent offscreen targets.
+        self._drawable_width = self.graphics.width
+        self._drawable_height = self.graphics.height
+        self._render_width = self.graphics.width
+        self._render_height = self.graphics.height
+        self._resize_generation = -1
+        self._inv_screen_size = (
+            1.0 / max(self.graphics.width, 1),
+            1.0 / max(self.graphics.height, 1),
+        )
         self._shadow_matrix = np.eye(4, dtype=np.float32)
         self.hiz = HiZPyramid(self.graphics.width, self.graphics.height)
         self.visibility = Visibility()
@@ -1134,13 +1173,35 @@ layout(location=0) out vec4 out_Depth;
 uniform sampler2D u_SourceDepth;
 uniform vec2 u_InvSourceSize;
 void main() {
-    vec2 o=u_InvSourceSize;
-    float d0=texture(u_SourceDepth,v_UV).r;
-    float d1=texture(u_SourceDepth,v_UV+vec2(o.x,0.0)).r;
-    float d2=texture(u_SourceDepth,v_UV+vec2(0.0,o.y)).r;
-    float d3=texture(u_SourceDepth,v_UV+o).r;
+    vec2 h=0.5*u_InvSourceSize;
+    float d0=texture(u_SourceDepth,v_UV+vec2(-h.x,-h.y)).r;
+    float d1=texture(u_SourceDepth,v_UV+vec2(h.x,-h.y)).r;
+    float d2=texture(u_SourceDepth,v_UV+vec2(-h.x,h.y)).r;
+    float d3=texture(u_SourceDepth,v_UV+vec2(h.x,h.y)).r;
     float conservative=min(min(d0,d1),min(d2,d3));
     out_Depth=vec4(conservative,0.0,0.0,1.0);
+}
+""")
+        # Mip-0 copy program: full-resolution Hi-Z mip 0 is an exact (non-reduced)
+        # copy of the source depth, since mip 0 covers one source texel per target
+        # texel and must not run the 2x2 min reduction.
+        self._hiz_copy_program=self._compile("renderer_hiz_copy",
+            """
+#version 450 core
+out vec2 v_UV;
+void main() {
+    vec2 p=vec2(gl_VertexID==1 ? 3.0 : -1.0, gl_VertexID==2 ? 3.0 : -1.0);
+    gl_Position=vec4(p,0.0,1.0);
+    v_UV=p*0.5+0.5;
+}
+""",
+            """
+#version 450 core
+in vec2 v_UV;
+layout(location=0) out vec4 out_Depth;
+uniform sampler2D u_SourceDepth;
+void main() {
+    out_Depth=vec4(texture(u_SourceDepth,v_UV).r,0.0,0.0,1.0);
 }
 """)
         self._geaa_target=self.graphics.create_render_target(
@@ -1209,7 +1270,7 @@ void main() {
         if getattr(self.graphics.capabilities,"tessellation",False):
             tess_vert=self.graphics.device.create_shader(ShaderStage.VERTEX,
                 """#version 450 core
-in vec3 position; in vec3 normal; in vec2 uv0; uniform mat4 u_Model; uniform mat4 u_ViewProjection; out vec3 tcPos; out vec3 tcNormal; out vec2 tcUV; void main(){ tcPos=(u_Model*vec4(position,1)).xyz; tcNormal=normalize(mat3(u_Model)*normal); tcUV=uv0; }""")
+in vec3 position; in vec3 normal; in vec2 uv0; uniform mat4 u_Model; uniform mat4 u_ViewProjection; out vec3 tcPos; out vec3 tcNormal; out vec2 tcUV; void main(){ tcPos=(u_Model*vec4(position,1)).xyz; tcNormal=normalize(transpose(inverse(mat3(u_Model)))*normal); tcUV=uv0; }""")
             tess_control=self.graphics.device.create_shader(ShaderStage.TESSELLATION_CONTROL,
                 """#version 450 core
 layout(vertices=3) out; in vec3 tcPos[]; in vec3 tcNormal[]; in vec2 tcUV[]; out vec3 tePos[]; out vec3 teNormal[]; out vec2 teUV[]; uniform float u_TessLevel=8.0; void main(){ tePos[gl_InvocationID]=tcPos[gl_InvocationID]; teNormal[gl_InvocationID]=tcNormal[gl_InvocationID]; teUV[gl_InvocationID]=tcUV[gl_InvocationID]; if(gl_InvocationID==0){ gl_TessLevelOuter[0]=u_TessLevel; gl_TessLevelOuter[1]=u_TessLevel; gl_TessLevelOuter[2]=u_TessLevel; gl_TessLevelInner[0]=u_TessLevel; } }""")
@@ -1295,7 +1356,7 @@ void main() {
         )
         self._fullscreen_mesh=self.graphics.create_mesh_from_cpu(cpu)
         self._hiz_targets=[]
-        for width,height in self.hiz.mip_dimensions()[1:]:
+        for width,height in self.hiz.mip_dimensions():
             target=self.graphics.create_render_target(width,height,TextureFormat.RGBA32_FLOAT)
             self._hiz_targets.append(target)
         self.ssrt_gpu = SSRTGpuPasses(self.graphics, self.settings, self.hiz, self._fullscreen_mesh)
@@ -1309,6 +1370,7 @@ void main() {
         self.triangle_viz.initialize()
         self.ui_renderer = UIRenderer(self.graphics)
         self.ui_renderer.initialize()
+        self.overlay_renderer = OverlayRenderer(self.graphics)
 
     def shutdown(self) -> None:
         if not self._initialized:
@@ -1327,6 +1389,7 @@ void main() {
             self.graphics.destroy_render_target(self._hdr_scratch_target)
         if self._surface_targets is not None:
             self._surface_targets.destroy()
+            self._surface_targets = None
         if self._height_texture is not None:
             self.graphics.device.destroy_texture(self._height_texture)
         if self._geaa_target is not None:
@@ -1345,12 +1408,123 @@ void main() {
             self.triangle_viz.shutdown()
         if self.ui_renderer is not None:
             self.ui_renderer.shutdown()
+        if self.overlay_renderer is not None:
+            self.overlay_renderer.shutdown()
+            self.overlay_renderer = None
+        self.last_overlay_submission = None
+        self._overlay_last_time = None
+        self._overlay_fps = 0.0
+        self._overlay_frame_ms = 0.0
         for target in self._hiz_targets:
             self.graphics.destroy_render_target(target)
         self._hiz_targets=[]
         self._geaa_target=None
         self.variant_cache.clear()
         self._initialized=False
+
+    def resize_targets(
+        self,
+        width: int,
+        height: int,
+        *,
+        render_scale: float | None = None,
+        generation: int | None = None,
+    ) -> tuple[int, int]:
+        """Recreate size-dependent offscreen targets at the given drawable size.
+
+        Returns the (render_w, render_h) actually applied. Skips rebuild when
+        (render_w, render_h, drawable_w, drawable_h, generation) matches the
+        last applied state. Shadow-cascade targets are preserved.
+        """
+        drawable_w = max(1, int(width))
+        drawable_h = max(1, int(height))
+
+        # Resolve render scale: explicit arg > DisplayConfig scaling >
+        # derived from display_metrics > default 1.0. No fixed scale constants.
+        scale = render_scale
+        if scale is None:
+            config = self.graphics.display_config
+            if (
+                config is not None
+                and config.scaling is not None
+                and config.scaling.kind != "none"
+            ):
+                scale = float(config.scaling.scale)
+        if scale is None:
+            metrics = self.graphics.display_metrics
+            dw, dh = metrics.drawable_size
+            rw, rh = metrics.render_size
+            if dw > 0 and dh > 0:
+                scale = min(float(rw) / float(dw), float(rh) / float(dh))
+        if scale is None or scale <= 0.0:
+            scale = 1.0
+
+        render_w, render_h = compute_render_size(drawable_w, drawable_h, scale)
+
+        # No-op deduplication: skip when state matches last applied.
+        if (
+            generation is not None
+            and generation == self._resize_generation
+            and render_w == self._render_width
+            and render_h == self._render_height
+            and drawable_w == self._drawable_width
+            and drawable_h == self._drawable_height
+        ):
+            return (self._render_width, self._render_height)
+
+        # Release old size-dependent targets (shadows preserved).
+        if self._hdr_target is not None:
+            self.graphics.destroy_render_target(self._hdr_target)
+            self._hdr_target = None
+        if self._hdr_scratch_target is not None:
+            self.graphics.destroy_render_target(self._hdr_scratch_target)
+            self._hdr_scratch_target = None
+        if self._geaa_target is not None:
+            self.graphics.destroy_render_target(self._geaa_target)
+            self._geaa_target = None
+        if self._surface_targets is not None:
+            self._surface_targets.destroy()
+            self._surface_targets = None
+        for target in self._hiz_targets:
+            self.graphics.destroy_render_target(target)
+        self._hiz_targets = []
+
+        # Recreate at render dimensions, reusing existing creation helpers.
+        self._hdr_target = self.graphics.create_render_target(
+            render_w, render_h, TextureFormat.RGBA8_UNORM, TextureFormat.DEPTH32_FLOAT
+        )
+        self._hdr_scratch_target = self.graphics.create_render_target(
+            render_w, render_h, TextureFormat.RGBA8_UNORM,
+        )
+        self._geaa_target = self.graphics.create_render_target(
+            render_w, render_h, TextureFormat.RGBA8_UNORM,
+        )
+        self._surface_targets = SurfaceDataTargets(self.graphics, render_w, render_h)
+        # Sync the Hi-Z pyramid dimensions/mip counts to the active render
+        # dimensions before recreating its mip targets.
+        self.hiz.resize(render_w, render_h)
+        self._hiz_targets=[]
+        for width,height in self.hiz.mip_dimensions():
+            target=self.graphics.create_render_target(width,height,TextureFormat.RGBA32_FLOAT)
+            self._hiz_targets.append(target)
+        # Recreate SSRT transient targets at render size * resolution_scale
+        # (opaque_hdr stays at full active render dimensions).
+        if self.ssrt_gpu is not None:
+            self.ssrt_gpu.resize(render_w, render_h)
+
+        # Cache dimension fields and inverse screen size for downstream passes.
+        self._drawable_width = drawable_w
+        self._drawable_height = drawable_h
+        self._render_width = render_w
+        self._render_height = render_h
+        self._inv_screen_size = (
+            1.0 / max(render_w, 1),
+            1.0 / max(render_h, 1),
+        )
+        if generation is not None:
+            self._resize_generation = generation
+
+        return (render_w, render_h)
 
     def render_geaa(self) -> None:
         if not self.geaa.enabled or not getattr(self, '_geaa_target', None):
@@ -1364,7 +1538,7 @@ void main() {
                 self.graphics.device.bind_texture(self._hiz_targets[0].color_texture,unit=1)
             self.graphics.device.set_uniform(self._geaa_edge_program,"u_Depth",0)
             self.graphics.device.set_uniform(self._geaa_edge_program,"u_HiZ",1)
-            self.graphics.device.set_uniform(self._geaa_edge_program,"u_InvScreenSize",(1.0/self.graphics.width,1.0/self.graphics.height))
+            self.graphics.device.set_uniform(self._geaa_edge_program,"u_InvScreenSize",self._inv_screen_size)
             self.graphics.device.draw_indexed(self._fullscreen_mesh,self._geaa_edge_program,index_count=3,instance_count=1)
             self.graphics.device.end_pass()
 
@@ -1375,7 +1549,7 @@ void main() {
                 self.graphics.device.bind_texture(self._geaa_target.color_texture,unit=1)
             self.graphics.device.set_uniform(self._geaa_resolve_program,"u_Color",0)
             self.graphics.device.set_uniform(self._geaa_resolve_program,"u_Mask",1)
-            self.graphics.device.set_uniform(self._geaa_resolve_program,"u_InvScreenSize",(1.0/self.graphics.width,1.0/self.graphics.height))
+            self.graphics.device.set_uniform(self._geaa_resolve_program,"u_InvScreenSize",self._inv_screen_size)
             self.graphics.device.draw_indexed(self._fullscreen_mesh,self._geaa_resolve_program,index_count=3,instance_count=1)
             self.graphics.device.end_pass()
 
@@ -1394,11 +1568,8 @@ void main() {
 
         gpu = self.ssrt_gpu
         screen_size = (self.graphics.width, self.graphics.height)
-        inv_proj = np.linalg.inv(vp)
-        cam_pos = np.array(camera_position, dtype=np.float32)
-        # Approximate inverse view from camera position.
-        inv_view = np.eye(4, dtype=np.float32)
-        inv_view[:3, 3] = cam_pos
+        inv_proj = np.linalg.inv(view.camera.projection_matrix())
+        inv_view = np.linalg.inv(view.camera.view_matrix())
 
         # Classify instances into render queues.
         gpu.assign_queues(view, camera_position)
@@ -1409,33 +1580,38 @@ void main() {
             if getattr(self, "_surface_targets", None) is not None
             else self._hdr_target.depth_texture
         )
-        hiz_tex = self._hiz_targets[0].color_texture if self._hiz_targets else None
+        normal_tex = (
+            self._surface_targets.normal.color_texture
+            if getattr(self, "_surface_targets", None) is not None
+            else None
+        )
+        hiz_mips = [t.color_texture for t in self._hiz_targets] if self._hiz_targets else []
         radiance_tex = self._hdr_target.color_texture if self._hdr_target is not None else None
 
-        if depth_tex is None or hiz_tex is None or radiance_tex is None:
+        if depth_tex is None or normal_tex is None or not hiz_mips or radiance_tex is None:
             return
 
         # Phase 1: Shared diffuse transport -> GI.
         gpu.render_diffuse_pass(
-            depth_tex, hiz_tex, radiance_tex,
+            depth_tex, normal_tex, hiz_mips, radiance_tex,
             inv_proj, inv_view, vp,
         )
 
         # Phase 1b: AO/visibility (shares diffuse transport infrastructure).
         gpu.render_visibility_pass(
-            depth_tex, hiz_tex, radiance_tex,
+            depth_tex, normal_tex, hiz_mips, radiance_tex,
             inv_proj, inv_view, vp,
         )
 
         # Phase 2: Specular SSR.
         gpu.render_specular_pass(
-            depth_tex, hiz_tex, radiance_tex,
+            depth_tex, normal_tex, hiz_mips, radiance_tex,
             inv_proj, inv_view, vp, camera_position,
         )
 
         # Phase 3: Refraction.
         gpu.render_refraction_pass(
-            depth_tex, hiz_tex, radiance_tex,
+            depth_tex, normal_tex, hiz_mips, radiance_tex,
             inv_proj, inv_view, vp, camera_position,
         )
 
@@ -1505,10 +1681,8 @@ void main() {
         if depth_tex is None:
             return
 
-        inv_proj = np.linalg.inv(vp)
-        cam_pos = np.array(camera_position, dtype=np.float32)
-        inv_view = np.eye(4, dtype=np.float32)
-        inv_view[:3, 3] = cam_pos
+        inv_proj = np.linalg.inv(view.camera.projection_matrix())
+        inv_view = np.linalg.inv(view.camera.view_matrix())
         inv_view_proj = inv_view @ inv_proj
 
         near_plane = self.settings.volumetric.near_distance
@@ -1594,7 +1768,7 @@ void main() {
             return
         source=self._surface_targets.depth.depth_texture if getattr(self,"_surface_targets",None) is not None else self._hdr_target.depth_texture
         source_size=(self.graphics.width,self.graphics.height)
-        for target in self._hiz_targets:
+        for i,target in enumerate(self._hiz_targets):
             width,height=target.width if hasattr(target,"width") else (1,1)
             entry=self.graphics.device._render_targets.get(target.index,target.generation)
             if entry is not None:
@@ -1604,9 +1778,16 @@ void main() {
             self.graphics.device.begin_pass(target,clear=True)
             if source is not None:
                 self.graphics.device.bind_texture(source,unit=0)
-            self.graphics.device.set_uniform(self._hiz_downsample_program,"u_SourceDepth",0)
-            self.graphics.device.set_uniform(self._hiz_downsample_program,"u_InvSourceSize",(1.0/max(source_size[0],1),1.0/max(source_size[1],1)))
-            self.graphics.device.draw_indexed(self._fullscreen_mesh,self._hiz_downsample_program,index_count=3,instance_count=1)
+            # Mip 0 is full resolution: copy the source depth verbatim (no 2x2
+            # min reduction, which would be incorrect one-texel-per-target-texel).
+            # Mips 1..N use the centered 2x2 conservative min downsample.
+            if i == 0:
+                prog=self._hiz_copy_program
+            else:
+                prog=self._hiz_downsample_program
+                self.graphics.device.set_uniform(prog,"u_InvSourceSize",(1.0/max(source_size[0],1),1.0/max(source_size[1],1)))
+            self.graphics.device.set_uniform(prog,"u_SourceDepth",0)
+            self.graphics.device.draw_indexed(self._fullscreen_mesh,prog,index_count=3,instance_count=1)
             self.graphics.device.end_pass()
             source=target.color_texture
             source_size=(width,height)
@@ -1615,39 +1796,50 @@ void main() {
     def render_surface_data(self, view: RenderView, vp) -> None:
         if not getattr(self, '_surface_targets', None):
             return
-        self.graphics.device.begin_pass(self._surface_targets.depth,clear=True)
-        for instance in view.visible_instances:
-            self.graphics.device.set_uniform(self._unlit_program,"u_Model",instance.transform)
-            self.graphics.device.set_uniform(self._unlit_program,"u_ViewProjection",vp)
-            self.graphics.device.set_uniform(self._unlit_program,"u_BaseColor",(1.0,1.0,1.0,1.0))
-            self.graphics.device.set_uniform(self._unlit_program,"u_Emissive",(0.0,0.0,0.0))
-            count=self.graphics.device.mesh_index_count(instance.mesh)
-            if count>0:
-                self.graphics.device.draw_indexed(instance.mesh,self._unlit_program,count,1)
+        # Separate opaque/cutout (the SSRT occluder depth/G-buffer) from
+        # transparent/transmissive/additive so transparent surfaces do not
+        # pollute the canonical SSRT occluder depth buffer.
+        occluder_instances: list = []
+        if self.ssrt_gpu is not None:
+            for instance in view.visible_instances:
+                if SSRTGpuPasses.classify_instance(instance) in ("opaque", "cutout"):
+                    occluder_instances.append(instance)
+        else:
+            occluder_instances = list(view.visible_instances)
+
+        self.graphics.device.begin_pass(self._surface_targets.depth, clear=True)
+        for instance in occluder_instances:
+            self.graphics.device.set_uniform(self._unlit_program, "u_Model", instance.transform)
+            self.graphics.device.set_uniform(self._unlit_program, "u_ViewProjection", vp)
+            self.graphics.device.set_uniform(self._unlit_program, "u_BaseColor", (1.0, 1.0, 1.0, 1.0))
+            self.graphics.device.set_uniform(self._unlit_program, "u_Emissive", (0.0, 0.0, 0.0))
+            count = self.graphics.device.mesh_index_count(instance.mesh)
+            if count > 0:
+                self.graphics.device.draw_indexed(instance.mesh, self._unlit_program, count, 1)
         self.graphics.device.end_pass()
         for target, program, kind in (
-            (self._surface_targets.normal,self._surface_normal_program,"normal"),
-            (self._surface_targets.base_color,self._surface_base_program,"base"),
-            (self._surface_targets.material,self._surface_material_program,"material"),
-            (self._surface_targets.emission,self._surface_emission_program,"emission"),
-            (self._surface_targets.identity,self._surface_identity_program,"identity"),
+            (self._surface_targets.normal, self._surface_normal_program, "normal"),
+            (self._surface_targets.base_color, self._surface_base_program, "base"),
+            (self._surface_targets.material, self._surface_material_program, "material"),
+            (self._surface_targets.emission, self._surface_emission_program, "emission"),
+            (self._surface_targets.identity, self._surface_identity_program, "identity"),
         ):
-            self.graphics.device.begin_pass(target,clear=True)
-            for index,instance in enumerate(view.visible_instances):
-                self.graphics.device.set_uniform(program,"u_Model",instance.transform)
-                self.graphics.device.set_uniform(program,"u_ViewProjection",vp)
-                if kind=="base":
-                    self.graphics.device.set_uniform(program,"u_BaseColor",instance.material.base_color)
-                elif kind=="material":
-                    self.graphics.device.set_uniform(program,"u_Metallic",instance.material.metallic)
-                    self.graphics.device.set_uniform(program,"u_Roughness",instance.material.roughness)
-                elif kind=="emission":
-                    self.graphics.device.set_uniform(program,"u_Emissive",instance.material.emissive)
-                elif kind=="identity":
-                    self.graphics.device.set_uniform(program,"u_Identity",float(index+1))
-                count=self.graphics.device.mesh_index_count(instance.mesh)
-                if count>0:
-                    self.graphics.device.draw_indexed(instance.mesh,program,count,1)
+            self.graphics.device.begin_pass(target, clear=True)
+            for index, instance in enumerate(occluder_instances, 1):
+                self.graphics.device.set_uniform(program, "u_Model", instance.transform)
+                self.graphics.device.set_uniform(program, "u_ViewProjection", vp)
+                if kind == "base":
+                    self.graphics.device.set_uniform(program, "u_BaseColor", instance.material.base_color)
+                elif kind == "material":
+                    self.graphics.device.set_uniform(program, "u_Metallic", instance.material.metallic)
+                    self.graphics.device.set_uniform(program, "u_Roughness", instance.material.roughness)
+                elif kind == "emission":
+                    self.graphics.device.set_uniform(program, "u_Emissive", instance.material.emissive)
+                elif kind == "identity":
+                    self.graphics.device.set_uniform(program, "u_Identity", float(index))
+                count = self.graphics.device.mesh_index_count(instance.mesh)
+                if count > 0:
+                    self.graphics.device.draw_indexed(instance.mesh, program, count, 1)
             self.graphics.device.end_pass()
 
     def extract_scene(self) -> RenderScene:
@@ -2160,6 +2352,19 @@ void main() {
     def render_frame(self, view: RenderView) -> RendererDiagnostics:
         self.initialize()
         self.diagnostics.reset()
+        # Detect display/generation drift against self.graphics and resize
+        # targets before any passes run.
+        metrics = self.graphics.display_metrics
+        dw, dh = metrics.drawable_size
+        rw, rh = metrics.render_size
+        if (
+            dw != self._drawable_width
+            or dh != self._drawable_height
+            or rw != self._render_width
+            or rh != self._render_height
+            or metrics.generation != self._resize_generation
+        ):
+            self.resize_targets(dw, dh, generation=metrics.generation)
         visible_instances = self.visibility.visible_instances(view.visible_instances)
         view.visible_instances = visible_instances
         self.diagnostics.visible_instances = len(visible_instances)
@@ -2430,6 +2635,11 @@ void main() {
             self.diagnostics.draw_submissions += 1
 
         # Presentation mode.
+        config = self.graphics.display_config
+        scaling_mode = config.scaling.kind if config is not None and config.scaling is not None else "none"
+        render_scale = None
+        if config is not None and config.scaling is not None and config.scaling.kind != "none":
+            render_scale = float(config.scaling.scale)
         self.presentation.present(
             mode=settings.mode,
             hdr_texture=self._hdr_target.color_texture,
@@ -2438,6 +2648,9 @@ void main() {
             gamma_correction=settings.gamma_correction,
             constant_color=settings.constant_color,
             output_target=None,  # present to screen
+            scaling_mode=scaling_mode,
+            color_space=self.graphics.display_metrics.active_color_space.name,
+            render_scale=render_scale,
         )
         self.diagnostics.draw_submissions += 1
 
@@ -2445,9 +2658,14 @@ void main() {
         if settings.ui_enabled and self.ui_renderer is not None:
             self._render_ui(view)
 
-        # Debug overlay.
+        # Debug overlay (renderer diagnostics overlay, independent of dev tools).
         if settings.debug_overlay_enabled:
             self._render_debug_overlay(view)
+
+        # Dev-only F1/F2/F3 overlay (explicit submission snapshot; None in
+        # release mode). Drawn after presentation into the presented frame,
+        # before graphics.end_frame() swaps buffers.
+        self._render_dev_overlay()
 
         # Update diagnostics.
         self.diagnostics.presentation_mode = settings.mode.value
@@ -2459,46 +2677,55 @@ void main() {
         self.diagnostics.fps = self.debug_overlay._data.fps
         self.diagnostics.draw_calls = self.diagnostics.draw_submissions
 
+    def _overlay_dimensions(self) -> tuple[int, int]:
+        """Framebuffer (drawable) size used for overlay projection/scissor."""
+        gfx = self.graphics
+        width = int(getattr(gfx, "framebuffer_width", getattr(gfx, "width", 0)) or 0)
+        height = int(getattr(gfx, "framebuffer_height", getattr(gfx, "height", 0)) or 0)
+        if width <= 0:
+            width = int(getattr(gfx, "width", 0) or 1)
+        if height <= 0:
+            height = int(getattr(gfx, "height", 0) or 1)
+        return max(1, width), max(1, height)
+
+    def _ensure_overlay_renderer(self) -> OverlayRenderer:
+        if self.overlay_renderer is None:
+            self.overlay_renderer = OverlayRenderer(self.graphics)
+        return self.overlay_renderer
+
     def _render_ui(self, view: RenderView) -> None:
-        """Render screen-space UI over the existing final image.
+        """Render queued screen-space UI over the existing final image.
 
         UI is drawn without clearing the default framebuffer so the presented
-        image is preserved. Rects are drawn over the existing content; no
-        fullscreen overwrite occurs.
+        image is preserved. Both rects and real glyph-atlas text are batched
+        through the overlay renderer.
         """
         ui = self.ui_renderer
-        ui.clear()
-        # Example UI: a solid rectangle in the top-left corner.
-        ui.add_rect(UIRect(x=10, y=10, width=100, height=50,
-                           color=(0.2, 0.6, 1.0, 0.8), layer=0))
-        # Example text placeholder (drawn as a rect in this minimal path).
-        ui.add_text(UIText(x=10, y=70, text="PyMordial W3-5",
-                           font_size=16.0, color=(1.0, 1.0, 1.0, 1.0),
-                           anchor=UIAnchor.TOP_LEFT, layer=1))
-
-        device = self.graphics.device
+        if ui is None:
+            return
         rects = ui.get_rects()
-        for rect in rects:
-            x, y = ui.anchor_position(rect, self.graphics.width, self.graphics.height)
-            w, h = ui.convert_size_to_ndc(rect.width, rect.height,
-                                          self.graphics.width, self.graphics.height)
-            nx, ny = ui.convert_to_ndc(x, y, self.graphics.width, self.graphics.height)
-            device.set_uniform(self._ui_program, "u_Color", rect.color)
-            device.set_uniform(self._ui_program, "u_RectMin",
-                               (nx, ny - h))
-            device.set_uniform(self._ui_program, "u_RectMax",
-                               (nx + w, ny))
-            device.draw_indexed(self._fullscreen_mesh, self._ui_program,
-                                index_count=3, instance_count=1)
-        self.diagnostics.draw_submissions += 1
+        texts = ui.get_texts()
+        if not rects and not texts:
+            return
+        width, height = self._overlay_dimensions()
+        renderer = self._ensure_overlay_renderer()
+        drew = renderer.render_ui_items(
+            rects,
+            texts,
+            width,
+            height,
+            scissor=(0, 0, width, height),
+        )
+        ui.clear()
+        if drew:
+            self.diagnostics.draw_submissions += 1
 
     def _render_debug_overlay(self, view: RenderView) -> None:
-        """Render the debug overlay text lines."""
+        """Render the renderer's diagnostics overlay text lines."""
         overlay = self.debug_overlay
-        lines = overlay.get_lines()
-        if not lines:
+        if overlay is None or not overlay.settings.enabled:
             return
-        # Update overlay data from diagnostics.
+        # Update overlay data from diagnostics before reading text lines.
         overlay.update_data(
             width=self.graphics.width,
             height=self.graphics.height,
@@ -2516,14 +2743,184 @@ void main() {
             triangle_count=self.diagnostics.visible_instances * 12,  # approx
             render_graph_passes=self.diagnostics.frame_passes,
         )
-        # Render overlay text as UI quads (delegated to UI renderer).
-        # In a full implementation this would use a text atlas.
-        y = 20
-        for line in lines:
-            overlay.add_text(UIText(x=10, y=y, text=line, font_size=14.0,
-                                    color=(0.0, 1.0, 0.0, 1.0),
-                                    anchor=UIAnchor.TOP_LEFT))
-            y += 18
+        lines = overlay.get_lines()
+        if not lines:
+            return
+        submission = OverlaySubmission(
+            mode="debug",
+            panels=(
+                OverlayPanel(
+                    title="DEBUG OVERLAY",
+                    lines=tuple(lines),
+                    color=(0.0, 1.0, 0.0, 1.0),
+                ),
+            ),
+        )
+        width, height = self._overlay_dimensions()
+        renderer = self._ensure_overlay_renderer()
+        if renderer.render_submission(
+            submission,
+            width,
+            height,
+            scissor=(0, 0, width, height),
+        ):
+            self.diagnostics.draw_submissions += 1
+
+    def _render_dev_overlay(self) -> None:
+        """Render the dev-only F1/F2/F3 overlay snapshot, if any."""
+        provider = self.overlay_provider
+        self.last_overlay_submission = None
+        if provider is None:
+            return
+        builder = getattr(provider, "overlay_submission", None)
+        if not callable(builder):
+            builder = getattr(provider, "build_overlay_snapshot", None)
+        if not callable(builder):
+            return
+        context = self._build_overlay_context()
+        snapshot = builder(context)
+        if snapshot is None:
+            if self.overlay_renderer is not None:
+                self.overlay_renderer.reset_stats()
+            return
+        panels: list[OverlayPanel] = []
+        for panel in getattr(snapshot, "panels", ()) or ():
+            title = str(getattr(panel, "title", "") or "")
+            raw_lines = getattr(panel, "lines", ()) or ()
+            lines = tuple(str(line) for line in raw_lines)
+            if not title and not lines:
+                continue
+            color = getattr(panel, "color", None)
+            if color is None:
+                color = (0.35, 0.85, 1.0, 1.0)
+            panels.append(OverlayPanel(title=title, lines=lines, color=tuple(color)))
+        if not panels:
+            if self.overlay_renderer is not None:
+                self.overlay_renderer.reset_stats()
+            return
+        submission = OverlaySubmission(
+            mode=str(getattr(snapshot, "mode", "off") or "off"),
+            panels=tuple(panels),
+        )
+        self.last_overlay_submission = submission
+        width, height = self._overlay_dimensions()
+        renderer = self._ensure_overlay_renderer()
+        if renderer.render_submission(
+            submission,
+            width,
+            height,
+            scissor=(0, 0, width, height),
+        ):
+            self.diagnostics.draw_submissions += 1
+
+    def _build_overlay_context(self) -> dict[str, object]:
+        gfx = self.graphics
+        config = getattr(gfx, "display_config", None)
+        metrics = getattr(gfx, "display_metrics", None)
+        scaling = getattr(config, "scaling", None)
+        render_scale = 1.0
+        if scaling is not None:
+            try:
+                render_scale = float(getattr(scaling, "scale", 1.0) or 1.0)
+            except Exception:
+                render_scale = 1.0
+        window_mode = getattr(config, "window_mode", None)
+        if window_mode is None:
+            window_mode_value = "windowed"
+        elif getattr(window_mode, "fullscreen", False):
+            window_mode_value = "fullscreen"
+        elif getattr(window_mode, "borderless", False):
+            window_mode_value = "borderless"
+        else:
+            window_mode_value = getattr(window_mode, "value", "windowed") or "windowed"
+        color_space = getattr(metrics, "active_color_space", None)
+        color_space_value = getattr(color_space, "name", color_space)
+        if color_space_value is None:
+            color_space_value = "srgb"
+        display_width, display_height = self._overlay_dimensions()
+        try:
+            display_width = int(getattr(gfx, "display_width", display_width))
+            display_height = int(getattr(gfx, "display_height", display_height))
+        except Exception:
+            pass
+        framebuffer_width, framebuffer_height = self._overlay_dimensions()
+        render_width = int(
+            getattr(gfx, "render_width", getattr(gfx, "width", framebuffer_width))
+        )
+        render_height = int(
+            getattr(gfx, "render_height", getattr(gfx, "height", framebuffer_height))
+        )
+        refresh_hz = 0.0
+        try:
+            refresh_hz = float(getattr(metrics, "active_refresh_hz", 0.0) or 0.0)
+        except Exception:
+            refresh_hz = 0.0
+        features = [
+            f"ssrt:{int(self.settings.ssrt.enabled)}",
+            f"gi:{int(self.settings.gi.enabled)}",
+            f"ao:{int(self.settings.ao.enabled)}",
+            f"ssr:{int(self.settings.ssr.enabled)}",
+            f"volumetrics:{int(self.settings.volumetric.enabled)}",
+            f"particles:{int(self.particle_system is not None)}",
+        ]
+        # Lightweight dev overlay frame timing (only runs in dev mode; the
+        # release path returns before building this context).
+        now = time.perf_counter()
+        if self._overlay_last_time is not None:
+            dt = now - self._overlay_last_time
+            if dt > 0.0:
+                self._overlay_frame_ms = dt * 1000.0
+                instant_fps = 1.0 / dt
+                self._overlay_fps = (
+                    instant_fps
+                    if self._overlay_fps <= 0.0
+                    else self._overlay_fps * 0.9 + instant_fps * 0.1
+                )
+        self._overlay_last_time = now
+        context: dict[str, object] = {
+            "fps": float(
+                self._overlay_fps
+                or getattr(self.debug_overlay._data, "fps", 0.0)
+                or 0.0
+            ),
+            "frame_time_ms": float(
+                self._overlay_frame_ms
+                or getattr(self.debug_overlay._data, "frame_time_ms", 0.0)
+                or 0.0
+            ),
+            "width": framebuffer_width,
+            "height": framebuffer_height,
+            "display_width": display_width,
+            "display_height": display_height,
+            "framebuffer_width": framebuffer_width,
+            "framebuffer_height": framebuffer_height,
+            "render_width": render_width,
+            "render_height": render_height,
+            "render_scale": render_scale,
+            "vsync": bool(getattr(config, "vsync", False)),
+            "color_space": str(color_space_value).lower(),
+            "window_mode": str(window_mode_value).lower() if window_mode_value else "windowed",
+            "refresh_hz": refresh_hz,
+            "backend": getattr(getattr(gfx, "capabilities", None), "backend", "unknown"),
+            "debug_view": self.settings.presentation.debug_view.value,
+            "presentation_mode": self.settings.presentation.mode.value,
+            "features": features,
+            "features_text": ", ".join(features),
+            "draw_calls": int(self.diagnostics.draw_submissions),
+            "triangle_count": int(self.diagnostics.visible_instances * 12),
+            "render_graph_passes": int(self.diagnostics.frame_passes),
+            "shader_errors": int(getattr(self.diagnostics, "shader_errors", 0)),
+            "framebuffer_errors": int(getattr(self.diagnostics, "framebuffer_errors", 0)),
+        }
+        provider = self.overlay_context_provider
+        if callable(provider):
+            try:
+                extra = provider()
+            except Exception:
+                extra = None
+            if isinstance(extra, dict):
+                context.update(extra)
+        return context
 
     def render_triangle_debug(self, view: RenderView, vp) -> None:
         """Render triangle debug visualization through the real geometry path."""

@@ -77,6 +77,7 @@ class SSRTGI:
         # Hemisphere-distributed diffuse rays around the surface normal.
         samples = self.settings.sample_count
         total = np.zeros(3, dtype=np.float32)
+        total_weight = 0.0
         valid_hits = 0
         total_confidence = 0.0
 
@@ -114,15 +115,20 @@ class SSRTGI:
                 hit_dir = hit_dir / max(np.linalg.norm(hit_dir), 1e-6)
                 cos_term = max(float(np.dot(normal_arr, hit_dir)), 0.0)
                 distance_att = 1.0 - min(hit.distance / self.settings.max_distance, 1.0)
-                weight = cos_term * distance_att * hit.confidence * self.settings.indirect_multiplier
+                weight = cos_term * distance_att * hit.confidence
 
                 total += np.array(radiance, dtype=np.float32) * weight
+                total_weight += weight
                 valid_hits += 1
                 total_confidence += hit.confidence
 
         if valid_hits > 0:
-            avg = total / float(valid_hits)
-            result.indirect_diffuse = (float(avg[0]), float(avg[1]), float(avg[2]))
+            # Normalize indirect radiance by the accumulated weight (not the
+            # hit count) so the result is a weighted average of incoming
+            # radiance, matching the GPU ssrt_diffuse_transport.
+            result.indirect_diffuse = tuple(
+                float(v) for v in (total / max(total_weight, 1e-4)) * self.settings.indirect_multiplier
+            )
             result.confidence = total_confidence / float(valid_hits)
             result.sample_count = valid_hits
         else:
@@ -198,9 +204,9 @@ class SSRTAmbientOcclusion:
 
         samples = self.settings.sample_count
         radius = self.settings.radius
-        occlusion = 0.0
+        occlusion_num = 0.0  # sum(vis * conf)
+        total_conf = 0.0     # sum(conf)
         valid_hits = 0
-        total_confidence = 0.0
 
         for i in range(samples):
             sample = self._hemisphere_sample(i, samples, normal_arr)
@@ -225,17 +231,17 @@ class SSRTAmbientOcclusion:
 
             hit = self.transport.trace(params, depth_texture)
             if hit.valid:
-                # AO contribution based on distance and confidence.
+                # Visibility for AO: closer hits = more occlusion.
                 dist_att = 1.0 - min(hit.distance / radius, 1.0)
-                weight = dist_att * hit.confidence
-                occlusion += weight
+                occlusion_num += dist_att * hit.confidence
+                total_conf += hit.confidence
                 valid_hits += 1
-                total_confidence += hit.confidence
 
-        if valid_hits > 0:
-            avg_occlusion = occlusion / float(valid_hits)
-            result.ao = max(0.0, min(1.0, 1.0 - avg_occlusion * self.settings.strength))
-            result.confidence = total_confidence / float(valid_hits)
+        if total_conf > 0.0:
+            # AO = sum(vis * conf) / sum(conf); visibility = 1 - ao.
+            # Matches GPU ssrt_diffuse_transport visibility formula.
+            result.ao = max(0.0, min(1.0, occlusion_num / max(total_conf, 0.001)))
+            result.confidence = total_conf / float(valid_hits)
             result.sample_count = valid_hits
         else:
             result.ao = 1.0
@@ -297,9 +303,11 @@ class SSRTReflections:
         view_dir = view_dir / max(np.linalg.norm(view_dir), 1e-6)
         view_pos = np.array(view_position, dtype=np.float32)
 
-        # Reflect view direction around normal.
+        # Reflect the incident view direction (-v) around the surface normal.
+        # view_direction points surface -> viewer, so the incident direction is
+        # -view_direction; reflect(-v, n) matches the GPU ssrt_specular.
         dot = float(np.dot(view_dir, normal_arr))
-        reflect_dir = view_dir - 2.0 * dot * normal_arr
+        reflect_dir = -view_dir + 2.0 * dot * normal_arr
         reflect_dir = reflect_dir / max(np.linalg.norm(reflect_dir), 1e-6)
 
         # Roughness-influenced spread: rougher materials sample a cone.
@@ -401,9 +409,14 @@ class SSRTRefraction:
         view_dir = view_dir / max(np.linalg.norm(view_dir), 1e-6)
         view_pos = np.array(view_position, dtype=np.float32)
 
-        # Snell's law: refract view direction through surface.
-        eta = 1.0 / ior  # air -> material
-        cos_i = max(-float(np.dot(view_dir, normal_arr)), 0.0)
+        # Snell's law with entry/exit IOR handling.
+        # view_direction points surface -> viewer. If the viewer is on the
+        # positive normal side we enter (air -> material); otherwise we exit
+        # (material -> air). Matches GPU ssrt_refraction.
+        entering = float(np.dot(view_dir, normal_arr)) >= 0.0
+        n = normal_arr if entering else -normal_arr
+        eta = (1.0 / max(ior, 0.0001)) if entering else max(ior, 0.0001)
+        cos_i = max(float(np.dot(n, view_dir)), 0.0)
         sin_t2 = eta * eta * (1.0 - cos_i * cos_i)
 
         if sin_t2 > 1.0:
@@ -412,7 +425,8 @@ class SSRTRefraction:
             return result
 
         cos_t = math.sqrt(max(0.0, 1.0 - sin_t2))
-        refract_dir = eta * view_dir + (eta * cos_i - cos_t) * normal_arr
+        # Incident direction is -view_direction; refract it through n.
+        refract_dir = -eta * view_dir + (eta * cos_i - cos_t) * n
         refract_dir = refract_dir / max(np.linalg.norm(refract_dir), 1e-6)
 
         # Roughness-influenced spread for rough transmission.

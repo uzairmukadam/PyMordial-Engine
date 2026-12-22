@@ -36,6 +36,7 @@ from .ssrt_shaders import (
     SSRT_DIFFUSE,
     SSRT_SPECULAR,
     SSRT_REFRACTION,
+    SSRT_HIZ_MAX_MIPS,
 )
 
 
@@ -121,6 +122,7 @@ class SSRTGpuPasses:
         self._resources = SSRTGpuResources()
         self._programs = SSRTGpuPrograms()
         self._initialized = False
+        self._environment_fallback = None
 
         # Render queues.
         self.queue_opaque = RenderQueue("opaque")
@@ -149,39 +151,108 @@ class SSRTGpuPasses:
     def initialize(self) -> None:
         if self._initialized:
             return
-        self._initialized = True
         width = max(1, int(self.graphics.width * self.settings.ssrt.resolution_scale))
         height = max(1, int(self.graphics.height * self.settings.ssrt.resolution_scale))
-
-        # Allocate transient render targets for SSRT outputs.
-        # Pack scalars in R32_FLOAT where possible; radiance in RGBA32_FLOAT.
-        self._resources.indirect_diffuse = self.graphics.create_render_target(
-            width, height, TextureFormat.RGBA32_FLOAT
-        )
-        self._resources.ambient_visibility = self.graphics.create_render_target(
-            width, height, TextureFormat.R8_UNORM
-        )
-        self._resources.reflection_radiance = self.graphics.create_render_target(
-            width, height, TextureFormat.RGBA32_FLOAT
-        )
-        self._resources.reflection_confidence = self.graphics.create_render_target(
-            width, height, TextureFormat.R8_UNORM
-        )
-        self._resources.refraction_radiance = self.graphics.create_render_target(
-            width, height, TextureFormat.RGBA32_FLOAT
-        )
-        self._resources.refraction_confidence = self.graphics.create_render_target(
-            width, height, TextureFormat.R8_UNORM
-        )
-        # OpaqueHDR at full resolution.
-        self._resources.opaque_hdr = self.graphics.create_render_target(
-            self.graphics.width,
-            self.graphics.height,
-            TextureFormat.RGBA32_FLOAT,
-        )
-
+        self._allocate_resources(width, height, self.graphics.width, self.graphics.height)
         # Compile GPU programs (fullscreen quad passes).
         self._compile_programs()
+        self._environment_fallback = self._create_environment_fallback()
+        self._initialized = True
+
+    def resize(self, width: int, height: int) -> None:
+        """Recreate SSRT transient targets at ``(width, height)``.
+
+        SSRT effect targets are rendered at ``resolution_scale`` of the active
+        render dimensions while ``opaque_hdr`` stays at full active resolution.
+        Safe to call before or after ``initialize()``.
+        """
+        scale = float(self.settings.ssrt.resolution_scale)
+        sw = max(1, int(width * scale))
+        sh = max(1, int(height * scale))
+        # Release old targets (destroy() also resets _resources, so call it
+        # first to free any previously allocated render targets).
+        self.destroy()
+        self._allocate_resources(sw, sh, width, height)
+        if self._environment_fallback is not None:
+            self.graphics.device.destroy_texture(self._environment_fallback)
+            self._environment_fallback = None
+        self._environment_fallback = self._create_environment_fallback()
+        # Programs do not depend on target size; recompile only if we were
+        # never initialized.
+        if not self._initialized:
+            self._compile_programs()
+        self._initialized = True
+
+    def _allocate_resources(
+        self,
+        ssrt_width: int,
+        ssrt_height: int,
+        full_width: int,
+        full_height: int,
+    ) -> None:
+        """Allocate transient render targets for SSRT outputs.
+
+        Pack scalars in R32_FLOAT where possible; radiance in RGBA32_FLOAT.
+        Effect targets live at the SSRT resolution scale
+        ``(ssrt_width, ssrt_height)`` while ``opaque_hdr`` stays at full active
+        resolution ``(full_width, full_height)``.
+        """
+        self._resources.indirect_diffuse = self.graphics.create_render_target(
+            ssrt_width, ssrt_height, TextureFormat.RGBA32_FLOAT
+        )
+        self._resources.ambient_visibility = self.graphics.create_render_target(
+            ssrt_width, ssrt_height, TextureFormat.R8_UNORM
+        )
+        self._resources.reflection_radiance = self.graphics.create_render_target(
+            ssrt_width, ssrt_height, TextureFormat.RGBA32_FLOAT
+        )
+        self._resources.reflection_confidence = self.graphics.create_render_target(
+            ssrt_width, ssrt_height, TextureFormat.R8_UNORM
+        )
+        self._resources.refraction_radiance = self.graphics.create_render_target(
+            ssrt_width, ssrt_height, TextureFormat.RGBA32_FLOAT
+        )
+        self._resources.refraction_confidence = self.graphics.create_render_target(
+            ssrt_width, ssrt_height, TextureFormat.R8_UNORM
+        )
+        # OpaqueHDR at full active resolution.
+        self._resources.opaque_hdr = self.graphics.create_render_target(
+            full_width,
+            full_height,
+            TextureFormat.RGBA32_FLOAT,
+        )
+        # Track target sizes so uniforms (u_InvScreenSize, u_EffectUVScale) are
+        # always derived from the active target dimensions, never stale
+        # drawable dimensions.
+        self._ssrt_size = (ssrt_width, ssrt_height)
+        self._full_size = (full_width, full_height)
+        self._inv_ssrt_size = (1.0 / max(ssrt_width, 1), 1.0 / max(ssrt_height, 1))
+        self._inv_full_size = (1.0 / max(full_width, 1), 1.0 / max(full_height, 1))
+
+    def _create_environment_fallback(self) -> TextureHandle | None:
+        """Create a 1x1 neutral (white) fallback texture for ``u_Environment``.
+
+        Guarantees the environment sampler always has a valid bound texture so
+        disabled/IBL-less composition never samples an unbound sampler.
+        """
+        try:
+            return self.graphics.device.create_texture(
+                TextureFormat.RGBA8_UNORM, 1, 1, data=b"\xff\xff\xff\xff"
+            )
+        except Exception:
+            return None
+
+    def _clear_target(
+        self, target: RenderTargetHandle, color: tuple[float, float, float, float]
+    ) -> None:
+        """Clear a render target to a safe default color.
+
+        Used to reset disabled sub-effect outputs so stale frames or
+        zero-initialized AO visibility cannot corrupt composition.
+        """
+        self.graphics.device.begin_pass(target, clear=False)
+        self.graphics.clear(color)
+        self.graphics.device.end_pass()
 
     def _compile_programs(self) -> None:
         """Compile all W3-3 GPU pass programs."""
@@ -211,20 +282,22 @@ void main() {
 in vec2 v_UV;
 layout(location=0) out vec4 out_Indirect;
 uniform sampler2D u_Depth;
-uniform sampler2D u_HiZ;
+uniform sampler2D u_Normal;
 uniform sampler2D u_Radiance;
 uniform mat4 u_InvProjection;
 uniform mat4 u_InvView;
 uniform mat4 u_ViewProjection;
 uniform vec2 u_InvScreenSize;
-uniform vec2 u_HiZSize;
 uniform int u_HiZMipCount;
+uniform int u_MaxSteps;
 uniform float u_MaxDistance;
 uniform int u_SampleCount;
+uniform float u_HierarchyMipBias;
 uniform float u_StartBias;
 uniform float u_HitThickness;
 uniform int u_RefinementSteps;
 uniform float u_JitterStrength;
+uniform float u_IndirectMultiplier;
 void main() {
     vec2 uv = v_UV;
     float depth = texture(u_Depth, uv).r;
@@ -232,21 +305,19 @@ void main() {
         out_Indirect = vec4(0.0, 0.0, 0.0, 0.0);
         return;
     }
-    // Normal reconstructed from depth differences (screen-space normal).
-    vec2 one_px = u_InvScreenSize;
-    float d = texture(u_Depth, uv).r;
-    float dx = texture(u_Depth, uv + vec2(one_px.x, 0.0)).r - d;
-    float dy = texture(u_Depth, uv + vec2(0.0, one_px.y)).r - d;
-    vec3 normal = normalize(vec3(-dx, -dy, 1.0));
+    // World-space normal from the G-buffer normal target (inverse-transpose
+    // transformed in the surface-normal vertex shader).
+    vec3 normal = normalize(texture(u_Normal, uv).rgb * 2.0 - 1.0);
     vec3 view_pos = ssrt_depth_to_view(uv, depth, u_InvProjection);
     vec3 world_pos = ssrt_view_to_world(view_pos, u_InvView);
 
     SSRTDiffuseResult diff = ssrt_diffuse_transport(
         uv, depth, normal, world_pos,
-        u_MaxDistance, u_SampleCount,
-        u_StartBias, u_HitThickness, u_RefinementSteps, u_JitterStrength,
-        u_InvScreenSize, u_InvProjection, u_InvView, u_ViewProjection,
-        u_Depth, u_HiZ, u_HiZSize, u_HiZMipCount, u_Radiance
+        u_MaxDistance, u_SampleCount, u_MaxSteps,
+        u_StartBias, u_HitThickness, u_RefinementSteps, u_HierarchyMipBias,
+        u_JitterStrength, u_InvScreenSize, u_InvProjection, u_InvView,
+        u_ViewProjection, u_Depth, u_Normal, u_HiZMipCount, u_Radiance,
+        u_IndirectMultiplier
     );
     // Pack: RGB = indirect radiance, A = confidence.
     out_Indirect = vec4(diff.radiance, diff.confidence);
@@ -268,20 +339,22 @@ void main() {
 in vec2 v_UV;
 layout(location=0) out float out_Visibility;
 uniform sampler2D u_Depth;
-uniform sampler2D u_HiZ;
+uniform sampler2D u_Normal;
 uniform sampler2D u_Radiance;
 uniform mat4 u_InvProjection;
 uniform mat4 u_InvView;
 uniform mat4 u_ViewProjection;
 uniform vec2 u_InvScreenSize;
-uniform vec2 u_HiZSize;
 uniform int u_HiZMipCount;
+uniform int u_MaxSteps;
 uniform float u_MaxDistance;
 uniform int u_SampleCount;
+uniform float u_HierarchyMipBias;
 uniform float u_StartBias;
 uniform float u_HitThickness;
 uniform int u_RefinementSteps;
 uniform float u_JitterStrength;
+uniform float u_IndirectMultiplier;
 void main() {
     vec2 uv = v_UV;
     float depth = texture(u_Depth, uv).r;
@@ -289,20 +362,17 @@ void main() {
         out_Visibility = 1.0;
         return;
     }
-    vec2 one_px = u_InvScreenSize;
-    float d = texture(u_Depth, uv).r;
-    float dx = texture(u_Depth, uv + vec2(one_px.x, 0.0)).r - d;
-    float dy = texture(u_Depth, uv + vec2(0.0, one_px.y)).r - d;
-    vec3 normal = normalize(vec3(-dx, -dy, 1.0));
+    vec3 normal = normalize(texture(u_Normal, uv).rgb * 2.0 - 1.0);
     vec3 view_pos = ssrt_depth_to_view(uv, depth, u_InvProjection);
     vec3 world_pos = ssrt_view_to_world(view_pos, u_InvView);
 
     SSRTDiffuseResult diff = ssrt_diffuse_transport(
         uv, depth, normal, world_pos,
-        u_MaxDistance, u_SampleCount,
-        u_StartBias, u_HitThickness, u_RefinementSteps, u_JitterStrength,
-        u_InvScreenSize, u_InvProjection, u_InvView, u_ViewProjection,
-        u_Depth, u_HiZ, u_HiZSize, u_HiZMipCount, u_Radiance
+        u_MaxDistance, u_SampleCount, u_MaxSteps,
+        u_StartBias, u_HitThickness, u_RefinementSteps, u_HierarchyMipBias,
+        u_JitterStrength, u_InvScreenSize, u_InvProjection, u_InvView,
+        u_ViewProjection, u_Depth, u_Normal, u_HiZMipCount, u_Radiance,
+        u_IndirectMultiplier
     );
     out_Visibility = diff.visibility;
 }
@@ -323,15 +393,16 @@ void main() {
 in vec2 v_UV;
 layout(location=0) out vec4 out_Reflection;
 uniform sampler2D u_Depth;
-uniform sampler2D u_HiZ;
+uniform sampler2D u_Normal;
 uniform sampler2D u_Radiance;
 uniform mat4 u_InvProjection;
 uniform mat4 u_InvView;
 uniform mat4 u_ViewProjection;
 uniform vec2 u_InvScreenSize;
-uniform vec2 u_HiZSize;
 uniform int u_HiZMipCount;
+uniform int u_MaxSteps;
 uniform float u_MaxDistance;
+uniform float u_HierarchyMipBias;
 uniform float u_ConfidenceThreshold;
 uniform float u_EdgeFade;
 uniform float u_StartBias;
@@ -347,21 +418,17 @@ void main() {
         out_Reflection = vec4(0.0);
         return;
     }
-    vec2 one_px = u_InvScreenSize;
-    float d = texture(u_Depth, uv).r;
-    float dx = texture(u_Depth, uv + vec2(one_px.x, 0.0)).r - d;
-    float dy = texture(u_Depth, uv + vec2(0.0, one_px.y)).r - d;
-    vec3 normal = normalize(vec3(-dx, -dy, 1.0));
+    vec3 normal = normalize(texture(u_Normal, uv).rgb * 2.0 - 1.0);
     vec3 view_pos = ssrt_depth_to_view(uv, depth, u_InvProjection);
     vec3 world_pos = ssrt_view_to_world(view_pos, u_InvView);
     vec3 view_dir = normalize(u_CameraPosition - world_pos);
 
     SSRTSSRResult ssr = ssrt_specular(
         uv, depth, normal, view_dir, world_pos,
-        u_Roughness, u_MaxDistance, u_ConfidenceThreshold, u_EdgeFade,
-        u_StartBias, u_HitThickness, u_RefinementSteps, u_JitterStrength,
+        u_Roughness, u_MaxDistance, u_MaxSteps, u_ConfidenceThreshold, u_EdgeFade,
+        u_StartBias, u_HitThickness, u_RefinementSteps, u_HierarchyMipBias, u_JitterStrength,
         u_InvScreenSize, u_InvProjection, u_InvView, u_ViewProjection,
-        u_Depth, u_HiZ, u_HiZSize, u_HiZMipCount, u_Radiance
+        u_Depth, u_Normal, u_HiZMipCount, u_Radiance
     );
     // Pack: RGB = reflection radiance, A = confidence.
     out_Reflection = vec4(ssr.reflection_radiance, ssr.confidence);
@@ -383,19 +450,25 @@ void main() {
 in vec2 v_UV;
 layout(location=0) out vec4 out_Refraction;
 uniform sampler2D u_Depth;
-uniform sampler2D u_HiZ;
+uniform sampler2D u_Normal;
 uniform sampler2D u_Radiance;
 uniform mat4 u_InvProjection;
 uniform mat4 u_InvView;
 uniform mat4 u_ViewProjection;
 uniform vec2 u_InvScreenSize;
-uniform vec2 u_HiZSize;
 uniform int u_HiZMipCount;
+uniform int u_MaxSteps;
 uniform float u_MaxDistance;
+uniform float u_HierarchyMipBias;
 uniform float u_StartBias;
 uniform float u_HitThickness;
 uniform int u_RefinementSteps;
 uniform float u_JitterStrength;
+uniform float u_Ior;
+uniform float u_Thickness;
+uniform vec3 u_AbsorptionColor;
+uniform float u_AbsorptionDistance;
+uniform float u_Roughness;
 uniform vec3 u_CameraPosition;
 void main() {
     vec2 uv = v_UV;
@@ -404,28 +477,25 @@ void main() {
         out_Refraction = vec4(0.0);
         return;
     }
-    vec2 one_px = u_InvScreenSize;
-    float d = texture(u_Depth, uv).r;
-    float dx = texture(u_Depth, uv + vec2(one_px.x, 0.0)).r - d;
-    float dy = texture(u_Depth, uv + vec2(0.0, one_px.y)).r - d;
-    vec3 normal = normalize(vec3(-dx, -dy, 1.0));
+    vec3 normal = normalize(texture(u_Normal, uv).rgb * 2.0 - 1.0);
     vec3 view_pos = ssrt_depth_to_view(uv, depth, u_InvProjection);
     vec3 world_pos = ssrt_view_to_world(view_pos, u_InvView);
     vec3 view_dir = normalize(u_CameraPosition - world_pos);
 
-    // Per-fragment material params (bounded defaults; material binding can extend).
-    float ior = 1.5;
-    float thickness = 0.0;
-    vec3 absorption = vec3(1.0);
-    float absorption_distance = 1.0;
-    float roughness = 0.0;
+    // Read-only material/snapshot parameters bound as uniforms (never mutate
+    // a RendererMaterial and never read as material.* inside render_ssrt).
+    float ior = u_Ior;
+    float thickness = u_Thickness;
+    vec3 absorption = u_AbsorptionColor;
+    float absorption_distance = u_AbsorptionDistance;
+    float roughness = u_Roughness;
 
     SSRTRefractionResult refr = ssrt_refraction(
         uv, depth, normal, view_dir, world_pos,
         ior, thickness, absorption, absorption_distance, roughness,
-        u_MaxDistance, u_StartBias, u_HitThickness, u_RefinementSteps, u_JitterStrength,
+        u_MaxDistance, u_MaxSteps, u_StartBias, u_HitThickness, u_RefinementSteps, u_HierarchyMipBias, u_JitterStrength,
         u_InvScreenSize, u_InvProjection, u_InvView, u_ViewProjection,
-        u_Depth, u_HiZ, u_HiZSize, u_HiZMipCount, u_Radiance
+        u_Depth, u_Normal, u_HiZMipCount, u_Radiance
     );
     // Pack: RGB = refraction radiance, A = confidence.
     out_Refraction = vec4(refr.refracted_radiance, refr.confidence);
@@ -449,13 +519,14 @@ uniform sampler2D u_Environment;
 uniform float u_EnvironmentIntensity;
 uniform float u_GiIntensity;
 uniform vec2 u_InvScreenSize;
+uniform vec2 u_EffectUVScale;
 void main() {
     vec2 uv = v_UV;
     vec3 direct = texture(u_Direct, uv).rgb;
-    vec4 indirect_packed = texture(u_Indirect, uv);
+    vec4 indirect_packed = texture(u_Indirect, uv * u_EffectUVScale);
     vec3 indirect = indirect_packed.rgb;
     float gi_conf = indirect_packed.a;
-    float visibility = texture(u_Visibility, uv).r;
+    float visibility = texture(u_Visibility, uv * u_EffectUVScale).r;
     // Weighted indirect: SSRT GI when confident, environment fallback otherwise.
     float gi_weight = clamp(gi_conf, 0.0, 1.0);
     vec3 env = texture(u_Environment, uv).rgb * u_EnvironmentIntensity;
@@ -480,13 +551,14 @@ uniform sampler2D u_OpaqueHDR;
 uniform sampler2D u_Reflection;
 uniform sampler2D u_Refraction;
 uniform vec2 u_InvScreenSize;
+uniform vec2 u_EffectUVScale;
 void main() {
     vec2 uv = v_UV;
     vec3 opaque = texture(u_OpaqueHDR, uv).rgb;
-    vec4 reflection_packed = texture(u_Reflection, uv);
+    vec4 reflection_packed = texture(u_Reflection, uv * u_EffectUVScale);
     vec3 reflection = reflection_packed.rgb;
     float r_conf = reflection_packed.a;
-    vec4 refraction_packed = texture(u_Refraction, uv);
+    vec4 refraction_packed = texture(u_Refraction, uv * u_EffectUVScale);
     vec3 refraction = refraction_packed.rgb;
     float t_conf = refraction_packed.a;
     // Energy-conscious split: Fresnel-like weighting by confidence.
@@ -516,6 +588,12 @@ void main() {
     def destroy(self) -> None:
         self._resources.destroy(self.graphics)
         self._resources = SSRTGpuResources()
+        if self._environment_fallback is not None:
+            try:
+                self.graphics.device.destroy_texture(self._environment_fallback)
+            except Exception:
+                pass
+            self._environment_fallback = None
         self._initialized = False
 
     # ------------------------------------------------------------------ queue classification
@@ -572,11 +650,43 @@ void main() {
         self.diagnostics["transmissive_count"] = len(self.queue_transmissive.instances)
         self.diagnostics["additive_count"] = len(self.queue_additive.instances)
 
+    @staticmethod
+    def _hiz_units(hiz_mips: list[TextureHandle], base_unit: int = 3) -> tuple[int, ...]:
+        """Texture-unit indices for the `u_HiZ[16]` sampler array.
+
+        Mip `l` is bound to unit `base_unit + l`; unused array slots beyond the
+        allocated mip count clamp to `base_unit` (mip 0), a valid fallback so
+        the sampler array never references an unbound texture unit.
+        """
+        units = [base_unit + l for l in range(len(hiz_mips))]
+        units += [base_unit] * (SSRT_HIZ_MAX_MIPS - len(units))
+        return tuple(units)
+
+    def _bind_hiz_mips(self, hiz_mips: list[TextureHandle], base_unit: int = 3) -> None:
+        """Bind each Hi-Z mip texture to its own consecutive texture unit."""
+        for l, tex in enumerate(hiz_mips):
+            if tex is not None:
+                self.graphics.device.bind_texture(tex, unit=base_unit + l)
+
+    def _draw_fullscreen(self, prog: ShaderHandle) -> None:
+        """Draw the fullscreen quad with depth writes disabled.
+
+        Depth writes are disabled so a pass cannot punch holes into its
+        target's depth buffer or leak occluded geometry through cleared
+        regions. The device restores the prior depth state at end_pass().
+        """
+        self.graphics.device.set_depth_state(False, False)
+        self.graphics.device.draw_indexed(
+            self._fullscreen_mesh, prog, index_count=3, instance_count=1
+        )
+        self.graphics.device.set_depth_state(True, True)
+
     # ------------------------------------------------------------------ GPU passes
     def render_diffuse_pass(
         self,
         depth_tex: TextureHandle,
-        hiz_tex: TextureHandle,
+        normal_tex: TextureHandle,
+        hiz_mips: list[TextureHandle],
         radiance_tex: TextureHandle,
         inv_proj: np.ndarray,
         inv_view: np.ndarray,
@@ -584,6 +694,10 @@ void main() {
     ) -> None:
         """Run the shared diffuse GI GPU pass."""
         if not self.settings.gi.enabled:
+            # GI disabled: clear output to zero so composition falls back to
+            # the environment instead of reading stale radiance.
+            if self._resources.indirect_diffuse is not None:
+                self._clear_target(self._resources.indirect_diffuse, (0.0, 0.0, 0.0, 0.0))
             return
         prog = self._programs.diffuse
         if prog is None:
@@ -591,33 +705,37 @@ void main() {
         s = self.settings
         self.graphics.device.begin_pass(self._resources.indirect_diffuse, clear=True)
         self.graphics.device.bind_texture(depth_tex, unit=0)
-        self.graphics.device.bind_texture(hiz_tex, unit=1)
+        self.graphics.device.bind_texture(normal_tex, unit=1)
         self.graphics.device.bind_texture(radiance_tex, unit=2)
+        self._bind_hiz_mips(hiz_mips, base_unit=3)
         self.graphics.device.set_uniform(prog, "u_Depth", 0)
-        self.graphics.device.set_uniform(prog, "u_HiZ", 1)
+        self.graphics.device.set_uniform(prog, "u_Normal", 1)
         self.graphics.device.set_uniform(prog, "u_Radiance", 2)
+        self.graphics.device.set_uniform(prog, "u_HiZ", self._hiz_units(hiz_mips, base_unit=3))
         self.graphics.device.set_uniform(prog, "u_InvProjection", inv_proj)
         self.graphics.device.set_uniform(prog, "u_InvView", inv_view)
         self.graphics.device.set_uniform(prog, "u_ViewProjection", view_proj)
         self.graphics.device.set_uniform(prog, "u_InvScreenSize",
-                                         (1.0 / self.graphics.width, 1.0 / self.graphics.height))
-        self.graphics.device.set_uniform(prog, "u_HiZSize",
-                                         (float(self.graphics.width), float(self.graphics.height)))
+                                         self._inv_ssrt_size)
         self.graphics.device.set_uniform(prog, "u_HiZMipCount", self.hiz.mip_count)
+        self.graphics.device.set_uniform(prog, "u_MaxSteps", s.ssrt.max_steps)
         self.graphics.device.set_uniform(prog, "u_MaxDistance", s.gi.max_distance)
         self.graphics.device.set_uniform(prog, "u_SampleCount", s.gi.sample_count)
+        self.graphics.device.set_uniform(prog, "u_HierarchyMipBias", s.ssrt.hierarchy_mip_bias)
         self.graphics.device.set_uniform(prog, "u_StartBias", s.ssrt.start_bias)
         self.graphics.device.set_uniform(prog, "u_HitThickness", s.ssrt.hit_thickness)
         self.graphics.device.set_uniform(prog, "u_RefinementSteps", s.ssrt.refinement_steps)
         self.graphics.device.set_uniform(prog, "u_JitterStrength", s.ssrt.jitter_strength)
-        self.graphics.device.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
+        self.graphics.device.set_uniform(prog, "u_IndirectMultiplier", s.gi.indirect_multiplier)
+        self._draw_fullscreen(prog)
         self.graphics.device.end_pass()
         self.diagnostics["ssrt_pass_count"] += 1
 
     def render_visibility_pass(
         self,
         depth_tex: TextureHandle,
-        hiz_tex: TextureHandle,
+        normal_tex: TextureHandle,
+        hiz_mips: list[TextureHandle],
         radiance_tex: TextureHandle,
         inv_proj: np.ndarray,
         inv_view: np.ndarray,
@@ -625,6 +743,10 @@ void main() {
     ) -> None:
         """Run the GPU AO/visibility pass (shares diffuse transport)."""
         if not self.settings.ao.enabled:
+            # AO disabled: clear visibility to one (unoccluded) so composition
+            # does not darken indirect lighting from a stale/zero target.
+            if self._resources.ambient_visibility is not None:
+                self._clear_target(self._resources.ambient_visibility, (1.0, 1.0, 1.0, 1.0))
             return
         prog = self._programs.visibility
         if prog is None:
@@ -632,33 +754,37 @@ void main() {
         s = self.settings
         self.graphics.device.begin_pass(self._resources.ambient_visibility, clear=True)
         self.graphics.device.bind_texture(depth_tex, unit=0)
-        self.graphics.device.bind_texture(hiz_tex, unit=1)
+        self.graphics.device.bind_texture(normal_tex, unit=1)
         self.graphics.device.bind_texture(radiance_tex, unit=2)
+        self._bind_hiz_mips(hiz_mips, base_unit=3)
         self.graphics.device.set_uniform(prog, "u_Depth", 0)
-        self.graphics.device.set_uniform(prog, "u_HiZ", 1)
+        self.graphics.device.set_uniform(prog, "u_Normal", 1)
         self.graphics.device.set_uniform(prog, "u_Radiance", 2)
+        self.graphics.device.set_uniform(prog, "u_HiZ", self._hiz_units(hiz_mips, base_unit=3))
         self.graphics.device.set_uniform(prog, "u_InvProjection", inv_proj)
         self.graphics.device.set_uniform(prog, "u_InvView", inv_view)
         self.graphics.device.set_uniform(prog, "u_ViewProjection", view_proj)
         self.graphics.device.set_uniform(prog, "u_InvScreenSize",
-                                         (1.0 / self.graphics.width, 1.0 / self.graphics.height))
-        self.graphics.device.set_uniform(prog, "u_HiZSize",
-                                         (float(self.graphics.width), float(self.graphics.height)))
+                                         self._inv_ssrt_size)
         self.graphics.device.set_uniform(prog, "u_HiZMipCount", self.hiz.mip_count)
+        self.graphics.device.set_uniform(prog, "u_MaxSteps", s.ssrt.max_steps)
         self.graphics.device.set_uniform(prog, "u_MaxDistance", s.ao.radius)
         self.graphics.device.set_uniform(prog, "u_SampleCount", s.ao.sample_count)
+        self.graphics.device.set_uniform(prog, "u_HierarchyMipBias", s.ssrt.hierarchy_mip_bias)
         self.graphics.device.set_uniform(prog, "u_StartBias", s.ssrt.start_bias)
         self.graphics.device.set_uniform(prog, "u_HitThickness", s.ssrt.hit_thickness)
         self.graphics.device.set_uniform(prog, "u_RefinementSteps", s.ssrt.refinement_steps)
         self.graphics.device.set_uniform(prog, "u_JitterStrength", s.ssrt.jitter_strength)
-        self.graphics.device.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
+        self.graphics.device.set_uniform(prog, "u_IndirectMultiplier", s.ao.strength)
+        self._draw_fullscreen(prog)
         self.graphics.device.end_pass()
         self.diagnostics["ssrt_pass_count"] += 1
 
     def render_specular_pass(
         self,
         depth_tex: TextureHandle,
-        hiz_tex: TextureHandle,
+        normal_tex: TextureHandle,
+        hiz_mips: list[TextureHandle],
         radiance_tex: TextureHandle,
         inv_proj: np.ndarray,
         inv_view: np.ndarray,
@@ -667,6 +793,10 @@ void main() {
     ) -> None:
         """Run the GPU SSR pass."""
         if not self.settings.ssr.enabled:
+            # SSR disabled: clear reflection output to zero so transparent
+            # composition adds no stale reflected radiance.
+            if self._resources.reflection_radiance is not None:
+                self._clear_target(self._resources.reflection_radiance, (0.0, 0.0, 0.0, 0.0))
             return
         prog = self._programs.specular
         if prog is None:
@@ -674,35 +804,39 @@ void main() {
         s = self.settings
         self.graphics.device.begin_pass(self._resources.reflection_radiance, clear=True)
         self.graphics.device.bind_texture(depth_tex, unit=0)
-        self.graphics.device.bind_texture(hiz_tex, unit=1)
+        self.graphics.device.bind_texture(normal_tex, unit=1)
         self.graphics.device.bind_texture(radiance_tex, unit=2)
+        self._bind_hiz_mips(hiz_mips, base_unit=3)
         self.graphics.device.set_uniform(prog, "u_Depth", 0)
-        self.graphics.device.set_uniform(prog, "u_HiZ", 1)
+        self.graphics.device.set_uniform(prog, "u_Normal", 1)
         self.graphics.device.set_uniform(prog, "u_Radiance", 2)
+        self.graphics.device.set_uniform(prog, "u_HiZ", self._hiz_units(hiz_mips, base_unit=3))
         self.graphics.device.set_uniform(prog, "u_InvProjection", inv_proj)
         self.graphics.device.set_uniform(prog, "u_InvView", inv_view)
         self.graphics.device.set_uniform(prog, "u_ViewProjection", view_proj)
         self.graphics.device.set_uniform(prog, "u_InvScreenSize",
-                                         (1.0 / self.graphics.width, 1.0 / self.graphics.height))
-        self.graphics.device.set_uniform(prog, "u_HiZSize",
-                                         (float(self.graphics.width), float(self.graphics.height)))
+                                         self._inv_ssrt_size)
         self.graphics.device.set_uniform(prog, "u_HiZMipCount", self.hiz.mip_count)
+        self.graphics.device.set_uniform(prog, "u_MaxSteps", s.ssrt.max_steps)
         self.graphics.device.set_uniform(prog, "u_MaxDistance", s.ssr.max_distance)
+        self.graphics.device.set_uniform(prog, "u_HierarchyMipBias", s.ssrt.hierarchy_mip_bias)
         self.graphics.device.set_uniform(prog, "u_ConfidenceThreshold", s.ssr.confidence_threshold)
         self.graphics.device.set_uniform(prog, "u_EdgeFade", s.ssr.edge_fade)
         self.graphics.device.set_uniform(prog, "u_StartBias", s.ssrt.start_bias)
         self.graphics.device.set_uniform(prog, "u_HitThickness", s.ssrt.hit_thickness)
         self.graphics.device.set_uniform(prog, "u_RefinementSteps", s.ssrt.refinement_steps)
         self.graphics.device.set_uniform(prog, "u_JitterStrength", s.ssrt.jitter_strength)
+        self.graphics.device.set_uniform(prog, "u_Roughness", s.ssr.roughness_threshold)
         self.graphics.device.set_uniform(prog, "u_CameraPosition", tuple(float(v) for v in camera_position))
-        self.graphics.device.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
+        self._draw_fullscreen(prog)
         self.graphics.device.end_pass()
         self.diagnostics["ssrt_pass_count"] += 1
 
     def render_refraction_pass(
         self,
         depth_tex: TextureHandle,
-        hiz_tex: TextureHandle,
+        normal_tex: TextureHandle,
+        hiz_mips: list[TextureHandle],
         radiance_tex: TextureHandle,
         inv_proj: np.ndarray,
         inv_view: np.ndarray,
@@ -711,6 +845,10 @@ void main() {
     ) -> None:
         """Run the GPU refraction pass."""
         if not self.settings.refraction.enabled:
+            # Refraction disabled: clear refraction output to zero so
+            # transparent composition adds no stale transmitted radiance.
+            if self._resources.refraction_radiance is not None:
+                self._clear_target(self._resources.refraction_radiance, (0.0, 0.0, 0.0, 0.0))
             return
         prog = self._programs.refraction
         if prog is None:
@@ -718,26 +856,33 @@ void main() {
         s = self.settings
         self.graphics.device.begin_pass(self._resources.refraction_radiance, clear=True)
         self.graphics.device.bind_texture(depth_tex, unit=0)
-        self.graphics.device.bind_texture(hiz_tex, unit=1)
+        self.graphics.device.bind_texture(normal_tex, unit=1)
         self.graphics.device.bind_texture(radiance_tex, unit=2)
+        self._bind_hiz_mips(hiz_mips, base_unit=3)
         self.graphics.device.set_uniform(prog, "u_Depth", 0)
-        self.graphics.device.set_uniform(prog, "u_HiZ", 1)
+        self.graphics.device.set_uniform(prog, "u_Normal", 1)
         self.graphics.device.set_uniform(prog, "u_Radiance", 2)
+        self.graphics.device.set_uniform(prog, "u_HiZ", self._hiz_units(hiz_mips, base_unit=3))
         self.graphics.device.set_uniform(prog, "u_InvProjection", inv_proj)
         self.graphics.device.set_uniform(prog, "u_InvView", inv_view)
         self.graphics.device.set_uniform(prog, "u_ViewProjection", view_proj)
         self.graphics.device.set_uniform(prog, "u_InvScreenSize",
-                                         (1.0 / self.graphics.width, 1.0 / self.graphics.height))
-        self.graphics.device.set_uniform(prog, "u_HiZSize",
-                                         (float(self.graphics.width), float(self.graphics.height)))
+                                         self._inv_ssrt_size)
         self.graphics.device.set_uniform(prog, "u_HiZMipCount", self.hiz.mip_count)
+        self.graphics.device.set_uniform(prog, "u_MaxSteps", s.ssrt.max_steps)
         self.graphics.device.set_uniform(prog, "u_MaxDistance", s.refraction.max_distance)
+        self.graphics.device.set_uniform(prog, "u_HierarchyMipBias", s.ssrt.hierarchy_mip_bias)
         self.graphics.device.set_uniform(prog, "u_StartBias", s.ssrt.start_bias)
         self.graphics.device.set_uniform(prog, "u_HitThickness", s.ssrt.hit_thickness)
         self.graphics.device.set_uniform(prog, "u_RefinementSteps", s.ssrt.refinement_steps)
         self.graphics.device.set_uniform(prog, "u_JitterStrength", s.ssrt.jitter_strength)
+        self.graphics.device.set_uniform(prog, "u_Ior", s.refraction.ior)
+        self.graphics.device.set_uniform(prog, "u_Thickness", s.refraction.thickness)
+        self.graphics.device.set_uniform(prog, "u_AbsorptionColor", tuple(float(v) for v in s.refraction.absorption_color))
+        self.graphics.device.set_uniform(prog, "u_AbsorptionDistance", s.refraction.absorption_distance)
+        self.graphics.device.set_uniform(prog, "u_Roughness", s.refraction.roughness)
         self.graphics.device.set_uniform(prog, "u_CameraPosition", tuple(float(v) for v in camera_position))
-        self.graphics.device.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
+        self._draw_fullscreen(prog)
         self.graphics.device.end_pass()
         self.diagnostics["ssrt_pass_count"] += 1
 
@@ -756,9 +901,14 @@ void main() {
         self.graphics.device.bind_texture(direct_tex, unit=0)
         self.graphics.device.bind_texture(indirect_tex, unit=1)
         self.graphics.device.bind_texture(visibility_tex, unit=2)
+        # Always bind a valid texture to the environment unit: unit 3 may still
+        # hold a Hi-Z mip from the preceding SSRT pass, so never leave it
+        # unbound. Fall back to a 1x1 neutral texture when no environment is
+        # provided.
         env_unit = 3
-        if environment_tex is not None:
-            self.graphics.device.bind_texture(environment_tex, unit=env_unit)
+        env_tex = environment_tex if environment_tex is not None else self._environment_fallback
+        if env_tex is not None:
+            self.graphics.device.bind_texture(env_tex, unit=env_unit)
         self.graphics.device.set_uniform(prog, "u_Direct", 0)
         self.graphics.device.set_uniform(prog, "u_Indirect", 1)
         self.graphics.device.set_uniform(prog, "u_Visibility", 2)
@@ -766,8 +916,9 @@ void main() {
         self.graphics.device.set_uniform(prog, "u_EnvironmentIntensity", self.settings.environment_intensity)
         self.graphics.device.set_uniform(prog, "u_GiIntensity", self.settings.gi.intensity)
         self.graphics.device.set_uniform(prog, "u_InvScreenSize",
-                                         (1.0 / self.graphics.width, 1.0 / self.graphics.height))
-        self.graphics.device.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
+                                         self._inv_full_size)
+        self.graphics.device.set_uniform(prog, "u_EffectUVScale", (1.0, 1.0))
+        self._draw_fullscreen(prog)
         self.graphics.device.end_pass()
         self.diagnostics["ssrt_pass_count"] += 1
 
@@ -800,7 +951,8 @@ void main() {
         self.graphics.device.set_uniform(prog, "u_ReflectionConf", 3)
         self.graphics.device.set_uniform(prog, "u_RefractionConf", 4)
         self.graphics.device.set_uniform(prog, "u_InvScreenSize",
-                                         (1.0 / self.graphics.width, 1.0 / self.graphics.height))
-        self.graphics.device.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
+                                         self._inv_full_size)
+        self.graphics.device.set_uniform(prog, "u_EffectUVScale", (1.0, 1.0))
+        self._draw_fullscreen(prog)
         self.graphics.device.end_pass()
         self.diagnostics["ssrt_pass_count"] += 1

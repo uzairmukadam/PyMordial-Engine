@@ -1,4 +1,4 @@
-"""OpenGL/ModernGL backend for GraphicsDevice.
+﻿"""OpenGL/ModernGL backend for GraphicsDevice.
 
 ModernGL/OpenGL objects remain private to this module. Higher layers hold a
 GraphicsDevice and opaque handles only.
@@ -229,6 +229,10 @@ class OpenGLBackend(GraphicsDevice):
         "_blend_mode",
         "_blend_src",
         "_blend_dst",
+        "_cull_enabled",
+        "_scissor_active",
+        "_overlay_state_stack",
+        "_pass_stack",
         "_subset_vao_cache",
     )
 
@@ -277,17 +281,26 @@ class OpenGLBackend(GraphicsDevice):
             texture_3d=True,
         )
 
-        # State cache
+        # State cache. ModernGL exposes viewport/scissor/cull_face for reading
+        # but blend_func/depth_func/enable bits are write-only, so the backend
+        # tracks those itself and saves/restores this cache for overlay passes.
         self._current_program: Optional[int] = None
         self._current_framebuffer: Optional[int] = None
         self._depth_enabled = False
         self._depth_write = True
         self._depth_compare = DepthCompare.LESS
+        self._cull_enabled = False
         self._cull_mode = CullMode.BACK
         self._blend_enabled = False
         self._blend_mode = BlendMode.ADD
-        self._blend_src = BlendFactor.ONE
+        self._blend_src = BlendFactor.SRC_ALPHA
         self._blend_dst = BlendFactor.ONE_MINUS_SRC_ALPHA
+        self._scissor_active = False
+        self._overlay_state_stack: list[dict] = []
+        # Saved render state (viewport, depth, blend, scissor) for
+        # begin_pass()/end_pass() so each offscreen pass can size the viewport
+        # to its target without leaking state into the next pass or overlay.
+        self._pass_stack: list[dict] = []
         # VAOs built for programs that bind only a subset of the interleaved
         # vertex attributes (e.g. the position-only shadow shader). Keyed by
         # (program, mesh) so each is built once per mesh lifetime.
@@ -302,6 +315,8 @@ class OpenGLBackend(GraphicsDevice):
     def begin_frame(self) -> None:
         self._ctx.enable(moderngl.DEPTH_TEST)
         self._ctx.enable(moderngl.CULL_FACE)
+        self._depth_enabled = True
+        self._cull_enabled = True
 
     def end_frame(self) -> None:
         if self._headless:
@@ -328,6 +343,21 @@ class OpenGLBackend(GraphicsDevice):
         depth: float = 1.0,
     ) -> None:
         self._ctx.clear(color[0], color[1], color[2], color[3], depth=depth)
+
+    def set_depth_state(self, enabled: bool, write: bool = True) -> None:
+        """Enable/disable depth testing and depth writes.
+
+        Used by fullscreen quad passes (SSRT/composition) so they cannot punch
+        depth holes into their targets or leak occluded geometry through
+        cleared regions. The prior depth state is restored by end_pass().
+        """
+        if enabled:
+            self._ctx.enable(moderngl.DEPTH_TEST)
+        else:
+            self._ctx.disable(moderngl.DEPTH_TEST)
+        self._depth_enabled = enabled
+        self._ctx.depth_mask = write
+        self._depth_write = write
 
     def shutdown(self) -> None:
         self._buffers.clear()
@@ -691,9 +721,10 @@ class OpenGLBackend(GraphicsDevice):
 
     # ------------------------------------------------------------------ state cache
     def _use_program(self, program) -> None:
+        # ModernGL binds programs per-VAO; the Context has no bindable
+        # ``program`` state (assigning to it shadows Context.program()).
         if self._current_program is not program:
             self._current_program = program
-            self._ctx.program = program
 
     def _use_framebuffer(self, fbo) -> None:
         previous = self._current_framebuffer
@@ -712,11 +743,169 @@ class OpenGLBackend(GraphicsDevice):
                 fbo.use()
 
     def _apply_default_state(self) -> None:
+        self._ctx.viewport = (0, 0, max(1, int(self._width)), max(1, int(self._height)))
+        self._ctx.scissor = None
+        self._scissor_active = False
         self._ctx.enable(moderngl.DEPTH_TEST)
         self._ctx.enable(moderngl.CULL_FACE)
+        self._ctx.disable(moderngl.BLEND)
         self._ctx.depth_func = "<"
         self._ctx.cull_face = "back"
         self._ctx.blend_func = (moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA)
+        self._depth_enabled = True
+        self._depth_write = True
+        self._depth_compare = DepthCompare.LESS
+        self._cull_enabled = True
+        self._cull_mode = CullMode.BACK
+        self._blend_enabled = False
+        self._blend_src = BlendFactor.SRC_ALPHA
+        self._blend_dst = BlendFactor.ONE_MINUS_SRC_ALPHA
+
+    # ------------------------------------------------------------------ overlay state
+    @staticmethod
+    def _blend_factor_to_mgl(factor: BlendFactor) -> int:
+        return {
+            BlendFactor.ZERO: moderngl.ZERO,
+            BlendFactor.ONE: moderngl.ONE,
+            BlendFactor.SRC_ALPHA: moderngl.SRC_ALPHA,
+            BlendFactor.ONE_MINUS_SRC_ALPHA: moderngl.ONE_MINUS_SRC_ALPHA,
+            BlendFactor.DST_ALPHA: moderngl.DST_ALPHA,
+            BlendFactor.ONE_MINUS_DST_ALPHA: moderngl.ONE_MINUS_DST_ALPHA,
+        }[factor]
+
+    @staticmethod
+    def _depth_compare_to_mgl(compare: DepthCompare) -> str:
+        return _DEPTH_COMPARE_TO_MGL[compare]
+
+    @staticmethod
+    def _cull_mode_to_mgl(mode: CullMode) -> str:
+        if mode is CullMode.FRONT:
+            return "front"
+        if mode is CullMode.BACK:
+            return "back"
+        return "front_and_back"
+
+    def begin_overlay_pass(
+        self,
+        width: int,
+        height: int,
+        scissor: tuple[int, int, int, int] | None = None,
+    ) -> None:
+        """Begin a 2D overlay pass, explicitly saving render state.
+
+        Saves viewport, scissor, blend, depth, cull, depth-mask, program and
+        framebuffer state, binds the default target without clearing, and
+        configures alpha blending with depth/cull disabled.
+        """
+        if self._ctx is None:
+            raise GraphicsDeviceError("Device is shut down")
+        try:
+            saved_scissor = self._ctx.scissor if self._scissor_active else None
+        except Exception:
+            saved_scissor = None
+        try:
+            saved_depth_mask = bool(self._ctx.depth_mask)
+        except Exception:
+            saved_depth_mask = True
+        saved = {
+            "viewport": tuple(self._ctx.viewport),
+            "scissor_enabled": bool(self._scissor_active),
+            "scissor": saved_scissor,
+            "blend_enabled": self._blend_enabled,
+            "blend_src": self._blend_src,
+            "blend_dst": self._blend_dst,
+            "depth_enabled": self._depth_enabled,
+            "depth_write": self._depth_write,
+            "depth_compare": self._depth_compare,
+            "depth_mask": saved_depth_mask,
+            "cull_enabled": self._cull_enabled,
+            "cull_mode": self._cull_mode,
+            "framebuffer": self._current_framebuffer,
+            "program": self._current_program,
+        }
+        self._overlay_state_stack.append(saved)
+
+        vw = max(1, int(width))
+        vh = max(1, int(height))
+        self._use_framebuffer(self._ctx.screen)
+        self._ctx.viewport = (0, 0, vw, vh)
+        if scissor is None:
+            sx, sy, sw, sh = 0, 0, vw, vh
+        else:
+            sx, sy, sw, sh = (int(v) for v in scissor)
+            # Convert top-left pixel rect to OpenGL bottom-left scissor.
+            sy = vh - (sy + sh)
+            sx = max(0, sx)
+            sy = max(0, sy)
+            sw = max(1, min(sw, vw))
+            sh = max(1, min(sh, vh))
+        self._ctx.scissor = (sx, sy, sw, sh)
+        self._scissor_active = True
+
+        self._ctx.disable(moderngl.DEPTH_TEST)
+        self._depth_enabled = False
+        try:
+            self._ctx.depth_mask = False
+        except Exception:
+            pass
+        self._ctx.disable(moderngl.CULL_FACE)
+        self._cull_enabled = False
+        self._ctx.enable(moderngl.BLEND)
+        self._ctx.blend_func = (moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA)
+        self._ctx.blend_equation = moderngl.FUNC_ADD
+        self._blend_enabled = True
+        self._blend_src = BlendFactor.SRC_ALPHA
+        self._blend_dst = BlendFactor.ONE_MINUS_SRC_ALPHA
+        self._blend_mode = BlendMode.ADD
+        self._depth_write = False
+
+    def end_overlay_pass(self) -> None:
+        """Restore state saved by ``begin_overlay_pass``."""
+        if self._ctx is None:
+            raise GraphicsDeviceError("Device is shut down")
+        if not self._overlay_state_stack:
+            return
+        saved = self._overlay_state_stack.pop()
+        self._ctx.viewport = saved["viewport"]
+        if saved["scissor_enabled"] and saved["scissor"] is not None:
+            self._ctx.scissor = saved["scissor"]
+            self._scissor_active = True
+        else:
+            self._ctx.scissor = None
+            self._scissor_active = False
+        try:
+            self._ctx.depth_mask = saved["depth_mask"]
+        except Exception:
+            pass
+        if saved["blend_enabled"]:
+            self._ctx.enable(moderngl.BLEND)
+        else:
+            self._ctx.disable(moderngl.BLEND)
+        self._ctx.blend_func = (
+            self._blend_factor_to_mgl(saved["blend_src"]),
+            self._blend_factor_to_mgl(saved["blend_dst"]),
+        )
+        self._blend_enabled = saved["blend_enabled"]
+        self._blend_src = saved["blend_src"]
+        self._blend_dst = saved["blend_dst"]
+        if saved["depth_enabled"]:
+            self._ctx.enable(moderngl.DEPTH_TEST)
+        else:
+            self._ctx.disable(moderngl.DEPTH_TEST)
+        self._ctx.depth_func = self._depth_compare_to_mgl(saved["depth_compare"])
+        self._depth_enabled = saved["depth_enabled"]
+        self._depth_write = saved["depth_write"]
+        self._depth_compare = saved["depth_compare"]
+        if saved["cull_enabled"]:
+            self._ctx.enable(moderngl.CULL_FACE)
+        else:
+            self._ctx.disable(moderngl.CULL_FACE)
+        self._ctx.cull_face = self._cull_mode_to_mgl(saved["cull_mode"])
+        self._cull_enabled = saved["cull_enabled"]
+        self._cull_mode = saved["cull_mode"]
+        self._use_framebuffer(saved["framebuffer"])
+        saved_program = saved["program"]
+        self._current_program = saved_program
 
     # ------------------------------------------------------------------ draw
     def begin_pass(
@@ -725,17 +914,70 @@ class OpenGLBackend(GraphicsDevice):
         clear: bool = True,
     ) -> None:
         fbo = None
+        target_w = self._width
+        target_h = self._height
         if render_target is not None:
             entry = self._render_targets.get(render_target.index, render_target.generation)
             if entry is None:
                 raise GraphicsDeviceError(f"Invalid or stale render target handle: {render_target}")
             fbo = entry[0]
+            # Match the viewport to the bound target so fullscreen quads cover
+            # the whole target instead of a stretched sub-rectangle of it.
+            color = entry[1]
+            target_w = int(color.size[0])
+            target_h = int(color.size[1])
+        # Save state so end_pass() can restore it (viewport, depth, blend,
+        # scissor) without leaking into the next pass or an overlay pass.
+        self._pass_stack.append(
+            {
+                "viewport": tuple(self._ctx.viewport),
+                "depth_enabled": self._depth_enabled,
+                "depth_write": self._depth_write,
+                "blend_enabled": self._blend_enabled,
+                "blend_src": self._blend_src,
+                "blend_dst": self._blend_dst,
+                "scissor_active": self._scissor_active,
+                "scissor": self._ctx.scissor if self._scissor_active else None,
+            }
+        )
         self._use_framebuffer(fbo if fbo is not None else self._ctx.screen)
+        self._ctx.viewport = (0, 0, target_w, target_h)
+        # Non-overlay passes draw to the entire target: drop any leftover
+        # scissor (overlay passes manage their own scissor).
+        if self._scissor_active:
+            self._ctx.scissor = None
+            self._scissor_active = False
         if clear:
             self.clear()
 
     def end_pass(self) -> None:
+        saved = self._pass_stack.pop() if self._pass_stack else None
         self._use_framebuffer(self._ctx.screen)
+        if saved is None:
+            return
+        self._ctx.viewport = saved["viewport"]
+        if saved["depth_enabled"]:
+            self._ctx.enable(moderngl.DEPTH_TEST)
+        else:
+            self._ctx.disable(moderngl.DEPTH_TEST)
+        self._depth_enabled = saved["depth_enabled"]
+        self._ctx.depth_mask = saved["depth_write"]
+        self._depth_write = saved["depth_write"]
+        if saved["blend_enabled"]:
+            self._ctx.enable(moderngl.BLEND)
+            self._ctx.blend_func = (
+                self._blend_factor_to_mgl(saved["blend_src"]),
+                self._blend_factor_to_mgl(saved["blend_dst"]),
+            )
+        else:
+            self._ctx.disable(moderngl.BLEND)
+        self._blend_enabled = saved["blend_enabled"]
+        if saved["scissor_active"] and saved["scissor"] is not None:
+            self._ctx.scissor = saved["scissor"]
+            self._scissor_active = True
+        else:
+            self._ctx.scissor = None
+            self._scissor_active = False
 
     def draw(
         self,
@@ -909,5 +1151,6 @@ class OpenGLBackend(GraphicsDevice):
 
 
 __all__ = ["OpenGLBackend"]
+
 
 

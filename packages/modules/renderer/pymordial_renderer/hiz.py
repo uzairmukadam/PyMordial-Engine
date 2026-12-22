@@ -26,6 +26,23 @@ class HiZPyramid:
         self.diagnostics = HiZDiagnostics(mip_count=self.mip_count)
         self._mips: list[np.ndarray] = []
 
+    def resize(self, width: int, height: int) -> bool:
+        """Update pyramid dimensions and mip count for a new source size.
+
+        Returns True when the dimensions changed. Cached CPU reference mips
+        are invalidated because they no longer match the source depth.
+        """
+        width = max(1, int(width))
+        height = max(1, int(height))
+        if width == self.width and height == self.height:
+            return False
+        self.width = width
+        self.height = height
+        self.mip_count = max(1, int(math.floor(math.log2(max(self.width, self.height)))) + 1)
+        self.diagnostics.mip_count = self.mip_count
+        self._mips = []
+        return True
+
     def mip_dimensions(self) -> tuple[tuple[int, int], ...]:
         result = []
         width, height = self.width, self.height
@@ -56,8 +73,15 @@ class HiZPyramid:
         return tuple(mips)
 
     def conservative_reject(self, depth_value: float, mip_value: float) -> bool:
+        """Return True when the ray is conservatively in front of the cell.
+
+        Hi-Z stores the minimum (nearest) depth in each cell. A ray sample
+        whose depth is smaller than that minimum is closer to the camera than
+        every surface in the cell, so the cell is empty and can be skipped.
+        A ray at or behind the minimum depth must be fine-tested.
+        """
         self.diagnostics.query_count += 1
-        rejected = float(depth_value) > float(mip_value)
+        rejected = float(depth_value) < float(mip_value)
         if rejected:
             self.diagnostics.coarse_reject_count += 1
         else:

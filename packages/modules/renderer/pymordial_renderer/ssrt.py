@@ -213,9 +213,12 @@ class SSRTTransport:
             self.diagnostics["coarse_tests"] += 1
             coarse_tests += 1
 
-            # Conservative reject: if ray depth is beyond the cell's min depth,
-            # the cell is empty — advance/coarsen.
-            if current_depth > mip_depth + 0.001:
+            # Conservative reject: ray depth smaller than the cell's minimum
+            # depth means the ray is in front of every surface in the cell,
+            # so the cell is empty and can be skipped. Matches hiz.py
+            # conservative_reject (depth < mip) and the GPU traversal
+            # (ray_depth < mip_depth - 0.001).
+            if current_depth < mip_depth - 0.001:
                 self.diagnostics["hierarchy_skips"] += 1
                 hierarchy_skips += 1
                 # Advance by a larger step when hierarchy says empty.
@@ -291,12 +294,20 @@ class SSRTTransport:
         return float(mip[y, x])
 
     def _sample_depth(self, uv: np.ndarray, depth_texture) -> float:
-        """Sample full-resolution depth. Falls back to 1.0 (miss) if unavailable."""
+        """Sample full-resolution depth.
+
+        Accepts a 2D numpy depth map (for the CPU reference / tests) or a GPU
+        texture handle. Returns 1.0 (background/miss sentinel) when no
+        samplable source is available, so the trace proceeds conservatively.
+        """
         if depth_texture is None:
             return 1.0
-        # In the GPU path this samples the depth texture. For the CPU reference
-        # we return a sentinel meaning "no depth info" so the trace proceeds
-        # conservatively.
+        if isinstance(depth_texture, np.ndarray) and depth_texture.ndim == 2:
+            h, w = depth_texture.shape
+            x = int(np.clip(uv[0] * w, 0, w - 1))
+            y = int(np.clip(uv[1] * h, 0, h - 1))
+            return float(depth_texture[y, x])
+        # GPU texture handle: not directly readable from the CPU reference.
         return 1.0
 
     def _refine_hit(

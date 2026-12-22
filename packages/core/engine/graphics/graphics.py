@@ -12,7 +12,16 @@ from __future__ import annotations
 
 from typing import Optional
 
-from engine.graphics.device import GraphicsDevice, WindowPresenter
+from engine.graphics.device import (
+    ColorSpace,
+    DisplayConfig,
+    DisplayMetrics,
+    GraphicsDevice,
+    ScalingMode,
+    WindowMode,
+    WindowPresenter,
+    compute_render_size,
+)
 from engine.graphics.handles import (
     MeshHandle,
     NULL_HANDLE,
@@ -68,7 +77,14 @@ class Graphics:
         self._width = width
         self._height = height
         self._headless = headless
+        self._presenter = presenter
         self._started = False
+        self._display_config = DisplayConfig(window_width=width, window_height=height)
+        self._display_metrics = DisplayMetrics(
+            window_size=(width, height),
+            drawable_size=(width, height),
+            render_size=(width, height),
+        )
         self.resources = ResourceManager(vfs=VFS(), tasks=TaskSystem())
         self.vfs = self.resources.vfs
 
@@ -93,14 +109,143 @@ class Graphics:
     def headless(self) -> bool:
         return self._headless
 
+    @property
+    def display_config(self) -> DisplayConfig:
+        return self._display_config
+
+    @property
+    def display_metrics(self) -> DisplayMetrics:
+        return self._display_metrics
+
+    @property
+    def presenter(self) -> Optional[WindowPresenter]:
+        return self._presenter
+
+    # Logical/display window dimensions (window pixels).
+    @property
+    def display_width(self) -> int:
+        return int(self._display_metrics.window_size[0])
+
+    @property
+    def display_height(self) -> int:
+        return int(self._display_metrics.window_size[1])
+
+    # Actual drawable/framebuffer dimensions (physical pixels).
+    @property
+    def framebuffer_width(self) -> int:
+        return int(self._display_metrics.drawable_size[0])
+
+    @property
+    def framebuffer_height(self) -> int:
+        return int(self._display_metrics.drawable_size[1])
+
+    # Offscreen render-buffer dimensions (after render scale).
+    @property
+    def render_width(self) -> int:
+        return int(self._display_metrics.render_size[0])
+
+    @property
+    def render_height(self) -> int:
+        return int(self._display_metrics.render_size[1])
+
+    def apply_display_config(self, config: DisplayConfig) -> DisplayMetrics:
+        """Apply a display configuration and return resolved metrics.
+
+        Ordering:
+          1. If the presenter implements ``apply_display_config``, call it and
+             use the returned ``DisplayMetrics``.
+          2. Else if the presenter implements ``resize_window``, call it and
+             build fallback metrics.
+          3. Compute ``render_size`` via ``compute_render_size``.
+          4. Update ``_width``/``_height`` to ``drawable_size``.
+          5. Call ``self._device.resize(drawable_w, drawable_h)`` AFTER the
+             window/presenter step.
+
+        ``generation`` is incremented monotonically on every call.
+        """
+        presenter = self._presenter
+        metrics: Optional[DisplayMetrics] = None
+
+        if presenter is not None and hasattr(presenter, "apply_display_config"):
+            metrics = presenter.apply_display_config(config)
+        elif presenter is not None and hasattr(presenter, "resize_window"):
+            presenter.resize_window(config.window_width, config.window_height)
+            metrics = DisplayMetrics(
+                window_size=(config.window_width, config.window_height),
+                drawable_size=(config.window_width, config.window_height),
+            )
+
+        if metrics is None:
+            metrics = DisplayMetrics(
+                window_size=(config.window_width, config.window_height),
+                drawable_size=(config.window_width, config.window_height),
+            )
+
+        # Compute render size from drawable size + configured scale.
+        scale = config.scaling.scale if config.scaling else 1.0
+        render_w, render_h = compute_render_size(
+            metrics.drawable_size[0],
+            metrics.drawable_size[1],
+            scale,
+        )
+        next_generation = self._display_metrics.generation + 1
+        metrics = DisplayMetrics(
+            window_size=metrics.window_size,
+            drawable_size=metrics.drawable_size,
+            render_size=(render_w, render_h),
+            dpi_scale=metrics.dpi_scale,
+            active_refresh_hz=metrics.active_refresh_hz,
+            active_color_space=config.color_space or ColorSpace(),
+            generation=max(next_generation, int(metrics.generation)),
+        )
+
+        self._display_config = config
+        self._display_metrics = metrics
+        self._width = metrics.drawable_size[0]
+        self._height = metrics.drawable_size[1]
+
+        # Device resize happens AFTER the window/presenter step.
+        self._device.resize(self._width, self._height)
+        return metrics
+
     def start(self) -> None:
         if self._started:
             return
         self._started = True
 
     def resize(self, width: int, height: int) -> None:
+        """Backward-compatible resize.
+
+        Updates the logical size, display metrics and notifies the device.
+        Does not touch the window backend; use ``apply_display_config`` for
+        full display changes. Preserves the current scaling/color-space/vsync
+        configuration.
+        """
+        width = max(1, int(width))
+        height = max(1, int(height))
         self._width = width
         self._height = height
+        config = self._display_config
+        scale = config.scaling.scale if config.scaling else 1.0
+        render_w, render_h = compute_render_size(width, height, scale)
+        self._display_config = DisplayConfig(
+            window_width=width,
+            window_height=height,
+            window_mode=config.window_mode,
+            scaling=config.scaling,
+            color_space=config.color_space,
+            vsync=config.vsync,
+            max_refresh_hz=config.max_refresh_hz,
+        )
+        self._display_metrics = DisplayMetrics(
+            window_size=(width, height),
+            drawable_size=(width, height),
+            render_size=(render_w, render_h),
+            dpi_scale=self._display_metrics.dpi_scale,
+            active_refresh_hz=self._display_metrics.active_refresh_hz,
+            active_color_space=config.color_space or ColorSpace(),
+            generation=self._display_metrics.generation + 1,
+        )
         self._device.resize(width, height)
 
     def shutdown(self) -> None:

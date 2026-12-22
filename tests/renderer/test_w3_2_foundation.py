@@ -45,7 +45,12 @@ def test_hiz_mip_count_arbitrary_dimensions_and_conservative_reduction():
     depth = np.array([[0.8, 0.6], [0.4, 0.9]], dtype=np.float32)
     mips = hiz.build_reference(depth)
     assert mips[1][0, 0] == 0.4
-    assert hiz.conservative_reject(0.7, 0.6)
+    # Conservative reject polarity: a ray whose depth is smaller than the
+    # cell's minimum depth is in front of every surface in the cell, so the
+    # cell is empty and can be skipped. A ray at or behind the min depth is
+    # fine-tested, not rejected.
+    assert not hiz.conservative_reject(0.7, 0.6)  # 0.7 behind min depth 0.6
+    assert hiz.conservative_reject(0.5, 0.6)      # 0.5 in front of min depth 0.6
 
 
 def test_visibility_bounds_frustum_and_invalid_bounds():

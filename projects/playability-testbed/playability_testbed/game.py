@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import os
 import time
 
 import numpy as np
 
 import pymordial
+
+from engine.graphics.device import DisplayConfig
 
 from pymordial_gameplay import (
     ActionBinding,
@@ -36,6 +39,17 @@ from pymordial_renderer import (
 
 from .levels import LevelLayout, build_level_a, build_level_b
 from .test_state import TestState
+
+from pymordial_developer import DeveloperModule
+
+# Dev tools are env/build-gated and default to disabled so release builds
+# exclude dev controls entirely.
+DEV_TOOLS_ENABLED = os.environ.get("PYMORDIAL_DEV_TOOLS", "0").lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
 
 
 VERTEX_SHADER = """
@@ -93,6 +107,27 @@ def build_box_mesh(gfx):
     return gfx.create_mesh_from_cpu(cpu_mesh)
 
 
+def resize_display_config(
+    current: DisplayConfig,
+    width: int,
+    height: int,
+) -> DisplayConfig:
+    """Build a resize DisplayConfig preserving current display settings.
+
+    Draining a VIDEORESIZE must not reset render_scale, vsync, color_space,
+    window_mode or max_refresh_hz back to defaults.
+    """
+    return DisplayConfig(
+        window_width=width,
+        window_height=height,
+        window_mode=current.window_mode,
+        scaling=current.scaling,
+        color_space=current.color_space,
+        vsync=current.vsync,
+        max_refresh_hz=current.max_refresh_hz,
+    )
+
+
 def make_actions() -> ActionSet:
     gameplay = ActionMap("Gameplay")
     gameplay.bind(
@@ -129,6 +164,16 @@ def make_actions() -> ActionSet:
         ("quit", pymordial.Key.ESCAPE),
     ):
         gameplay.bind(name, ActionValueType.DIGITAL, ActionBinding.key_binding(key))
+
+    # Dev-tool hotkeys are only wired when dev tools are explicitly enabled.
+    if DEV_TOOLS_ENABLED:
+        for name, key in (
+            ("overlay", pymordial.Key.F1),
+            ("graphics_panel", pymordial.Key.F2),
+            ("module_panel", pymordial.Key.F3),
+        ):
+            gameplay.bind(name, ActionValueType.DIGITAL, ActionBinding.key_binding(key))
+
     return ActionSet([gameplay])
 
 
@@ -180,14 +225,16 @@ class PlayabilityTestbed:
         self.visibility = None
         self._validation_entities = []
         self._validation_bodies = []
+        self.dev_module = None
 
     def start(self) -> None:
         self.app.start_input()
         self.app.start_physics()
         self.app.start_world()
+        drawable_w, drawable_h = self.app.input.device.drawable_size
         self.gfx = self.app.start_graphics(
-            width=1280,
-            height=720,
+            width=drawable_w,
+            height=drawable_h,
             headless=False,
             presenter=self.app.input.device.presenter,
         )
@@ -198,6 +245,8 @@ class PlayabilityTestbed:
         self.app.add_module_instance(self.player_module)
         self.app.add_module_instance(self.camera_module)
         self.app.add_module_instance(self.level_manager)
+        self.dev_module = DeveloperModule(dev_enabled=DEV_TOOLS_ENABLED)
+        self.app.add_module_instance(self.dev_module)
         self.app.start()
 
         self.camera.aspect = self.gfx.width / self.gfx.height
@@ -219,6 +268,8 @@ class PlayabilityTestbed:
                 exposure=1.2,
                 fxaa_enabled=True,
             ),
+            overlay_provider=self.dev_module if DEV_TOOLS_ENABLED else None,
+            overlay_context_provider=self._overlay_context,
         )
         self.renderer_box_mesh = self.renderer.create_box_mesh()
         self.renderer.register_scene_light(RenderLight(
@@ -554,6 +605,18 @@ class PlayabilityTestbed:
         )
         self.app.input.set_window_title(title)
 
+    def _overlay_context(self) -> dict[str, object]:
+        """Live game/module status for the dev-only F3 panel."""
+        return {
+            "game": {
+                "level": self.state.active_level_name,
+                "level_status": self.state.level_status,
+                "scheme": self.actions.active_control_scheme.value,
+                "checkpoint": self.state.checkpoint_name,
+                "async": self.state.async_status,
+            },
+        }
+
     def _process_diagnostics(self) -> None:
         if self.actions.pressed("reset"):
             self.respawn()
@@ -592,6 +655,16 @@ class PlayabilityTestbed:
         if self.actions.pressed("quit"):
             self.app.loop.stop()
 
+        # Dev-tool hotkeys are strictly gated behind DEV_TOOLS_ENABLED.
+        # When disabled, F1/F2/F3 must not mutate overlay mode or panel flags.
+        if DEV_TOOLS_ENABLED and self.dev_module is not None:
+            if self.actions.pressed("overlay"):
+                self.dev_module.cycle_overlay()
+            if self.actions.pressed("graphics_panel"):
+                self.dev_module.toggle_graphics_panel()
+            if self.actions.pressed("module_panel"):
+                self.dev_module.toggle_module_panel()
+
         scheme = self.actions.active_control_scheme.value
         if scheme != self.last_scheme:
             print(f"[Testbed] Active control scheme: {scheme}")
@@ -605,6 +678,31 @@ class PlayabilityTestbed:
         view = self.renderer.create_view(self.camera)
         self.renderer.render_frame(view)
 
+    def _drain_pending_resize(self) -> None:
+        """Apply a pending window resize while preserving display settings."""
+        if self.gfx is None:
+            return
+        pending = self.app.input.device.drain_pending_resize()
+        if pending is None:
+            return
+        w, h = pending
+        current = self.gfx.display_config
+        resized = resize_display_config(current, w, h)
+        try:
+            self.gfx.apply_display_config(resized)
+        except Exception:
+            self.gfx.resize(w, h)
+        self.camera.aspect = self.gfx.width / self.gfx.height
+        if self.renderer is not None and hasattr(self.renderer, "resize_targets"):
+            self.renderer.resize_targets(
+                self.gfx.width,
+                self.gfx.height,
+                render_scale=(
+                    current.scaling.scale if current.scaling is not None else 1.0
+                ),
+                generation=self.gfx.display_metrics.generation,
+            )
+
     def run(self) -> None:
         self.start()
         try:
@@ -615,6 +713,7 @@ class PlayabilityTestbed:
             while self.app.loop.is_running and not self.app._stopping:
                 self.app.step(frame_time=1.0 / 60.0)
                 self._process_diagnostics()
+                self._drain_pending_resize()
                 self._draw()
                 if self.app.input.quit_requested:
                     self.app.stop()

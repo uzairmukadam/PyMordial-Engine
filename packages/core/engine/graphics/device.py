@@ -7,6 +7,7 @@ Backend objects remain private to the backend module.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Optional, Protocol
 
 from engine.graphics.handles import (
@@ -35,6 +36,101 @@ from engine.graphics.types import (
 
 class GraphicsDeviceError(Exception):
     """Raised for GraphicsDevice/backend failures."""
+
+
+# --------------------------------------------------------------------------- #
+# Display contracts
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class WindowMode:
+    """How the window should be managed by the window backend."""
+
+    borderless: bool = False
+    fullscreen: bool = False
+    always_on_top: bool = False
+
+
+@dataclass(frozen=True)
+class ScalingMode:
+    """How the render buffer relates to the drawable/window size."""
+
+    kind: str = "none"  # "none", "fractional"
+    scale: float = 1.0
+
+
+@dataclass(frozen=True)
+class ColorSpace:
+    """Color space of the drawable/render targets."""
+
+    name: str = "srgb"  # "srgb" or "linear"
+
+
+@dataclass(frozen=True)
+class DisplayConfig:
+    """Requested display/window configuration.
+
+    Presented to the window backend via ``WindowPresenter.apply_display_config``.
+    """
+
+    window_width: int = 1280
+    window_height: int = 720
+    window_mode: WindowMode = None  # type: ignore[assignment]
+    scaling: ScalingMode = None  # type: ignore[assignment]
+    color_space: ColorSpace = None  # type: ignore[assignment]
+    vsync: bool = True
+    max_refresh_hz: float = 0.0
+
+    def __post_init__(self) -> None:
+        if self.window_mode is None:
+            object.__setattr__(self, "window_mode", WindowMode())
+        if self.scaling is None:
+            object.__setattr__(self, "scaling", ScalingMode())
+        if self.color_space is None:
+            object.__setattr__(self, "color_space", ColorSpace())
+
+
+@dataclass(frozen=True)
+class DisplayMetrics:
+    """Resolved display/window metrics reported back by the window backend."""
+
+    window_size: tuple[int, int] = (1280, 720)
+    drawable_size: tuple[int, int] = (1280, 720)
+    render_size: tuple[int, int] = (1280, 720)
+    dpi_scale: float = 1.0
+    active_refresh_hz: float = 0.0
+    active_color_space: ColorSpace = None  # type: ignore[assignment]
+    generation: int = 0
+
+    def __post_init__(self) -> None:
+        if self.active_color_space is None:
+            object.__setattr__(self, "active_color_space", ColorSpace())
+
+
+def compute_render_size(
+    drawable_width: int,
+    drawable_height: int,
+    render_scale: float,
+    align: int = 1,
+) -> tuple[int, int]:
+    """Compute the render-buffer size from drawable size and a scale factor.
+
+    Non-positive dimensions are clamped to 1. ``align`` rounds each dimension
+    down to a multiple of ``align`` (default 1 = no alignment). Safe for
+    0.75x / 1.5x fractional scaling.
+    """
+    if align < 1:
+        align = 1
+    scale = max(float(render_scale), 1e-6)
+    w = max(1, int(drawable_width * scale))
+    h = max(1, int(drawable_height * scale))
+    if align > 1:
+        w = (w // align) * align
+        h = (h // align) * align
+        w = max(1, w)
+        h = max(1, h)
+    return (w, h)
 
 
 class GraphicsDevice:
@@ -253,6 +349,26 @@ class GraphicsDevice:
         raise NotImplementedError
 
     # ------------------------------------------------------------------ state
+    def begin_overlay_pass(
+        self,
+        width: int,
+        height: int,
+        scissor: tuple[int, int, int, int] | None = None,
+    ) -> None:
+        """Begin a 2D overlay pass over the current target without clearing.
+
+        Backends save the current viewport, scissor, blend, depth, cull,
+        program and framebuffer state, bind the default target, enable alpha
+        blending with depth/cull disabled, and set the viewport/scissor bounds
+        (top-left pixel coordinates). ``end_overlay_pass`` restores the saved
+        state.
+        """
+        raise NotImplementedError
+
+    def end_overlay_pass(self) -> None:
+        """Restore state saved by ``begin_overlay_pass``."""
+        raise NotImplementedError
+
     def bind_texture(self, texture: TextureHandle, unit: int = 0) -> None:
         """Bind a texture to a texture unit for the current program."""
         raise NotImplementedError
@@ -278,6 +394,9 @@ class WindowPresenter(Protocol):
     The window backend that creates and owns the visible window is
     responsible for presenting (buffer swapping) the completed frame.
     Graphics providers must not assume which library owns the window.
+
+    ``resize_window`` and ``apply_display_config`` are optional extensions:
+    implementations that do not support runtime display changes may omit them.
     """
 
     def present(self) -> None:
@@ -288,9 +407,37 @@ class WindowPresenter(Protocol):
         """
         ...
 
+    def resize_window(self, width: int, height: int) -> None:
+        """Request the window backend resize the window/drawable.
+
+        Optional. Implementations that do not support resizing may omit this.
+        """
+        ...
+
+    def apply_display_config(self, config: DisplayConfig) -> DisplayMetrics:
+        """Apply a display configuration and return the resolved metrics.
+
+        Optional. Implementations that do not support runtime display changes
+        may omit this.
+        """
+        ...
+
+    def query_capabilities(self) -> dict:
+        """Return backend-specific presentation capabilities (e.g. refresh rates).
+
+        Optional. Implementations may omit this.
+        """
+        ...
+
 
 __all__ = [
     "GraphicsDevice",
     "GraphicsDeviceError",
     "WindowPresenter",
+    "WindowMode",
+    "ScalingMode",
+    "ColorSpace",
+    "DisplayConfig",
+    "DisplayMetrics",
+    "compute_render_size",
 ]
