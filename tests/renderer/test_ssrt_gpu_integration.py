@@ -529,6 +529,34 @@ def test_gi_default_sample_count_is_eight():
     assert GISettings().sample_count == 8
 
 
+def test_ssrt_noise_mode_static_and_random():
+    """SSRT sampling noise has two modes: static (default) and random."""
+    from pymordial_renderer import SSRTSettings
+
+    s = SSRTSettings()
+    assert s.noise_mode == "static"
+    assert s.noise_is_random() is False
+
+    s.noise_mode = "random"
+    assert s.noise_is_random() is True
+
+    # Case/whitespace tolerant
+    s.noise_mode = " Random "
+    assert s.noise_is_random() is True
+
+
+def test_ssrt_frame_offset_uniform_plumbed():
+    """Per-frame noise seed is passed to all SSRT passes as u_FrameOffset."""
+    import inspect
+    from pymordial_renderer.ssrt_shaders import SSRT_COMMON
+    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
+
+    assert "uniform float u_FrameOffset;" in SSRT_COMMON
+    src = inspect.getsource(SSRTGpuPasses)
+    assert "u_FrameOffset" in src
+    assert "self.frame_offset" in src
+
+
 def test_ssrt_hemisphere_sampling_is_two_dimensional():
     """Hemisphere samples use two independent low-discrepancy increments.
 

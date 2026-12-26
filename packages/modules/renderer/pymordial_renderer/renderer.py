@@ -645,6 +645,14 @@ class SSRTSettings:
     hierarchy_mip_bias: float = 0.0
     jitter_strength: float = 0.5
     roughness_budget_multiplier: float = 1.0
+    # Sampling noise mode:
+    #   "static" - per-pixel ray pattern is fixed (no temporal shimmer).
+    #   "random" - ray pattern is re-randomized every frame (temporal noise).
+    noise_mode: str = "static"
+
+    def noise_is_random(self) -> bool:
+        """True when the per-frame noise randomization mode is active."""
+        return str(self.noise_mode or "").strip().lower() == "random"
 
 
 @dataclass(slots=True)
@@ -1029,6 +1037,7 @@ class FirstPartyRenderer:
         self._shadow_program = None
         self._hiz_targets = []
         self._debug_hiz_mip = 0
+        self._frame_index = 0
         self._height_texture = None
         self._initialized = False
         # Coordinated resize state for size-dependent offscreen targets.
@@ -1611,6 +1620,11 @@ void main() {
             return
 
         gpu = self.ssrt_gpu
+        # Per-frame noise seed: 0 in "static" mode (fixed per-pixel pattern),
+        # frame index in "random" mode (noise changes every frame).
+        gpu.frame_offset = (
+            float(self._frame_index) if self.settings.ssrt.noise_is_random() else 0.0
+        )
         screen_size = (self.graphics.width, self.graphics.height)
         inv_proj = np.linalg.inv(view.camera.projection_matrix())
         inv_view = np.linalg.inv(view.camera.view_matrix())
@@ -2449,6 +2463,7 @@ void main() {
 
     def render_frame(self, view: RenderView) -> RendererDiagnostics:
         self.initialize()
+        self._frame_index += 1
         self.diagnostics.reset()
         # Detect display/generation drift against self.graphics and resize
         # targets before any passes run.

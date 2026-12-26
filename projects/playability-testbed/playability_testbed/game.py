@@ -186,6 +186,7 @@ def make_actions() -> ActionSet:
         ("debug_page_toggle", pymordial.Key.TAB),
         ("debug_hiz_mip_prev", pymordial.Key.LEFTBRACKET),
         ("debug_hiz_mip_next", pymordial.Key.RIGHTBRACKET),
+        ("noise_mode", pymordial.Key.N),
     ):
         gameplay.bind(name, ActionValueType.DIGITAL, ActionBinding.key_binding(key))
 
@@ -652,6 +653,10 @@ class PlayabilityTestbed:
                 "page": self._ssrt_debug_page,
                 "view_index": self._ssrt_debug_view_index,
                 "view": self._ssrt_debug_view_name(),
+                "noise_mode": (
+                    self.renderer.settings.ssrt.noise_mode
+                    if self.renderer is not None else "static"
+                ),
             },
         }
 
@@ -791,6 +796,11 @@ class PlayabilityTestbed:
             if self.actions.pressed("debug_hiz_mip_next"):
                 mip = self.renderer.debug_hiz_mip_cycle(+1)
                 print(f"[Testbed] Hi-Z mip: {mip} / {self.renderer.debug_hiz_mip_count() - 1}")
+            if self.actions.pressed("noise_mode"):
+                current = self.renderer.settings.ssrt.noise_mode
+                new_mode = "random" if current != "random" else "static"
+                self.renderer.settings.ssrt.noise_mode = new_mode
+                print(f"[Testbed] SSRT noise mode: {new_mode}")
 
         scheme = self.actions.active_control_scheme.value
         if scheme != self.last_scheme:

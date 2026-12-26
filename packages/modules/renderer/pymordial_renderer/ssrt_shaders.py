@@ -32,6 +32,10 @@ SSRT_COMMON = r"""
 // min-depth reduction at half resolution.
 uniform sampler2D u_HiZ[16];
 
+// Per-frame noise seed. 0.0 = static per-pixel pattern ("static" mode);
+// non-zero (frame index) = re-randomized every frame ("random" mode).
+uniform float u_FrameOffset;
+
 // Depth convention: window-space depth from the depth buffer (0..1). For a
 // perspective projection it is non-linear, so reconstruct view-space position
 // with the inverse projection and convert to linear view depth before applying
@@ -102,6 +106,9 @@ float ssrt_hiz_sample(vec2 uv, int level, int mip_count) {
 // Deterministic, no temporal history, neighboring pixels have different phase.
 vec2 ssrt_jitter(vec2 uv, vec2 inv_screen_size, float strength) {
     vec2 pixel = uv / inv_screen_size; // pixel coords
+    // Static mode: u_FrameOffset == 0 -> fixed pixel. Random mode: shifted by
+    // the frame index so the pattern changes every frame.
+    pixel += vec2(u_FrameOffset * 71.0, u_FrameOffset * 29.0);
     float i = dot(pixel, vec2(127.0, 311.0));
     float u = fract(i * 0.618033988749895);
     float v = fract(i * 1.618033988749895);
@@ -210,7 +217,10 @@ SSRTHit ssrt_trace(
     // samples the ray at a different distance along its own path. Without this
     // every ray samples the scene at the same distances from the camera, which
     // produces coherent rings/banding where surfaces are crossed.
-    float step_phase = ssrt_hash12(origin_uv / inv_screen_size + vec2(19.0, 47.0));
+    float step_phase = ssrt_hash12(
+        origin_uv / inv_screen_size
+        + vec2(19.0 + u_FrameOffset * 71.0, 47.0 + u_FrameOffset * 23.0)
+    );
     vec3 prev_pos = origin;
     vec3 pos = origin + dir * base_step * (0.5 + step_phase);
 
@@ -474,8 +484,8 @@ SSRTDiffuseResult ssrt_diffuse_transport(
     // rotation). Two decorrelated hashes so the sample configurations vary in
     // 2D across the screen (a single shared offset line produces banding).
     vec2 pixel = uv / inv_screen_size;
-    float rnd_u = ssrt_hash12(pixel);
-    float rnd_v = ssrt_hash12(pixel + vec2(37.0, 91.0));
+    float rnd_u = ssrt_hash12(pixel + vec2(u_FrameOffset * 37.0, u_FrameOffset * 91.0));
+    float rnd_v = ssrt_hash12(pixel + vec2(u_FrameOffset * 53.0 + 37.0, u_FrameOffset * 17.0 + 91.0));
 
     for (int i = 0; i < sample_count; i++) {
         vec3 sample_dir = ssrt_hemisphere_sample(i, sample_count, n, rnd_u, rnd_v);

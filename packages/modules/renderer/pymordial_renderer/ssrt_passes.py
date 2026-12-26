@@ -124,6 +124,9 @@ class SSRTGpuPasses:
         self._programs = SSRTGpuPrograms()
         self._initialized = False
         self._environment_fallback = None
+        # Per-frame sampling noise seed bound as u_FrameOffset. 0.0 = static
+        # per-pixel pattern; non-zero = per-frame randomized noise.
+        self.frame_offset = 0.0
 
         # Render queues.
         self.queue_opaque = RenderQueue("opaque")
@@ -881,6 +884,7 @@ void main() {
         self.graphics.device.set_uniform(prog, "u_RefinementSteps", s.ssrt.refinement_steps)
         self.graphics.device.set_uniform(prog, "u_JitterStrength", s.ssrt.jitter_strength)
         self.graphics.device.set_uniform(prog, "u_IndirectMultiplier", s.gi.indirect_multiplier)
+        self.graphics.device.set_uniform(prog, "u_FrameOffset", self.frame_offset)
         self._draw_fullscreen(prog)
         self.graphics.device.end_pass()
         self.diagnostics["ssrt_pass_count"] += 1
@@ -933,6 +937,7 @@ void main() {
         self.graphics.device.set_uniform(prog, "u_RefinementSteps", s.ssrt.refinement_steps)
         self.graphics.device.set_uniform(prog, "u_JitterStrength", s.ssrt.jitter_strength)
         self.graphics.device.set_uniform(prog, "u_IndirectMultiplier", s.ao.strength)
+        self.graphics.device.set_uniform(prog, "u_FrameOffset", self.frame_offset)
         self._draw_fullscreen(prog)
         self.graphics.device.end_pass()
         self.diagnostics["ssrt_pass_count"] += 1
@@ -1011,6 +1016,7 @@ void main() {
         self.graphics.device.set_uniform(prod, "u_IndirectMultiplier", s.gi.indirect_multiplier)
         self.graphics.device.set_uniform(prod, "u_GIEnabled", 1 if gi_on else 0)
         self.graphics.device.set_uniform(prod, "u_AOEnabled", 1 if ao_on else 0)
+        self.graphics.device.set_uniform(prod, "u_FrameOffset", self.frame_offset)
         self._draw_fullscreen(prod)
         self.graphics.device.end_pass()
         self.diagnostics["ssrt_pass_count"] += 1
@@ -1066,6 +1072,7 @@ void main() {
         self.graphics.device.set_uniform(prog, "u_JitterStrength", s.ssrt.jitter_strength)
         self.graphics.device.set_uniform(prog, "u_Roughness", s.ssr.roughness_threshold)
         self.graphics.device.set_uniform(prog, "u_CameraPosition", tuple(float(v) for v in camera_position))
+        self.graphics.device.set_uniform(prog, "u_FrameOffset", self.frame_offset)
         self._draw_fullscreen(prog)
         self.graphics.device.end_pass()
         self.diagnostics["ssrt_pass_count"] += 1
@@ -1123,6 +1130,7 @@ void main() {
         self.graphics.device.set_uniform(prog, "u_AbsorptionDistance", s.refraction.absorption_distance)
         self.graphics.device.set_uniform(prog, "u_Roughness", s.refraction.roughness)
         self.graphics.device.set_uniform(prog, "u_CameraPosition", tuple(float(v) for v in camera_position))
+        self.graphics.device.set_uniform(prog, "u_FrameOffset", self.frame_offset)
         self._draw_fullscreen(prog)
         self.graphics.device.end_pass()
         self.diagnostics["ssrt_pass_count"] += 1
