@@ -287,6 +287,7 @@ layout(location=0) out vec4 out_Indirect;
 uniform sampler2D u_Depth;
 uniform sampler2D u_Normal;
 uniform sampler2D u_Radiance;
+uniform sampler2D u_SurfaceID;
 uniform mat4 u_InvProjection;
 uniform mat4 u_InvView;
 uniform mat4 u_ViewProjection;
@@ -325,7 +326,7 @@ void main() {
         u_StartBias, u_HitThickness, u_RefinementSteps, u_HierarchyMipBias,
         u_JitterStrength, u_InvScreenSize, u_InvProjection, u_InvView,
         u_ViewProjection, u_Depth, u_Normal, u_HiZMipCount, u_Radiance,
-        u_IndirectMultiplier, u_MaxDistance
+        u_IndirectMultiplier, u_MaxDistance, u_SurfaceID
     );
     // Pack: RGB = indirect radiance, A = confidence.
     out_Indirect = vec4(diff.radiance, diff.confidence);
@@ -349,6 +350,7 @@ layout(location=0) out float out_Visibility;
 uniform sampler2D u_Depth;
 uniform sampler2D u_Normal;
 uniform sampler2D u_Radiance;
+uniform sampler2D u_SurfaceID;
 uniform mat4 u_InvProjection;
 uniform mat4 u_InvView;
 uniform mat4 u_ViewProjection;
@@ -385,7 +387,7 @@ void main() {
         u_StartBias, u_HitThickness, u_RefinementSteps, u_HierarchyMipBias,
         u_JitterStrength, u_InvScreenSize, u_InvProjection, u_InvView,
         u_ViewProjection, u_Depth, u_Normal, u_HiZMipCount, u_Radiance,
-        u_IndirectMultiplier, u_MaxDistance
+        u_IndirectMultiplier, u_MaxDistance, u_SurfaceID
     );
     out_Visibility = diff.visibility;
 }
@@ -412,6 +414,7 @@ layout(location=1) out float out_Visibility;
 uniform sampler2D u_Depth;
 uniform sampler2D u_Normal;
 uniform sampler2D u_Radiance;
+uniform sampler2D u_SurfaceID;
 uniform mat4 u_InvProjection;
 uniform mat4 u_InvView;
 uniform mat4 u_ViewProjection;
@@ -453,7 +456,7 @@ void main() {
         u_StartBias, u_HitThickness, u_RefinementSteps, u_HierarchyMipBias,
         u_JitterStrength, u_InvScreenSize, u_InvProjection, u_InvView,
         u_ViewProjection, u_Depth, u_Normal, u_HiZMipCount, u_Radiance,
-        u_IndirectMultiplier, u_VisibilityDistance
+        u_IndirectMultiplier, u_VisibilityDistance, u_SurfaceID
     );
     out_Indirect = u_GIEnabled == 1
         ? vec4(diff.radiance, diff.confidence)
@@ -479,6 +482,7 @@ layout(location=0) out vec4 out_Reflection;
 uniform sampler2D u_Depth;
 uniform sampler2D u_Normal;
 uniform sampler2D u_Radiance;
+uniform sampler2D u_SurfaceID;
 uniform mat4 u_InvProjection;
 uniform mat4 u_InvView;
 uniform mat4 u_ViewProjection;
@@ -517,7 +521,7 @@ void main() {
         u_Roughness, u_MaxDistance, u_MaxSteps, u_ConfidenceThreshold, u_EdgeFade,
         u_StartBias, u_HitThickness, u_RefinementSteps, u_HierarchyMipBias, u_JitterStrength,
         u_InvScreenSize, u_InvProjection, u_InvView, u_ViewProjection,
-        u_Depth, u_Normal, u_HiZMipCount, u_Radiance
+        u_Depth, u_Normal, u_HiZMipCount, u_Radiance, u_SurfaceID
     );
     // Pack: RGB = reflection radiance, A = confidence.
     out_Reflection = vec4(ssr.reflection_radiance, ssr.confidence);
@@ -541,6 +545,7 @@ layout(location=0) out vec4 out_Refraction;
 uniform sampler2D u_Depth;
 uniform sampler2D u_Normal;
 uniform sampler2D u_Radiance;
+uniform sampler2D u_SurfaceID;
 uniform mat4 u_InvProjection;
 uniform mat4 u_InvView;
 uniform mat4 u_ViewProjection;
@@ -589,7 +594,7 @@ void main() {
         ior, thickness, absorption, absorption_distance, roughness,
         u_MaxDistance, u_MaxSteps, u_StartBias, u_HitThickness, u_RefinementSteps, u_HierarchyMipBias, u_JitterStrength,
         u_InvScreenSize, u_InvProjection, u_InvView, u_ViewProjection,
-        u_Depth, u_Normal, u_HiZMipCount, u_Radiance
+        u_Depth, u_Normal, u_HiZMipCount, u_Radiance, u_SurfaceID
     );
     // Pack: RGB = refraction radiance, A = confidence.
     out_Refraction = vec4(refr.refracted_radiance, refr.confidence);
@@ -611,11 +616,24 @@ uniform sampler2D u_Indirect;
 uniform sampler2D u_Visibility;
 uniform sampler2D u_Environment;
 uniform sampler2D u_Depth;
+uniform sampler2D u_Albedo;
+uniform sampler2D u_Material;
 uniform int u_HasDepth;
+uniform int u_HasAlbedo;
+uniform int u_HasMaterial;
 uniform float u_EnvironmentIntensity;
 uniform float u_GiIntensity;
+uniform float u_AoIntensity;
 uniform vec2 u_InvScreenSize;
 uniform vec2 u_EffectUVScale;
+// Jimenez multi-bounce AO approximation (color-preserving vs plain multiply).
+vec3 multibounce_ao(float visibility, vec3 albedo) {
+    vec3 a = 2.0404 * albedo - 0.3324;
+    vec3 b = -4.7951 * albedo + 0.6417;
+    vec3 c = 2.7552 * albedo + 0.6903;
+    vec3 x = vec3(visibility);
+    return clamp(max(x, ((x * a + b) * x + c) * x), 0.0, 1.0);
+}
 void main() {
     vec2 uv = v_UV;
     vec3 direct = texture(u_Direct, uv).rgb;
@@ -628,15 +646,27 @@ void main() {
     }
     vec4 indirect_packed = texture(u_Indirect, uv * u_EffectUVScale);
     vec3 indirect = indirect_packed.rgb;
-    float gi_conf = indirect_packed.a;
     float visibility = texture(u_Visibility, uv * u_EffectUVScale).r;
-    // Weighted indirect: SSRT GI when confident, environment fallback otherwise.
-    float gi_weight = clamp(gi_conf, 0.0, 1.0);
-    vec3 env = texture(u_Environment, uv).rgb * u_EnvironmentIntensity;
-    vec3 indirect_lit = mix(env, indirect * u_GiIntensity, gi_weight);
-    // AO darkens indirect.
-    indirect_lit *= visibility;
-    vec3 result = direct + indirect_lit;
+
+    vec3 albedo = vec3(1.0);
+    if (u_HasAlbedo == 1) albedo = texture(u_Albedo, uv).rgb;
+    float metallic = 0.0;
+    if (u_HasMaterial == 1) metallic = clamp(texture(u_Material, uv).r, 0.0, 1.0);
+
+    // SSRT GI is a cosine-weighted mean of incoming radiance (irradiance/PI).
+    // Cosine-weighted sampling already cancels cos/pdf, so the receiver's
+    // Lambertian response is just albedo (times (1 - metallic)) applied once.
+    vec3 gi = indirect * u_GiIntensity * albedo * (1.0 - metallic);
+
+    // SSRT AO: visibility scaled by the AO intensity knob, then multi-bounce
+    // color-preserving AO applied to GI + environment.
+    float ao = clamp(1.0 - u_AoIntensity * (1.0 - visibility), 0.0, 1.0);
+    vec3 bounce_ao = multibounce_ao(ao, albedo);
+    gi *= bounce_ao;
+
+    // Environment ambient (separate from GI, occluded by AO as well).
+    vec3 env = texture(u_Environment, uv).rgb * u_EnvironmentIntensity * albedo * bounce_ao;
+    vec3 result = direct + gi + env;
     out_Color = vec4(result, 1.0);
 }
 """
@@ -812,6 +842,7 @@ void main() {
         inv_proj: np.ndarray,
         inv_view: np.ndarray,
         view_proj: np.ndarray,
+        surface_id_tex: TextureHandle,
     ) -> None:
         """Run the shared diffuse GI GPU pass."""
         if not self.settings.gi.enabled:
@@ -829,6 +860,8 @@ void main() {
         self.graphics.device.bind_texture(normal_tex, unit=1)
         self.graphics.device.bind_texture(radiance_tex, unit=2)
         self._bind_hiz_mips(hiz_mips, base_unit=3)
+        self.graphics.device.bind_texture(surface_id_tex, unit=19)
+        self.graphics.device.set_uniform(prog, "u_SurfaceID", 19)
         self.graphics.device.set_uniform(prog, "u_Depth", 0)
         self.graphics.device.set_uniform(prog, "u_Normal", 1)
         self.graphics.device.set_uniform(prog, "u_Radiance", 2)
@@ -861,6 +894,7 @@ void main() {
         inv_proj: np.ndarray,
         inv_view: np.ndarray,
         view_proj: np.ndarray,
+        surface_id_tex: TextureHandle,
     ) -> None:
         """Run the GPU AO/visibility pass (shares diffuse transport)."""
         if not self.settings.ao.enabled:
@@ -878,6 +912,8 @@ void main() {
         self.graphics.device.bind_texture(normal_tex, unit=1)
         self.graphics.device.bind_texture(radiance_tex, unit=2)
         self._bind_hiz_mips(hiz_mips, base_unit=3)
+        self.graphics.device.bind_texture(surface_id_tex, unit=19)
+        self.graphics.device.set_uniform(prog, "u_SurfaceID", 19)
         self.graphics.device.set_uniform(prog, "u_Depth", 0)
         self.graphics.device.set_uniform(prog, "u_Normal", 1)
         self.graphics.device.set_uniform(prog, "u_Radiance", 2)
@@ -910,6 +946,7 @@ void main() {
         inv_proj: np.ndarray,
         inv_view: np.ndarray,
         view_proj: np.ndarray,
+        surface_id_tex: TextureHandle,
     ) -> None:
         """Run GI and AO from one shared set of diffuse rays (MRT).
 
@@ -948,6 +985,8 @@ void main() {
         self.graphics.device.bind_texture(normal_tex, unit=1)
         self.graphics.device.bind_texture(radiance_tex, unit=2)
         self._bind_hiz_mips(hiz_mips, base_unit=3)
+        self.graphics.device.bind_texture(surface_id_tex, unit=19)
+        self.graphics.device.set_uniform(prod, "u_SurfaceID", 19)
         self.graphics.device.set_uniform(prod, "u_Depth", 0)
         self.graphics.device.set_uniform(prod, "u_Normal", 1)
         self.graphics.device.set_uniform(prod, "u_Radiance", 2)
@@ -985,6 +1024,7 @@ void main() {
         inv_proj: np.ndarray,
         inv_view: np.ndarray,
         view_proj: np.ndarray,
+        surface_id_tex: TextureHandle,
         camera_position,
     ) -> None:
         """Run the GPU SSR pass."""
@@ -1003,6 +1043,8 @@ void main() {
         self.graphics.device.bind_texture(normal_tex, unit=1)
         self.graphics.device.bind_texture(radiance_tex, unit=2)
         self._bind_hiz_mips(hiz_mips, base_unit=3)
+        self.graphics.device.bind_texture(surface_id_tex, unit=19)
+        self.graphics.device.set_uniform(prog, "u_SurfaceID", 19)
         self.graphics.device.set_uniform(prog, "u_Depth", 0)
         self.graphics.device.set_uniform(prog, "u_Normal", 1)
         self.graphics.device.set_uniform(prog, "u_Radiance", 2)
@@ -1037,6 +1079,7 @@ void main() {
         inv_proj: np.ndarray,
         inv_view: np.ndarray,
         view_proj: np.ndarray,
+        surface_id_tex: TextureHandle,
         camera_position,
     ) -> None:
         """Run the GPU refraction pass."""
@@ -1055,6 +1098,8 @@ void main() {
         self.graphics.device.bind_texture(normal_tex, unit=1)
         self.graphics.device.bind_texture(radiance_tex, unit=2)
         self._bind_hiz_mips(hiz_mips, base_unit=3)
+        self.graphics.device.bind_texture(surface_id_tex, unit=19)
+        self.graphics.device.set_uniform(prog, "u_SurfaceID", 19)
         self.graphics.device.set_uniform(prog, "u_Depth", 0)
         self.graphics.device.set_uniform(prog, "u_Normal", 1)
         self.graphics.device.set_uniform(prog, "u_Radiance", 2)
@@ -1089,6 +1134,8 @@ void main() {
         visibility_tex: TextureHandle,
         environment_tex: TextureHandle | None,
         depth_tex: TextureHandle | None = None,
+        albedo_tex: TextureHandle | None = None,
+        material_tex: TextureHandle | None = None,
     ) -> None:
         """Compose direct + indirect + AO into OpaqueHDR."""
         prog = self._programs.opaque_composition
@@ -1109,14 +1156,25 @@ void main() {
         has_depth = 1 if depth_tex is not None else 0
         if depth_tex is not None:
             self.graphics.device.bind_texture(depth_tex, unit=4)
+        has_albedo = 1 if albedo_tex is not None else 0
+        if albedo_tex is not None:
+            self.graphics.device.bind_texture(albedo_tex, unit=5)
+        has_material = 1 if material_tex is not None else 0
+        if material_tex is not None:
+            self.graphics.device.bind_texture(material_tex, unit=6)
         self.graphics.device.set_uniform(prog, "u_Direct", 0)
         self.graphics.device.set_uniform(prog, "u_Indirect", 1)
         self.graphics.device.set_uniform(prog, "u_Visibility", 2)
         self.graphics.device.set_uniform(prog, "u_Environment", env_unit)
         self.graphics.device.set_uniform(prog, "u_Depth", 4 if has_depth else 0)
         self.graphics.device.set_uniform(prog, "u_HasDepth", has_depth)
+        self.graphics.device.set_uniform(prog, "u_Albedo", 5 if has_albedo else 0)
+        self.graphics.device.set_uniform(prog, "u_HasAlbedo", has_albedo)
+        self.graphics.device.set_uniform(prog, "u_Material", 6 if has_material else 0)
+        self.graphics.device.set_uniform(prog, "u_HasMaterial", has_material)
         self.graphics.device.set_uniform(prog, "u_EnvironmentIntensity", self.settings.environment_intensity)
         self.graphics.device.set_uniform(prog, "u_GiIntensity", self.settings.gi.intensity)
+        self.graphics.device.set_uniform(prog, "u_AoIntensity", self.settings.ao.strength)
         self.graphics.device.set_uniform(prog, "u_InvScreenSize",
                                          self._inv_full_size)
         self.graphics.device.set_uniform(prog, "u_EffectUVScale", (1.0, 1.0))

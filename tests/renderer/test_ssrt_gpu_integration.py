@@ -661,6 +661,6 @@ def test_ssrt_hiz_reject_uses_linear_depth():
     from pymordial_renderer.ssrt_shaders import SSRT_TRAVERSAL
 
     assert "mip_linear" in SSRT_TRAVERSAL
-    assert "ray_linear < mip_linear - hit_thickness" in SSRT_TRAVERSAL
+    assert "ray_linear < mip_linear - " in SSRT_TRAVERSAL
     # The old window-space reject with a fixed epsilon must be gone.
     assert "ray_depth < mip_depth - 0.001" not in SSRT_TRAVERSAL

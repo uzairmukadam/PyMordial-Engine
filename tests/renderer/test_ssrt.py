@@ -168,9 +168,10 @@ def test_refraction_entry_exit_and_tir():
     assert not result_exit.valid
 
 
-def test_gi_normalizes_by_accumulated_weight():
-    """GI radiance is a weighted average (divide by accumulated weight), not a
-    simple mean over hit count. Matches GPU ssrt_diffuse_transport."""
+def test_gi_normalizes_by_ray_count():
+    """GI radiance is the mean incoming radiance (sum(edge*gated radiance) /
+    launched ray count), matching the reference SSRT-GI formulation and GPU
+    ssrt_diffuse_transport."""
     transport = _make_transport()
     gi = SSRTGI(transport, GISettings(enabled=True, sample_count=1, indirect_multiplier=1.0))
     inv_proj = np.eye(4, dtype=np.float32)
@@ -185,15 +186,14 @@ def test_gi_normalizes_by_accumulated_weight():
         inv_proj, inv_view, vp, depth_map, (128, 128),
     )
     assert result.sample_count > 0
-    # With constant radiance (0.5 gray), normalized radiance equals 0.5 gray
-    # regardless of per-hit weights (weights cancel in the average).
+    # With constant radiance (0.5 gray) and a center hit (edge confidence 1),
+    # the mean over 1 launched ray equals 0.5 gray.
     np.testing.assert_allclose(result.indirect_diffuse, (0.5, 0.5, 0.5), atol=1e-3)
 
 
-def test_ao_uses_confidence_weighted_visibility():
-    """AO = sum(vis * conf) / sum(conf) (normalized), not 1 - avg*strength.
-    A near surface yields high occlusion (ao near 1). Matches GPU visibility
-    formula (visibility = 1 - sum(vis*conf)/sum(conf))."""
+def test_ao_uses_quadratic_distance_visibility():
+    """AO visibility falls off as d^2 (reference SSRT formula): a near hit gives
+    strong occlusion, a distant hit gives weak occlusion."""
     transport = _make_transport()
     ao = SSRTAmbientOcclusion(
         transport, AOSettings(enabled=True, sample_count=1, radius=1.0)
@@ -208,9 +208,8 @@ def test_ao_uses_confidence_weighted_visibility():
         inv_proj, inv_view, vp, depth_map, (128, 128),
     )
     assert result.sample_count > 0
-    # Near surface (distance ~0.04 within radius 1) -> vis ~0.96 -> ao ~0.96.
-    # The old unnormalized formula (1 - avg*strength) would give ~0.04 here.
-    assert result.ao > 0.9
+    # A hit at ~0.5 of the AO radius gives visibility ~0.27 and occlusion ~0.73.
+    assert result.ao > 0.5
 
 
 def test_depth_position_roundtrip():

@@ -18,6 +18,14 @@ from .ssrt import (
 )
 
 
+def _smoothstep(edge0: float, edge1: float, x: float) -> float:
+    """GLSL-style smoothstep helper for reference math."""
+    if edge1 <= edge0:
+        return 1.0 if x >= edge1 else 0.0
+    t = max(0.0, min(1.0, (x - edge0) / (edge1 - edge0)))
+    return t * t * (3.0 - 2.0 * t)
+
+
 @dataclass(slots=True)
 class SSRTGIResult:
     indirect_diffuse: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -75,9 +83,8 @@ class SSRTGI:
         view_pos = np.array(view_position, dtype=np.float32)
 
         # Hemisphere-distributed diffuse rays around the surface normal.
-        samples = self.settings.sample_count
+        samples = max(1, int(self.settings.sample_count))
         total = np.zeros(3, dtype=np.float32)
-        total_weight = 0.0
         valid_hits = 0
         total_confidence = 0.0
 
@@ -104,37 +111,37 @@ class SSRTGI:
             )
 
             hit = self.transport.trace(params, scene_radiance_texture)
-            if hit.valid and hit.confidence > 0.15:
-                # Sample incoming radiance at hit UV.
-                radiance = self._sample_radiance(hit.hit_uv, scene_radiance_texture)
-                if radiance is None:
-                    continue
+            if not hit.valid:
+                continue
+            radiance = self._sample_radiance(hit.hit_uv, scene_radiance_texture)
+            if radiance is None:
+                continue
 
-                # Weight by geometric orientation (cosine), distance, confidence.
-                hit_dir = np.array(hit.hit_position, dtype=np.float32) - view_pos
-                hit_dir = hit_dir / max(np.linalg.norm(hit_dir), 1e-6)
-                cos_term = max(float(np.dot(normal_arr, hit_dir)), 0.0)
-                distance_att = 1.0 - min(hit.distance / self.settings.max_distance, 1.0)
-                weight = cos_term * distance_att * hit.confidence
+            # Screen-edge confidence (fades hits near the viewport border).
+            eu = _smoothstep(0.0, 0.06, hit.hit_uv[0]) * (1.0 - _smoothstep(0.94, 1.0, hit.hit_uv[0]))
+            ev = _smoothstep(0.0, 0.06, hit.hit_uv[1]) * (1.0 - _smoothstep(0.94, 1.0, hit.hit_uv[1]))
+            edge_conf = eu * ev
 
-                total += np.array(radiance, dtype=np.float32) * weight
-                total_weight += weight
-                valid_hits += 1
-                total_confidence += hit.confidence
+            rgb = np.array(radiance, dtype=np.float32)
+            # Firefly control: hue-preserving soft knee at luminance 4.0.
+            lum = float(rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722)
+            if lum > 4.0:
+                rgb = rgb * (4.0 / lum)
 
-        if valid_hits > 0:
-            # Normalize indirect radiance by the accumulated weight (not the
-            # hit count) so the result is a weighted average of incoming
-            # radiance, matching the GPU ssrt_diffuse_transport.
-            result.indirect_diffuse = tuple(
-                float(v) for v in (total / max(total_weight, 1e-4)) * self.settings.indirect_multiplier
-            )
-            result.confidence = total_confidence / float(valid_hits)
-            result.sample_count = valid_hits
-        else:
-            result.indirect_diffuse = (0.0, 0.0, 0.0)
-            result.confidence = 0.0
-            result.sample_count = 0
+            # Cosine-weighted sampling cancels the cos/pdf term: the result is
+            # the mean incoming radiance (irradiance / PI), gated only by edge
+            # validity (distance is not an attenuation of indirect diffuse).
+            total += rgb * edge_conf
+            dist_conf = max(0.0, 1.0 - hit.distance / max(self.settings.max_distance, 1e-3))
+            total_confidence += edge_conf * (1.0 * 0.5 + dist_conf * 0.5)
+            valid_hits += 1
+
+        # Normalize by the launched ray count (matches GPU ssrt_diffuse_transport).
+        result.indirect_diffuse = tuple(
+            float(v) for v in np.clip(total, 0.0, 40.0) * self.settings.indirect_multiplier / float(samples)
+        )
+        result.confidence = total_confidence / float(samples)
+        result.sample_count = valid_hits
 
         return result
 
@@ -204,10 +211,10 @@ class SSRTAmbientOcclusion:
         normal_arr = normal_arr / max(np.linalg.norm(normal_arr), 1e-6)
         view_pos = np.array(view_position, dtype=np.float32)
 
-        samples = self.settings.sample_count
+        samples = max(1, int(self.settings.sample_count))
         radius = self.settings.radius
-        occlusion_num = 0.0  # sum(vis * conf)
-        total_conf = 0.0     # sum(conf)
+        vis_sum = 0.0
+        vis_count = 0
         valid_hits = 0
 
         for i in range(samples):
@@ -233,17 +240,19 @@ class SSRTAmbientOcclusion:
 
             hit = self.transport.trace(params, depth_texture)
             if hit.valid:
-                # Visibility for AO: closer hits = more occlusion.
-                dist_att = 1.0 - min(hit.distance / radius, 1.0)
-                occlusion_num += dist_att * hit.confidence
-                total_conf += hit.confidence
+                # Local visibility contribution falls off as d^2 (matches the
+                # GPU ssrt_diffuse_transport AO formula).
+                d = min(hit.distance / max(radius, 1e-4), 1.0)
+                vis_sum += d * d
+                vis_count += 1
                 valid_hits += 1
 
-        if total_conf > 0.0:
-            # AO = sum(vis * conf) / sum(conf); visibility = 1 - ao.
-            # Matches GPU ssrt_diffuse_transport visibility formula.
-            result.ao = max(0.0, min(1.0, occlusion_num / max(total_conf, 0.001)))
-            result.confidence = total_conf / float(valid_hits)
+        if vis_count > 0:
+            visibility = max(0.0, min(1.0, vis_sum / float(vis_count)))
+            # result.ao carries the occlusion amount (1 = fully occluded),
+            # matching the previous CPU reference contract.
+            result.ao = 1.0 - visibility
+            result.confidence = visibility
             result.sample_count = valid_hits
         else:
             result.ao = 1.0
@@ -253,9 +262,9 @@ class SSRTAmbientOcclusion:
         return result
 
     def _hemisphere_sample(self, index: int, total: int, normal: np.ndarray) -> np.ndarray:
-        phi = index * 0.618033988749895
-        u = (index * 0.618033988749895) % 1.0
-        v = (index * 1.618033988749895) % 1.0
+        # R2 low-discrepancy sequence (matches the GPU SSRT diffuse sampler).
+        u = (0.5 + index * 0.7548776662466927) % 1.0
+        v = (0.5 + index * 0.5698402909980532) % 1.0
         r = math.sqrt(u)
         theta = 2.0 * math.pi * v
         x = r * math.cos(theta)

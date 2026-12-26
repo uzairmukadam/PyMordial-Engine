@@ -177,7 +177,10 @@ SSRTHit ssrt_trace(
     mat4 view_projection,
     sampler2D depth_tex,
     sampler2D normal_tex,
-    int hiz_mip_count
+    int hiz_mip_count,
+    vec3 origin_normal,
+    float origin_surface_id,
+    sampler2D surface_id_tex
 ) {
     SSRTHit hit;
     hit.valid = false;
@@ -192,16 +195,19 @@ SSRTHit ssrt_trace(
     hit.fine_tests = 0;
 
     vec3 dir = normalize(direction);
-    vec2 jitter = ssrt_jitter(origin_uv, inv_screen_size, jitter_strength);
-    vec2 origin_uv_jittered = clamp(origin_uv + jitter, vec2(0.0), vec2(1.0));
+    vec3 n_origin = normalize(origin_normal);
 
-    // Start slightly off the surface to avoid self-intersection. The ray is
-    // marched coherently in world space and projected into screen space each
-    // step so origin, direction and hit positions all share world space.
-    float min_self_dist = max(start_bias * 2.0, 0.002);
+    // Lift the ray origin off the surface along the normal (matches the
+    // reference SSRT implementation) so the first samples do not immediately
+    // re-intersect the emitting surface.
+    float origin_linear = ssrt_linear_depth(origin_depth, inv_projection);
+    float origin_offset = max(0.025, origin_linear * 0.0005);
+    vec3 origin = origin_position + n_origin * origin_offset;
+
+    float min_self_dist = max(start_bias * 2.0, 0.02);
     float base_step = max(max_distance / max(float(max_steps), 1.0), 0.0001);
-    vec3 prev_pos = origin_position + dir * max(start_bias, 0.0001);
-    vec3 pos = prev_pos + dir * base_step;
+    vec3 prev_pos = origin;
+    vec3 pos = origin + dir * base_step;
 
     for (int s = 0; s < max_steps; s++) {
         hit.travel_steps = s + 1;
@@ -242,7 +248,7 @@ SSRTHit ssrt_trace(
         // would degrade into a naive max-step march. Convert the Hi-Z minimum
         // to linear space and use a small world-space epsilon instead.
         float mip_linear = ssrt_linear_depth(mip_depth, inv_projection);
-        if (ray_linear < mip_linear - hit_thickness) {
+        if (ray_linear < mip_linear - 0.02) {
             hit.hierarchy_skips++;
             float advance = base_step * pow(2.0, float(level));
             prev_pos = pos;
@@ -264,12 +270,18 @@ SSRTHit ssrt_trace(
         }
 
         float scene_linear = ssrt_linear_depth(full_depth, inv_projection);
-        float prev_ray_linear = ssrt_world_linear_depth(
-            prev_pos, view_projection, inv_projection
-        );
-        if (travel > min_self_dist &&
-            ray_linear >= scene_linear - hit_thickness &&
-            prev_ray_linear <= scene_linear + hit_thickness) {
+
+        // Step-scaled surface slab: a coarse step can pass straight over a
+        // surface, so the accepted depth gap must cover at least the step
+        // length (bounded so coarse steps cannot create huge leaky slabs and
+        // scaled with depth so distant surfaces stay catchable). This matches
+        // the reference (alpha) SSRT traversal.
+        float inner = max(hit_thickness, min(base_step * 1.35, 1.5));
+        float thickness = inner * (1.0 + ray_linear * 0.03);
+        float depth_delta = ray_linear - scene_linear;
+        bool candidate = travel > min_self_dist && depth_delta >= 0.0 && depth_delta < thickness;
+
+        if (candidate) {
             // Candidate crossing — bounded binary refinement between the
             // previous and current ray positions.
             vec3 lo_pos = prev_pos;
@@ -305,38 +317,54 @@ SSRTHit ssrt_trace(
 
             vec3 hit_view = ssrt_depth_to_view(best_uv, best_depth, inv_projection);
             vec3 hit_world = ssrt_view_to_world(hit_view, inv_view);
-            hit.valid = true;
-            hit.hit_uv = best_uv;
-            hit.hit_depth = best_depth;
-            hit.hit_position = hit_world;
-            hit.distance = length(hit_world - origin_position);
 
             vec3 raw_n = texture(normal_tex, best_uv).rgb * 2.0 - 1.0;
             vec3 n = dot(raw_n, raw_n) > 1e-6 ? normalize(raw_n) : -dir;
-            float edge_dist = min(
-                min(best_uv.x, 1.0 - best_uv.x),
-                min(best_uv.y, 1.0 - best_uv.y)
-            );
-            // Depth tolerance reflects both the configured surface thickness
-            // and the binary refinement resolution (in linear world units).
-            float depth_tolerance = max(
-                hit_thickness,
-                base_step / max(pow(2.0, float(refinement_steps)), 1.0)
-            );
-            float hit_depth_diff = abs(
-                ssrt_world_linear_depth(best_pos, view_projection, inv_projection) -
-                ssrt_linear_depth(best_depth, inv_projection)
-            );
-            hit.confidence = ssrt_confidence(
-                hit.distance,
-                max_distance,
-                hit_depth_diff,
-                depth_tolerance,
-                edge_dist,
-                0.5,
-                dot(-dir, n)
-            );
-            return hit;
+            float cand_dist = length(hit_world - origin_position);
+
+            // Self-hit rejection: a near-parallel surface of the same entity
+            // that is almost touching the ray origin is the emitting surface,
+            // not a bounce target.
+            float hit_id = texture(surface_id_tex, best_uv).r;
+            vec3 origin_view_pos = origin_position;
+            float tangent_dist = abs(dot(n_origin, hit_world - origin_position));
+            bool self_hit = origin_surface_id > 0.0 &&
+                            abs(hit_id - origin_surface_id) < 0.25 &&
+                            dot(n_origin, n) > 0.96 &&
+                            tangent_dist < max(0.03, cand_dist * 0.02);
+            // Backface rejection: the ray must hit a surface facing the ray.
+            bool backface = dot(n, -dir) <= 0.0;
+
+            if (!self_hit && !backface) {
+                hit.valid = true;
+                hit.hit_uv = best_uv;
+                hit.hit_depth = best_depth;
+                hit.hit_position = hit_world;
+                hit.distance = cand_dist;
+
+                float edge_dist = min(
+                    min(best_uv.x, 1.0 - best_uv.x),
+                    min(best_uv.y, 1.0 - best_uv.y)
+                );
+                float depth_tolerance = max(
+                    hit_thickness,
+                    base_step / max(pow(2.0, float(refinement_steps)), 1.0)
+                );
+                float hit_depth_diff = abs(
+                    ssrt_world_linear_depth(best_pos, view_projection, inv_projection) -
+                    ssrt_linear_depth(best_depth, inv_projection)
+                );
+                hit.confidence = ssrt_confidence(
+                    hit.distance,
+                    max_distance,
+                    hit_depth_diff,
+                    depth_tolerance,
+                    edge_dist,
+                    0.5,
+                    dot(-dir, n)
+                );
+                return hit;
+            }
         }
 
         // Not yet at surface — advance.
@@ -415,7 +443,8 @@ SSRTDiffuseResult ssrt_diffuse_transport(
     int hiz_mip_count,
     sampler2D radiance_tex,
     float indirect_multiplier,
-    float visibility_distance
+    float visibility_distance,
+    sampler2D surface_id_tex
 ) {
     SSRTDiffuseResult result;
     result.radiance = vec3(0.0);
@@ -424,10 +453,12 @@ SSRTDiffuseResult ssrt_diffuse_transport(
     result.confidence = 0.0;
 
     vec3 n = normalize(normal);
+    float origin_surface_id = texture(surface_id_tex, uv).r;
 
-    float total_radiance_w = 0.0;
-    float occlusion_num = 0.0;
-    float total_conf = 0.0;
+    vec3 radiance_sum = vec3(0.0);
+    float vis_sum = 0.0;
+    int vis_count = 0;
+    float conf_sum = 0.0;
     int hits = 0;
 
     // Per-pixel rotation of the hemisphere sample pattern (hash of the pixel
@@ -444,41 +475,50 @@ SSRTDiffuseResult ssrt_diffuse_transport(
             start_bias, hit_thickness,
             refinement_steps, hierarchy_mip_bias, jitter_strength,
             inv_screen_size, inv_projection, inv_view, view_projection,
-            depth_tex, normal_tex, hiz_mip_count
+            depth_tex, normal_tex, hiz_mip_count,
+            n, origin_surface_id, surface_id_tex
         );
 
-        if (hit.valid && hit.confidence > 0.15) {
+        if (hit.valid) {
             vec3 incoming = texture(radiance_tex, hit.hit_uv).rgb;
-            vec3 hit_dir = normalize(hit.hit_position - origin_position);
-            float cos_term = max(dot(n, hit_dir), 0.0);
-            float dist_att = 1.0 - clamp(hit.distance / max_distance, 0.0, 1.0);
-            float weight = cos_term * dist_att * hit.confidence;
+            if (any(isnan(incoming)) || any(isinf(incoming))) incoming = vec3(0.0);
 
-            result.radiance += incoming * weight;
-            total_radiance_w += weight;
+            // Screen-edge confidence: fades hits near the viewport border so
+            // the screen-space tracer does not pop as rays exit the screen.
+            vec2 edge = smoothstep(vec2(0.0), vec2(0.06), hit.hit_uv)
+                      * (1.0 - smoothstep(vec2(0.94), vec2(1.0), hit.hit_uv));
+            float edge_conf = edge.x * edge.y;
 
-            // Visibility for AO: closer hits = more occlusion. Uses the AO
-            // radius so GI and AO can share the same traced rays.
-            float vis = 1.0 - clamp(hit.distance / max(visibility_distance, 1e-4), 0.0, 1.0);
-            occlusion_num += vis * hit.confidence;
-            total_conf += hit.confidence;
+            // Firefly control: hue-preserving soft knee, identity below the
+            // threshold (radiance clamp 4.0, matching the reference SSRT-GI).
+            float lum = dot(incoming, vec3(0.2126, 0.7152, 0.0722));
+            if (lum > 4.0) incoming *= 4.0 / lum;
+
+            // Cosine-weighted sampling already cancels the cos/pdf term, so
+            // the value is the mean incoming radiance (irradiance / PI). Only
+            // the edge validity gates the radiance; distance is not a physical
+            // attenuation of indirect diffuse.
+            radiance_sum += incoming * edge_conf;
+            float dist_conf = clamp(1.0 - hit.distance / max(max_distance, 1e-3), 0.0, 1.0);
+            conf_sum += edge_conf * mix(1.0, dist_conf, 0.5);
             hits++;
+
+            // Visibility for AO: same rays, local near-range hit only. Weights
+            // fall off as d^2 (matches the reference AO response): closer hits
+            // occlude more, misses/beyond-radius hits read as open.
+            float d = clamp(hit.distance / max(visibility_distance, 1e-4), 0.0, 1.0);
+            vis_sum += d * d;
+            vis_count++;
         }
     }
 
-    if (hits > 0) {
-        result.radiance = total_radiance_w > 1e-4
-            ? (result.radiance / total_radiance_w) * indirect_multiplier
-            : vec3(0.0);
-        result.visibility = clamp(1.0 - occlusion_num / max(total_conf, 0.001), 0.0, 1.0);
-        result.valid_hits = hits;
-        result.confidence = total_conf / float(hits);
-    } else {
-        result.radiance = vec3(0.0);
-        result.visibility = 1.0;
-        result.valid_hits = 0;
-        result.confidence = 0.0;
-    }
+    // Normalise by the launched ray count so more rays converge to the same
+    // brightness rather than becoming brighter.
+    float ray_count = float(max(sample_count, 1));
+    result.radiance = clamp(radiance_sum, vec3(0.0), vec3(40.0)) * indirect_multiplier / ray_count;
+    result.confidence = conf_sum / ray_count;
+    result.visibility = vis_count > 0 ? clamp(vis_sum / float(vis_count), 0.0, 1.0) : 1.0;
+    result.valid_hits = hits;
 
     return result;
 }
@@ -520,7 +560,8 @@ SSRTSSRResult ssrt_specular(
     sampler2D depth_tex,
     sampler2D normal_tex,
     int hiz_mip_count,
-    sampler2D radiance_tex
+    sampler2D radiance_tex,
+    sampler2D surface_id_tex
 ) {
     SSRTSSRResult result;
     result.reflection_radiance = vec3(0.0);
@@ -529,6 +570,7 @@ SSRTSSRResult ssrt_specular(
 
     vec3 n = normalize(normal);
     vec3 v = normalize(view_direction); // surface -> viewer
+    float origin_surface_id = texture(surface_id_tex, uv).r;
 
     // Reflect the incident view direction (-v) around the surface normal.
     vec3 reflect_dir = normalize(reflect(-v, n));
@@ -548,7 +590,8 @@ SSRTSSRResult ssrt_specular(
         start_bias, hit_thickness,
         refinement_steps, hierarchy_mip_bias, jitter_strength,
         inv_screen_size, inv_projection, inv_view, view_projection,
-        depth_tex, normal_tex, hiz_mip_count
+        depth_tex, normal_tex, hiz_mip_count,
+        n, origin_surface_id, surface_id_tex
     );
 
     if (hit.valid && hit.confidence > confidence_threshold) {
@@ -609,7 +652,8 @@ SSRTRefractionResult ssrt_refraction(
     sampler2D depth_tex,
     sampler2D normal_tex,
     int hiz_mip_count,
-    sampler2D radiance_tex
+    sampler2D radiance_tex,
+    sampler2D surface_id_tex
 ) {
     SSRTRefractionResult result;
     result.refracted_radiance = vec3(0.0);
@@ -619,6 +663,7 @@ SSRTRefractionResult ssrt_refraction(
 
     vec3 n_geom = normalize(normal);
     vec3 v = normalize(view_direction); // surface -> viewer
+    float origin_surface_id = texture(surface_id_tex, uv).r;
 
     // Determine entry vs exit interface from the surface normal orientation.
     // Front-facing (viewer on the positive normal side) enters the material;
@@ -653,7 +698,8 @@ SSRTRefractionResult ssrt_refraction(
         start_bias, hit_thickness,
         refinement_steps, hierarchy_mip_bias, jitter_strength,
         inv_screen_size, inv_projection, inv_view, view_projection,
-        depth_tex, normal_tex, hiz_mip_count
+        depth_tex, normal_tex, hiz_mip_count,
+        n_geom, origin_surface_id, surface_id_tex
     );
 
     if (!hit.valid) {

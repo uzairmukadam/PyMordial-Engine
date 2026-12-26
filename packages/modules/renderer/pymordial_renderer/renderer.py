@@ -640,7 +640,7 @@ class SSRTSettings:
     max_steps: int = 64
     max_distance: float = 100.0
     start_bias: float = 0.001
-    hit_thickness: float = 0.002
+    hit_thickness: float = 0.30
     refinement_steps: int = 4
     hierarchy_mip_bias: float = 0.0
     jitter_strength: float = 0.5
@@ -652,8 +652,8 @@ class GISettings:
     """Effect-specific GI interpretation settings."""
 
     enabled: bool = True
-    intensity: float = 0.5
-    max_distance: float = 20.0
+    intensity: float = 1.0
+    max_distance: float = 40.0
     sample_count: int = 8
     hemisphere_bias: float = 0.0
     indirect_multiplier: float = 1.0
@@ -664,7 +664,7 @@ class AOSettings:
     """Effect-specific AO interpretation settings."""
 
     enabled: bool = True
-    radius: float = 1.0
+    radius: float = 0.5
     strength: float = 1.0
     distance_weighting: bool = True
     sample_count: int = 4
@@ -1629,10 +1629,26 @@ void main() {
             if getattr(self, "_surface_targets", None) is not None
             else None
         )
+        surface_id_tex = (
+            self._surface_targets.identity.color_texture
+            if getattr(self, "_surface_targets", None) is not None
+            else None
+        )
+        albedo_tex = (
+            self._surface_targets.base_color.color_texture
+            if getattr(self, "_surface_targets", None) is not None
+            else None
+        )
         hiz_mips = [t.color_texture for t in self._hiz_targets] if self._hiz_targets else []
         radiance_tex = self._hdr_target.color_texture if self._hdr_target is not None else None
 
-        if depth_tex is None or normal_tex is None or not hiz_mips or radiance_tex is None:
+        if (
+            depth_tex is None
+            or normal_tex is None
+            or surface_id_tex is None
+            or not hiz_mips
+            or radiance_tex is None
+        ):
             return
 
         # Phase 1: Shared diffuse transport -> GI + AO in one pass.
@@ -1640,13 +1656,13 @@ void main() {
         # (visibility) via MRT, avoiding tracing the same rays twice.
         gpu.render_diffuse_combined_pass(
             depth_tex, normal_tex, hiz_mips, radiance_tex,
-            inv_proj, inv_view, vp,
+            inv_proj, inv_view, vp, surface_id_tex,
         )
 
         # Phase 2: Specular SSR.
         gpu.render_specular_pass(
             depth_tex, normal_tex, hiz_mips, radiance_tex,
-            inv_proj, inv_view, vp, camera_position,
+            inv_proj, inv_view, vp, surface_id_tex, camera_position,
         )
 
         # Phase 3: Refraction (only trace when transmissive geometry is visible).
@@ -1654,7 +1670,7 @@ void main() {
         if has_transmissive:
             gpu.render_refraction_pass(
                 depth_tex, normal_tex, hiz_mips, radiance_tex,
-                inv_proj, inv_view, vp, camera_position,
+                inv_proj, inv_view, vp, surface_id_tex, camera_position,
             )
         elif gpu.resources().refraction_radiance is not None:
             gpu._clear_target(gpu.resources().refraction_radiance, (0.0, 0.0, 0.0, 0.0))
@@ -1669,6 +1685,12 @@ void main() {
             if gpu.resources().ambient_visibility is not None else None,
             None,  # environment fallback texture (future: IBL)
             depth_tex=depth_tex,
+            albedo_tex=albedo_tex,
+            material_tex=(
+                self._surface_targets.material.color_texture
+                if getattr(self, "_surface_targets", None) is not None
+                else None
+            ),
         )
 
         # Phase 5: Transparent/transmission composition over OpaqueHDR.
