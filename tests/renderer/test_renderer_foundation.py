@@ -120,6 +120,76 @@ def test_shadow_system_cache_and_diagnostics():
     assert snapshot["directional_allocations"] == 1
 
 
+def test_deferred_lighting_uses_multiple_point_and_spot_lights():
+    """The deferred lighting path is the sole direct-lighting route and
+    supports arrays of point/spot lights (Forward+ replacement)."""
+    import inspect
+    from pymordial_renderer import renderer as renderer_module
+    from pymordial_renderer.renderer import FirstPartyRenderer
+
+    frame_src = inspect.getsource(FirstPartyRenderer.render_frame)
+    assert "render_deferred_lighting" in frame_src
+    # The old forward per-batch PBR light loop is gone.
+    assert "u_PointPosition" not in frame_src
+    assert "u_SpotPosition" not in frame_src
+
+    deferred_src = inspect.getsource(FirstPartyRenderer.render_deferred_lighting)
+    assert "u_PointLightCount" in deferred_src
+    assert "u_SpotLightCount" in deferred_src
+
+    frag = renderer_module.DEFERRED_LIGHT_FRAGMENT
+    assert "u_PointPosRadius[" in frag
+    assert "u_SpotDirInnerCos[" in frag
+    assert "u_PointLightCount" in frag
+
+
+def _render_point_light_scene(point_light_count: int) -> float:
+    app = engine.Application(engine.AppConfig(name="deferred-lights", headless=True))
+    try:
+        gfx = app.start_graphics(width=64, height=64, headless=True)
+        ecs = engine.World()
+        entity = ecs.create_entity()
+        ecs.add_transform(entity)
+        ecs.set_trs(entity, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), (1.0, 1.0, 1.0))
+        renderer = FirstPartyRenderer(gfx, ecs, RendererSettings())
+        mesh = renderer.create_box_mesh()
+        renderer.register_entity(
+            entity, mesh,
+            RendererMaterial("plain", base_color=(0.8, 0.8, 0.8, 1.0), metallic=0.0, roughness=0.6),
+        )
+        positions = ((2.5, 0.5, 3.0), (-2.5, 0.5, 3.0), (0.0, 2.5, 2.5))
+        for i in range(point_light_count):
+            renderer.register_scene_light(RenderLight(
+                kind="point", position=positions[i], color=(1.0, 1.0, 1.0),
+                intensity=20.0, radius=12.0,
+            ))
+        renderer.initialize()
+        renderer.presentation.present = lambda *a, **k: None
+        renderer.extract_scene()
+        camera = engine.PerspectiveCamera(
+            position=np.array([0.0, 2.0, 6.0], dtype=np.float32),
+            target=np.array([0.0, 0.0, 0.0], dtype=np.float32),
+        )
+        view = renderer.create_view(camera)
+        renderer.render_frame(view)
+        data = gfx.readback(renderer._hdr_target)
+        pixels = np.frombuffer(data, dtype=np.uint8).astype(np.float32) / 255.0
+        result = float(pixels.reshape(-1, 4)[:, :3].mean())
+        renderer.shutdown()
+        return result
+    finally:
+        app.shutdown()
+
+
+def test_deferred_lighting_accumulates_multiple_point_lights():
+    one = _render_point_light_scene(1)
+    two = _render_point_light_scene(2)
+    three = _render_point_light_scene(3)
+    # More lights should add energy to the deferred direct-lighting result.
+    assert two > one, f"second point light had no effect: {one} -> {two}"
+    assert three > two, f"third point light had no effect: {two} -> {three}"
+
+
 def test_renderer_headless_readback_is_not_clear_only():
     app = engine.Application(engine.AppConfig(name="renderer-readback", headless=True))
     gfx = app.start_graphics(headless=True)

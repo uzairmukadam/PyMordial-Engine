@@ -581,6 +581,15 @@ void main() {
         out_Refraction = vec4(0.0);
         return;
     }
+    // Depth occlusion: the transmission G-buffer does not use the opaque depth
+    // buffer for depth testing, so a transmissive surface hidden behind an
+    // opaque surface must be rejected here. The opaque depth buffer stores
+    // 0=near .. 1=far; a larger transmissive depth means it is behind.
+    float opaque_depth = texture(u_Depth, uv).r;
+    if (depth > opaque_depth) {
+        out_Refraction = vec4(0.0);
+        return;
+    }
     vec3 raw_n = texture(u_TransNormal, uv).rgb * 2.0 - 1.0;
     if (dot(raw_n, raw_n) < 1e-6) {
         out_Refraction = vec4(0.0);

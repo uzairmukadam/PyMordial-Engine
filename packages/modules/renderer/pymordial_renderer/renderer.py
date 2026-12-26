@@ -532,6 +532,134 @@ void main() {
 }
 """
 
+# Deferred direct-lighting resolve. Reuses the PBR + shadow helper functions
+# from PBR_FRAGMENT (everything before its main()) on the SurfaceData G-buffer.
+# This is the deferred replacement for the old forward lighting path: it
+# evaluates the directional light plus arrays of point and spot lights.
+_PBR_FRAGMENT_PRELUDE = PBR_FRAGMENT.split("void main() {", 1)[0]
+
+DEFERRED_MAX_POINT_LIGHTS = 32
+DEFERRED_MAX_SPOT_LIGHTS = 16
+
+DEFERRED_LIGHT_VERTEX = """#version 450 core
+out vec2 v_UV;
+void main() {
+    vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+    gl_Position = vec4(p, 0.0, 1.0);
+    v_UV = p * 0.5 + 0.5;
+}
+"""
+
+DEFERRED_LIGHT_FRAGMENT = _PBR_FRAGMENT_PRELUDE + """
+uniform sampler2D u_GBufferDepth;
+uniform sampler2D u_GBufferNormal;
+uniform sampler2D u_GBufferBaseColor;
+uniform sampler2D u_GBufferMaterial;
+uniform sampler2D u_GBufferEmission;
+uniform mat4 u_InvProjection;
+uniform mat4 u_InvView;
+uniform int u_PointLightCount;
+uniform int u_SpotLightCount;
+uniform vec4 u_PointPosRadius[32];
+uniform vec4 u_PointColorIntensity[32];
+uniform vec4 u_SpotPosRadius[16];
+uniform vec4 u_SpotDirInnerCos[16];
+uniform vec4 u_SpotColorIntensity[16];
+uniform vec4 u_SpotOuterCosArr[16];
+
+void main() {
+    vec2 uv = v_UV;
+    float depth = texture(u_GBufferDepth, uv).r;
+    if (depth <= 0.0 || depth >= 1.0) {
+        out_Color = vec4(0.04, 0.06, 0.10, 1.0);
+        return;
+    }
+    // Reconstruct world position from the G-buffer depth.
+    vec4 ndc = vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+    vec4 view4 = u_InvProjection * ndc;
+    vec3 view_pos = view4.xyz / max(abs(view4.w), 1e-6);
+    vec4 world4 = u_InvView * vec4(view_pos, 1.0);
+    vec3 world_pos = world4.xyz / max(abs(world4.w), 1e-6);
+
+    vec3 raw_n = texture(u_GBufferNormal, uv).rgb * 2.0 - 1.0;
+    if (dot(raw_n, raw_n) < 1e-6) {
+        out_Color = vec4(0.04, 0.06, 0.10, 1.0);
+        return;
+    }
+    vec3 n = normalize(raw_n);
+    vec3 albedo = texture(u_GBufferBaseColor, uv).rgb;
+    vec4 mat = texture(u_GBufferMaterial, uv);
+    float metallic = clamp(mat.r, 0.0, 1.0);
+    float roughness = clamp(mat.g, 0.0, 1.0);
+    float flags = mat.a;
+    bool is_unlit = mod(floor(flags), 2.0) > 0.5;
+    bool receives_shadow = mod(floor(flags / 2.0), 2.0) > 0.5;
+    vec3 emission = texture(u_GBufferEmission, uv).rgb;
+
+    if (is_unlit) {
+        out_Color = vec4(albedo + emission, 1.0);
+        return;
+    }
+
+    vec3 v = normalize(u_CameraPosition - world_pos);
+    vec3 dl = normalize(-u_DirectionalDirection);
+    float shadow = 1.0;
+    if (receives_shadow && u_ShadowEnabled == 1) {
+        shadow = shadowFactor(world_pos, n);
+    }
+    if (u_ShadowDebug == 1) { out_Color = vec4(cascadeDebugColor(g_CascadeIndex), 1.0); return; }
+    if (u_ShadowDebug == 2) { out_Color = vec4(vec3(shadow), 1.0); return; }
+    if (u_ShadowDebug == 3) { out_Color = vec4(vec3(g_CascadeBlend), 1.0); return; }
+
+    vec3 result = vec3(0.025) * albedo;
+    result += pbr(n, v, dl, u_DirectionalColor * u_DirectionalIntensity, albedo, metallic, roughness) * shadow;
+
+    // Point lights (physical inverse-square core with a smooth radius window).
+    for (int i = 0; i < u_PointLightCount; ++i) {
+        vec4 posr = u_PointPosRadius[i];
+        vec3 pl = posr.xyz - world_pos;
+        float d2 = dot(pl, pl);
+        float radius = max(posr.w, 1e-4);
+        if (d2 < radius * radius) {
+            float d = sqrt(max(d2, 1e-8));
+            vec3 l = pl / d;
+            float window = pow(clamp(1.0 - d / radius, 0.0, 1.0), 2.0);
+            float atten = window / max(d2, 0.01);
+            vec4 ci = u_PointColorIntensity[i];
+            result += pbr(n, v, l, ci.rgb * ci.a * atten, albedo, metallic, roughness);
+        }
+    }
+
+    // Spot lights (same attenuation with a smooth cone window).
+    for (int i = 0; i < u_SpotLightCount; ++i) {
+        vec4 posr = u_SpotPosRadius[i];
+        vec3 sl = posr.xyz - world_pos;
+        float d2 = dot(sl, sl);
+        float radius = max(posr.w, 1e-4);
+        if (d2 < radius * radius) {
+            float d = sqrt(max(d2, 1e-8));
+            vec3 l = sl / d;
+            vec4 dirinner = u_SpotDirInnerCos[i];
+            float inner_cos = dirinner.w;
+            float outer_cos = u_SpotOuterCosArr[i].x;
+            float spot = clamp(
+                (dot(l, normalize(-dirinner.xyz)) - outer_cos)
+                / max(inner_cos - outer_cos, 1e-4), 0.0, 1.0
+            );
+            if (spot > 0.0) {
+                float window = pow(clamp(1.0 - d / radius, 0.0, 1.0), 2.0);
+                float atten = window / max(d2, 0.01);
+                vec4 ci = u_SpotColorIntensity[i];
+                result += pbr(n, v, l, ci.rgb * ci.a * atten * spot, albedo, metallic, roughness);
+            }
+        }
+    }
+
+    result += emission;
+    out_Color = vec4(result, 1.0);
+}
+"""
+
 UNLIT_VERTEX = PBR_VERTEX
 UNLIT_FRAGMENT = """
 #version 450 core
@@ -1146,6 +1274,9 @@ class FirstPartyRenderer:
             return
         self._initialized=True
         self._pbr_program=self._compile("renderer_pbr",PBR_VERTEX,PBR_FRAGMENT)
+        self._deferred_light_program=self._compile(
+            "renderer_deferred_light", DEFERRED_LIGHT_VERTEX, DEFERRED_LIGHT_FRAGMENT
+        )
         self._unlit_program=self._compile("renderer_unlit",UNLIT_VERTEX,UNLIT_FRAGMENT)
         self._skinned_program=self._compile("renderer_skinned",SKINNED_VERTEX,PBR_FRAGMENT)
         self._shadow_program=self._compile("renderer_shadow",SHADOW_VERTEX,SHADOW_FRAGMENT)
@@ -1194,7 +1325,9 @@ in vec3 v_Normal; layout(location=0) out vec4 out_Normal; void main(){ out_Norma
         self._surface_base_program=self._compile("renderer_surface_base",surface_vert,"""#version 450 core
 in vec2 v_UV; uniform vec4 u_BaseColor; layout(location=0) out vec4 out_Base; void main(){ out_Base=u_BaseColor; }""")
         self._surface_material_program=self._compile("renderer_surface_material",PBR_VERTEX,"""#version 450 core
-uniform float u_Metallic; uniform float u_Roughness; layout(location=0) out vec4 out_Material; void main(){ out_Material=vec4(u_Metallic,u_Roughness,1.0,1.0); }""")
+uniform float u_Metallic; uniform float u_Roughness; uniform float u_Unlit; uniform float u_ReceiveShadow;
+layout(location=0) out vec4 out_Material;
+void main(){ out_Material=vec4(u_Metallic, u_Roughness, 1.0, (u_Unlit > 0.5 ? 1.0 : 0.0) + (u_ReceiveShadow > 0.5 ? 2.0 : 0.0)); }""")
         self._transmission_material_program=self._compile("renderer_transmission_material",PBR_VERTEX,"""#version 450 core
 uniform float u_Ior; uniform float u_Thickness; uniform float u_Roughness; uniform float u_Transmission;
 layout(location=0) out vec4 out_TransMaterial;
@@ -1602,8 +1735,13 @@ void main() {
         if self._hiz_targets:
             self.graphics.begin_frame()
             self.graphics.device.begin_pass(self._geaa_target,clear=True)
-            if self._hdr_target.depth_texture is not None:
-                self.graphics.device.bind_texture(self._hdr_target.depth_texture,unit=0)
+            geaa_depth_tex = (
+                self._surface_targets.depth.depth_texture
+                if getattr(self, "_surface_targets", None) is not None
+                else self._hdr_target.depth_texture
+            )
+            if geaa_depth_tex is not None:
+                self.graphics.device.bind_texture(geaa_depth_tex,unit=0)
             if self._hiz_targets and self._hiz_targets[0].color_texture is not None:
                 self.graphics.device.bind_texture(self._hiz_targets[0].color_texture,unit=1)
             self.graphics.device.set_uniform(self._geaa_edge_program,"u_Depth",0)
@@ -1974,6 +2112,14 @@ void main() {
                 elif kind == "material":
                     self.graphics.device.set_uniform(program, "u_Metallic", instance.material.metallic)
                     self.graphics.device.set_uniform(program, "u_Roughness", instance.material.roughness)
+                    self.graphics.device.set_uniform(
+                        program, "u_Unlit",
+                        1.0 if instance.material.shading_model is ShadingModel.UNLIT else 0.0,
+                    )
+                    self.graphics.device.set_uniform(
+                        program, "u_ReceiveShadow",
+                        1.0 if getattr(instance, "receive_shadow", True) else 0.0,
+                    )
                 elif kind == "emission":
                     self.graphics.device.set_uniform(program, "u_Emissive", instance.material.emissive)
                 elif kind == "identity":
@@ -2532,6 +2678,109 @@ void main() {
             "debug_view": str(self.settings.presentation.debug_view.value),
         }
 
+    def render_deferred_lighting(
+        self,
+        view: RenderView,
+        camera_position,
+        shadow_enabled: bool,
+        camera_forward: np.ndarray,
+    ) -> None:
+        """Deferred direct-lighting resolve from the SurfaceData G-buffer.
+
+        Evaluates the directional light (with shadow cascades) plus arrays of
+        point and spot lights (physical inverse-square attenuation with a
+        smooth radius/cone window) and writes the direct radiance into the HDR
+        target. Replaces the old forward lighting pass.
+        """
+        prog = self._deferred_light_program
+        st = self._surface_targets
+        if prog is None or st is None or self._hdr_target is None:
+            return
+        device = self.graphics.device
+        self.graphics.begin_frame()
+        device.begin_pass(self._hdr_target, clear=False)
+        self.graphics.clear((0.04, 0.06, 0.10, 1.0), depth=1.0)
+
+        device.bind_texture(st.depth.depth_texture, unit=0)
+        device.bind_texture(st.normal.color_texture, unit=1)
+        device.bind_texture(st.base_color.color_texture, unit=2)
+        device.bind_texture(st.material.color_texture, unit=3)
+        device.bind_texture(st.emission.color_texture, unit=8)
+        device.set_uniform(prog, "u_GBufferDepth", 0)
+        device.set_uniform(prog, "u_GBufferNormal", 1)
+        device.set_uniform(prog, "u_GBufferBaseColor", 2)
+        device.set_uniform(prog, "u_GBufferMaterial", 3)
+        device.set_uniform(prog, "u_GBufferEmission", 8)
+        device.set_uniform(prog, "u_InvProjection", np.linalg.inv(view.camera.projection_matrix()))
+        device.set_uniform(prog, "u_InvView", np.linalg.inv(view.camera.view_matrix()))
+        device.set_uniform(prog, "u_CameraPosition", tuple(float(v) for v in camera_position))
+        device.set_uniform(prog, "u_ReceiveShadow", 1)
+        self._apply_shadow_uniforms(prog, shadow_enabled, camera_forward)
+
+        directional = next((l for l in view.lights if l.kind == "directional"), None)
+        if directional is not None:
+            device.set_uniform(prog, "u_DirectionalDirection", directional.direction)
+            device.set_uniform(prog, "u_DirectionalColor", directional.color)
+            device.set_uniform(prog, "u_DirectionalIntensity", directional.intensity)
+        else:
+            device.set_uniform(prog, "u_DirectionalDirection", (0.0, -1.0, 0.0))
+            device.set_uniform(prog, "u_DirectionalColor", (1.0, 1.0, 1.0))
+            device.set_uniform(prog, "u_DirectionalIntensity", 0.0)
+
+        points = [l for l in view.lights if l.kind == "point"]
+        spots = [l for l in view.lights if l.kind == "spot"]
+        n_point = min(len(points), DEFERRED_MAX_POINT_LIGHTS)
+        n_spot = min(len(spots), DEFERRED_MAX_SPOT_LIGHTS)
+        zero = (0.0, 0.0, 0.0, 0.0)
+        point_pos_radius = [zero] * DEFERRED_MAX_POINT_LIGHTS
+        point_color_intensity = [zero] * DEFERRED_MAX_POINT_LIGHTS
+        for i in range(n_point):
+            light = points[i]
+            pos = getattr(light, "position", (0.0, 0.0, 0.0))
+            col = getattr(light, "color", (1.0, 1.0, 1.0))
+            point_pos_radius[i] = (
+                float(pos[0]), float(pos[1]), float(pos[2]), float(light.radius),
+            )
+            point_color_intensity[i] = (
+                float(col[0]), float(col[1]), float(col[2]), float(light.intensity),
+            )
+        device.set_uniform(prog, "u_PointPosRadius", point_pos_radius)
+        device.set_uniform(prog, "u_PointColorIntensity", point_color_intensity)
+        device.set_uniform(prog, "u_PointLightCount", n_point)
+
+        spot_pos_radius = [zero] * DEFERRED_MAX_SPOT_LIGHTS
+        spot_dir_inner_cos = [zero] * DEFERRED_MAX_SPOT_LIGHTS
+        spot_color_intensity = [zero] * DEFERRED_MAX_SPOT_LIGHTS
+        spot_outer_cos = [zero] * DEFERRED_MAX_SPOT_LIGHTS
+        for i in range(n_spot):
+            light = spots[i]
+            pos = getattr(light, "position", (0.0, 0.0, 0.0))
+            direction = getattr(light, "direction", (0.0, -1.0, 0.0))
+            col = getattr(light, "color", (1.0, 1.0, 1.0))
+            inner = math.cos(math.radians(float(getattr(light, "inner_angle", 30.0))))
+            outer = math.cos(math.radians(float(getattr(light, "outer_angle", 45.0))))
+            spot_pos_radius[i] = (
+                float(pos[0]), float(pos[1]), float(pos[2]), float(light.radius),
+            )
+            spot_dir_inner_cos[i] = (
+                float(direction[0]), float(direction[1]), float(direction[2]), inner,
+            )
+            spot_color_intensity[i] = (
+                float(col[0]), float(col[1]), float(col[2]), float(light.intensity),
+            )
+            spot_outer_cos[i] = (outer, 0.0, 0.0, 0.0)
+        device.set_uniform(prog, "u_SpotPosRadius", spot_pos_radius)
+        device.set_uniform(prog, "u_SpotDirInnerCos", spot_dir_inner_cos)
+        device.set_uniform(prog, "u_SpotColorIntensity", spot_color_intensity)
+        device.set_uniform(prog, "u_SpotOuterCosArr", spot_outer_cos)
+        device.set_uniform(prog, "u_SpotLightCount", n_spot)
+
+        device.set_depth_state(False, False)
+        device.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
+        device.set_depth_state(True, True)
+        device.end_pass()
+        self.diagnostics.draw_submissions += 1
+
     def render_frame(self, view: RenderView) -> RendererDiagnostics:
         self.initialize()
         self._frame_index += 1
@@ -2660,96 +2909,11 @@ void main() {
 
         self.render_surface_data(view,vp)
 
-        # HDR surface pass.
-        self.graphics.begin_frame()
-        self.graphics.device.begin_pass(self._hdr_target, clear=False)
-        self.graphics.clear((0.04,0.06,0.10,1.0),depth=1.0)
-        point=next((l for l in view.lights if l.kind=="point"),None)
-        spot=next((l for l in view.lights if l.kind=="spot"),None)
-        for key,batch in batches.items():
-            first=batch[0]
-            skinned=bool(key[4])
-            if getattr(first.material,"displacement_mode","none") == "tessellation" and getattr(self,"_tessellated_program",None) is not None:
-                program=self._tessellated_program
-                self.graphics.device.set_uniform(program,"u_Model",instance.transform)
-                self.graphics.device.set_uniform(program,"u_ViewProjection",vp)
-                self.graphics.device.set_uniform(program,"u_TessLevel",8.0)
-                self.graphics.device.set_uniform(program,"u_DisplacementScale",float(getattr(first.material,"height_scale",0.08)))
-            else:
-                program=self._skinned_program if skinned else (
-                    self._unlit_program if first.material.shading_model is ShadingModel.UNLIT else self._pbr_program
-                )
-            self._apply_shadow_uniforms(program, shadow_enabled, camera_forward)
-            for instance in batch:
-                self.graphics.device.set_uniform(program,"u_Model",instance.transform)
-                self.graphics.device.set_uniform(program,"u_ViewProjection",vp)
-                self.graphics.device.set_uniform(program,"u_BaseColor",first.material.base_color)
-                self.graphics.device.set_uniform(program,"u_Emissive",first.material.emissive)
-                is_pbr = first.material.shading_model is ShadingModel.STANDARD_PBR
-                if is_pbr:
-                    self.graphics.device.set_uniform(program,"u_CameraPosition",tuple(float(v) for v in camera_position))
-                    pom_enabled=1 if getattr(first.material,"displacement_mode","none") in ("pom","silhouette_pom") else 0
-                    pom_mode=2 if getattr(first.material,"displacement_mode","none")=="silhouette_pom" else 1
-                    height_scale=float(getattr(first.material,"height_scale",0.08))
-                    height_handle=getattr(first.material,"height_texture_handle",None) or self._height_texture
-                    if height_handle is not None:
-                        self.graphics.device.bind_texture(height_handle,unit=2)
-                    self.graphics.device.set_uniform(program,"u_HeightTexture",2)
-                    self.graphics.device.set_uniform(program,"u_POMEnabled",pom_enabled)
-                    self.graphics.device.set_uniform(program,"u_POMMode",pom_mode)
-                    self.graphics.device.set_uniform(program,"u_POMHeightScale",height_scale)
-                    self.graphics.device.set_uniform(program,"u_POMSteps",32)
-                    self.graphics.device.set_uniform(program,"u_Metallic",first.material.metallic)
-                    self.graphics.device.set_uniform(program,"u_Roughness",first.material.roughness)
-                if is_pbr and directional is not None:
-                    self.graphics.device.set_uniform(program,"u_DirectionalDirection",directional.direction)
-                    self.graphics.device.set_uniform(program,"u_DirectionalColor",directional.color)
-                    self.graphics.device.set_uniform(program,"u_DirectionalIntensity",directional.intensity)
-                elif is_pbr:
-                    self.graphics.device.set_uniform(program,"u_DirectionalDirection",(0.0,-1.0,0.0))
-                    self.graphics.device.set_uniform(program,"u_DirectionalColor",(1.0,1.0,1.0))
-                    self.graphics.device.set_uniform(program,"u_DirectionalIntensity",0.0)
-                if is_pbr and point is not None:
-                    self.graphics.device.set_uniform(program,"u_PointPosition",point.position)
-                    self.graphics.device.set_uniform(program,"u_PointColor",point.color)
-                    self.graphics.device.set_uniform(program,"u_PointIntensity",point.intensity)
-                    self.graphics.device.set_uniform(program,"u_PointRadius",point.radius)
-                elif is_pbr:
-                    self.graphics.device.set_uniform(program,"u_PointPosition",(0.0,0.0,0.0))
-                    self.graphics.device.set_uniform(program,"u_PointColor",(0.0,0.0,0.0))
-                    self.graphics.device.set_uniform(program,"u_PointIntensity",0.0)
-                    self.graphics.device.set_uniform(program,"u_PointRadius",0.0)
-                if is_pbr and spot is not None:
-                    inner=math.cos(math.radians(spot.inner_angle))
-                    outer=math.cos(math.radians(spot.outer_angle))
-                    self.graphics.device.set_uniform(program,"u_SpotPosition",spot.position)
-                    self.graphics.device.set_uniform(program,"u_SpotDirection",spot.direction)
-                    self.graphics.device.set_uniform(program,"u_SpotColor",spot.color)
-                    self.graphics.device.set_uniform(program,"u_SpotIntensity",spot.intensity)
-                    self.graphics.device.set_uniform(program,"u_SpotRadius",spot.radius)
-                    self.graphics.device.set_uniform(program,"u_SpotInnerCos",inner)
-                    self.graphics.device.set_uniform(program,"u_SpotOuterCos",outer)
-                elif is_pbr:
-                    self.graphics.device.set_uniform(program,"u_SpotPosition",(0.0,0.0,0.0))
-                    self.graphics.device.set_uniform(program,"u_SpotDirection",(0.0,-1.0,0.0))
-                    self.graphics.device.set_uniform(program,"u_SpotColor",(0.0,0.0,0.0))
-                    self.graphics.device.set_uniform(program,"u_SpotIntensity",0.0)
-                    self.graphics.device.set_uniform(program,"u_SpotRadius",0.0)
-                    self.graphics.device.set_uniform(program,"u_SpotInnerCos",1.0)
-                    self.graphics.device.set_uniform(program,"u_SpotOuterCos",0.0)
-                if is_pbr:
-                    self.graphics.device.set_uniform(program,"u_ReceiveShadow",1 if instance.receive_shadow else 0)
-                if skinned and instance.skin_palette is not None:
-                    palette=np.asarray(instance.skin_palette,dtype=np.float32).reshape(-1,16)
-                    for bone_index,row in enumerate(palette[:64]):
-                        self.graphics.device.set_uniform(program,f"u_SkinPalette[{bone_index}]",row)
-                index_count=self.graphics.device.mesh_index_count(instance.mesh)
-                if index_count>0:
-                    self.graphics.device.draw_indexed(instance.mesh,program,index_count,1)
-                else:
-                    self.graphics.device.draw(instance.mesh,program,self.graphics.device.mesh_vertex_count(instance.mesh),1)
-                self.diagnostics.draw_submissions+=1
-        self.graphics.device.end_pass()
+        # Deferred direct-lighting resolve from the SurfaceData G-buffer
+        # (replaces the old forward PBR lighting pass).
+        self.render_deferred_lighting(
+            view, camera_position, shadow_enabled, camera_forward
+        )
 
         self.build_hiz()
         self.render_geaa()

@@ -688,7 +688,7 @@ class PlayabilityTestbed:
                     LocalBoxSource(
                         source_id="hub_fog_box",
                         size=(14.0, 5.0, 14.0),
-                        density=0.04,
+                        density=0.02,
                         edge_falloff=1.0,
                         transform=transform,
                     )
@@ -698,7 +698,7 @@ class PlayabilityTestbed:
                         source_id="hub_height_fog",
                         reference_height=1.0,
                         falloff=0.5,
-                        base_density=0.008,
+                        base_density=0.0002,
                     )
                 )
             except Exception as exc:  # pragma: no cover - diagnostics only
