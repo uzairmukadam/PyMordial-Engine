@@ -1,4 +1,4 @@
-﻿"""OpenGL/ModernGL backend for GraphicsDevice.
+"""OpenGL/ModernGL backend for GraphicsDevice.
 
 ModernGL/OpenGL objects remain private to this module. Higher layers hold a
 GraphicsDevice and opaque handles only.
@@ -517,6 +517,11 @@ class OpenGLBackend(GraphicsDevice):
             raise GraphicsDeviceError("Device is shut down")
         comp, dtype = _TEXTURE_FORMAT_TO_MGL[color_format]
         color = self._ctx.texture((width, height), components=comp, dtype=dtype)
+        try:
+            color.repeat_x = False
+            color.repeat_y = False
+        except Exception:
+            pass
         depth = None
         if depth_format is not None:
             dcomp, ddtype = _TEXTURE_FORMAT_TO_MGL[depth_format]
@@ -557,6 +562,11 @@ class OpenGLBackend(GraphicsDevice):
         if handle.color_texture is not None:
             self._textures.destroy_at(handle.color_texture.index)
         color = self._ctx.texture((width, height), components=comp, dtype=dtype)
+        try:
+            color.repeat_x = False
+            color.repeat_y = False
+        except Exception:
+            pass
         color_index = self._textures.allocate(color)
         handle._color_texture = TextureHandle(
             index=color_index,
@@ -1076,6 +1086,28 @@ class OpenGLBackend(GraphicsDevice):
             index_buffer=ibo,
         )
         vao.render(instances=instance_count)
+
+    def set_viewport(self, x: int, y: int, width: int, height: int) -> None:
+        """Set the active GL viewport in bottom-left pixel coordinates."""
+        if self._ctx is None:
+            return
+        self._ctx.viewport = (
+            max(0, int(x)),
+            max(0, int(y)),
+            max(1, int(width)),
+            max(1, int(height)),
+        )
+
+    def set_texture_filter(self, handle: TextureHandle, linear: bool = True) -> None:
+        """Set min/mag sampling filter on a texture ('linear' vs 'nearest')."""
+        tex = self._textures.get(handle.index, handle.generation)
+        if tex is None:
+            return
+        flt = moderngl.LINEAR if linear else moderngl.NEAREST
+        try:
+            tex.filter = (flt, flt)
+        except Exception:
+            pass
 
     def bind_texture(self, texture: TextureHandle, unit: int = 0) -> None:
         tex = self._textures.get(texture.index, texture.generation)

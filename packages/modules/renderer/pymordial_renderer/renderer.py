@@ -15,7 +15,7 @@ from engine import (
     VertexAttribute,
     VertexLayout,
 )
-from engine.graphics.device import compute_render_size
+from engine.graphics.device import compute_render_size, resolve_effective_scale
 from engine.resources.mesh_format import build_cpu_mesh
 
 from .materials import (
@@ -1006,17 +1006,24 @@ class FirstPartyRenderer:
         self._height_texture = None
         self._initialized = False
         # Coordinated resize state for size-dependent offscreen targets.
-        self._drawable_width = self.graphics.width
-        self._drawable_height = self.graphics.height
-        self._render_width = self.graphics.width
-        self._render_height = self.graphics.height
+        init_metrics = getattr(self.graphics, "display_metrics", None)
+        if init_metrics is not None:
+            init_dw, init_dh = init_metrics.drawable_size
+            init_rw, init_rh = init_metrics.render_size
+        else:
+            init_dw = init_rw = self.graphics.width
+            init_dh = init_rh = self.graphics.height
+        self._drawable_width = init_dw
+        self._drawable_height = init_dh
+        self._render_width = init_rw
+        self._render_height = init_rh
         self._resize_generation = -1
         self._inv_screen_size = (
-            1.0 / max(self.graphics.width, 1),
-            1.0 / max(self.graphics.height, 1),
+            1.0 / max(init_rw, 1),
+            1.0 / max(init_rh, 1),
         )
         self._shadow_matrix = np.eye(4, dtype=np.float32)
-        self.hiz = HiZPyramid(self.graphics.width, self.graphics.height)
+        self.hiz = HiZPyramid(init_rw, init_rh)
         self.visibility = Visibility()
         self.geaa = GEAAConfig(GEAAQuality.MEDIUM if settings.geaa_quality != "off" else GEAAQuality.OFF)
         self.ssrt = SSRTTransport(self.graphics, self.hiz, settings.ssrt)
@@ -1302,14 +1309,14 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
         # RGBA8 color (4 bytes) + DEPTH32F (4 bytes) per pixel.
         self._shadow_memory_bytes = sum(int(r) * int(r) * 8 for r in resolutions)
         self._hdr_target=self.graphics.create_render_target(
-            self.graphics.width,
-            self.graphics.height,
+            self._render_width,
+            self._render_height,
             TextureFormat.RGBA8_UNORM,
             TextureFormat.DEPTH32_FLOAT,
         )
         self._hdr_scratch_target=self.graphics.create_render_target(
-            self.graphics.width,
-            self.graphics.height,
+            self._render_width,
+            self._render_height,
             TextureFormat.RGBA8_UNORM,
         )
         self._copy_program=self._compile("renderer_copy",
@@ -1335,12 +1342,12 @@ void main() {
         self._height_texture=self.graphics.device.create_texture(TextureFormat.R8_UNORM,1,1,data=b"\x80")
         self._surface_targets = SurfaceDataTargets(
             self.graphics,
-            self.graphics.width,
-            self.graphics.height,
+            self._render_width,
+            self._render_height,
         )
         self._geaa_target = self.graphics.create_render_target(
-            self.graphics.width,
-            self.graphics.height,
+            self._render_width,
+            self._render_height,
             TextureFormat.RGBA8_UNORM,
         )
         fullscreen_positions=np.array([
@@ -1444,12 +1451,8 @@ void main() {
         scale = render_scale
         if scale is None:
             config = self.graphics.display_config
-            if (
-                config is not None
-                and config.scaling is not None
-                and config.scaling.kind != "none"
-            ):
-                scale = float(config.scaling.scale)
+            if config is not None and config.scaling is not None:
+                scale = resolve_effective_scale(config.scaling)
         if scale is None:
             metrics = self.graphics.display_metrics
             dw, dh = metrics.drawable_size
@@ -2636,10 +2639,13 @@ void main() {
 
         # Presentation mode.
         config = self.graphics.display_config
-        scaling_mode = config.scaling.kind if config is not None and config.scaling is not None else "none"
+        scaling_cfg = config.scaling if config is not None else None
+        scaling_mode = scaling_cfg.kind if scaling_cfg is not None else "none"
         render_scale = None
-        if config is not None and config.scaling is not None and config.scaling.kind != "none":
-            render_scale = float(config.scaling.scale)
+        if scaling_cfg is not None and scaling_cfg.kind != "none":
+            render_scale = resolve_effective_scale(scaling_cfg)
+        upscale_filter = scaling_cfg.upscale_filter if scaling_cfg is not None else "linear"
+        preserve_aspect = bool(scaling_cfg.preserve_aspect) if scaling_cfg is not None else False
         self.presentation.present(
             mode=settings.mode,
             hdr_texture=self._hdr_target.color_texture,
@@ -2651,6 +2657,9 @@ void main() {
             scaling_mode=scaling_mode,
             color_space=self.graphics.display_metrics.active_color_space.name,
             render_scale=render_scale,
+            upscale_filter=upscale_filter,
+            preserve_aspect=preserve_aspect,
+            render_size=(self._render_width, self._render_height),
         )
         self.diagnostics.draw_submissions += 1
 
@@ -2898,6 +2907,10 @@ void main() {
             "render_height": render_height,
             "render_scale": render_scale,
             "vsync": bool(getattr(config, "vsync", False)),
+            "vsync_mode": str(getattr(metrics, "active_vsync", "on" if getattr(config, "vsync", False) else "off")),
+            "fps_limit": float(getattr(config, "fps_limit", 0.0) or 0.0),
+            "dpi_scale": float(getattr(metrics, "dpi_scale", 1.0) or 1.0),
+            "display_index": int(getattr(metrics, "display_index", 0) or 0),
             "color_space": str(color_space_value).lower(),
             "window_mode": str(window_mode_value).lower() if window_mode_value else "windowed",
             "refresh_hz": refresh_hz,

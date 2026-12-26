@@ -1358,3 +1358,267 @@ def test_resize_display_config_preserves_render_settings():
     assert resized.color_space == current.color_space
     assert resized.window_mode == current.window_mode
     assert resized.max_refresh_hz == 144.0
+
+
+# --------------------------------------------------------------------------- #
+# AAA Window & Display System contracts
+# --------------------------------------------------------------------------- #
+
+
+def test_window_mode_kind_and_effective_scale_and_vsync():
+    """WindowMode, resolve_effective_scale, and resolve_vsync_mode behave accurately."""
+    from engine.graphics.device import (
+        resolve_effective_scale,
+        resolve_vsync_mode,
+    )
+
+    assert WindowMode().kind == "windowed"
+    assert WindowMode(borderless=True).kind == "borderless"
+    assert WindowMode(fullscreen=True).kind == "borderless"
+    assert WindowMode(fullscreen=True, exclusive=True).kind == "fullscreen"
+
+    # kind="none" must ignore stale scale factor
+    assert resolve_effective_scale(ScalingMode(kind="none", scale=0.5)) == 1.0
+    assert resolve_effective_scale(ScalingMode(kind="fractional", scale=0.75)) == 0.75
+    assert resolve_effective_scale(ScalingMode(kind="fractional", scale=0.05)) == 0.25
+    assert resolve_effective_scale(ScalingMode(kind="fractional", scale=10.0)) == 4.0
+
+    assert resolve_vsync_mode(True) == "on"
+    assert resolve_vsync_mode(False) == "off"
+    assert resolve_vsync_mode(False, "adaptive") == "adaptive"
+
+    cfg = DisplayConfig(vsync=True, vsync_mode="adaptive", fps_limit=144.0)
+    assert cfg.effective_vsync_mode == "adaptive"
+    assert cfg.vsync is True
+    updated = cfg.with_updates(vsync_mode="off")
+    assert updated.effective_vsync_mode == "off"
+    assert updated.vsync is False
+    assert updated.fps_limit == 144.0
+
+
+def test_compute_letterbox_viewport_and_display_capabilities():
+    """Aspect-preserving viewport math and DisplayCapabilities filtering."""
+    from engine.graphics.device import (
+        DisplayCapabilities,
+        DisplayMode,
+        compute_letterbox_viewport,
+    )
+
+    # Matching aspect -> full drawable
+    assert compute_letterbox_viewport(1280, 720, 960, 540) == (0, 0, 1280, 720)
+    # Pillarbox (wide drawable, 4:3 render)
+    px, py, pw, ph = compute_letterbox_viewport(1920, 1080, 1024, 768)
+    assert py == 0 and ph == 1080 and pw == 1440 and px == 240
+    # Letterbox (tall drawable, 16:9 render)
+    lx, ly, lw, lh = compute_letterbox_viewport(1280, 1024, 1280, 720)
+    assert lx == 0 and lw == 1280 and lh == 720 and ly == 152
+
+    caps = DisplayCapabilities.from_dict({
+        "desktop_size": (2560, 1440),
+        "desktop_refresh_hz": 144.0,
+        "display_count": 2,
+        "supported_modes": [
+            DisplayMode(1920, 1080, 60.0),
+            DisplayMode(1920, 1080, 144.0),
+            DisplayMode(2560, 1440, 144.0),
+        ],
+    })
+    assert caps.display_count == 2
+    assert caps.resolutions == ((1920, 1080), (2560, 1440))
+    assert caps.refresh_rates_for_resolution(1920, 1080) == (60.0, 144.0)
+    assert caps.refresh_rates_for_resolution(2560, 1440) == (144.0,)
+
+
+def test_frame_pacer_unlimited_and_paced():
+    """FramePacer skips when unlimited and paces accurately with hybrid wait."""
+    from engine.graphics.device import FramePacer
+
+    pacer = FramePacer(target_fps=0.0)
+    assert pacer.wait() == 0.0
+
+    t = [0.0]
+    sleeps = []
+
+    def fake_clock():
+        return t[0]
+
+    def fake_sleep(dt):
+        sleeps.append(dt)
+        t[0] += dt
+
+    pacer = FramePacer(target_fps=100.0, spin_threshold_s=0.001)
+    # Force spin exit by advancing clock past deadline once sleep completes.
+    def spin_clock():
+        val = t[0]
+        if sleeps:
+            t[0] += 0.0005
+        return val
+
+    waited = pacer.wait(clock=spin_clock, sleeper=fake_sleep)
+    assert sleeps and abs(sleeps[0] - 0.009) < 1e-6
+    assert waited >= 0.009
+
+    # Hitch reset: advancing far past deadline returns immediately with no sleep.
+    sleeps.clear()
+    t[0] = 5.0
+    assert pacer.wait(clock=fake_clock, sleeper=fake_sleep) == 0.0
+    assert sleeps == []
+
+
+def test_graphics_sync_drawable_size_and_setters(monkeypatch):
+    """sync_drawable_size never calls presenter; setters preserve other config."""
+    import engine
+
+    app = engine.Application(engine.AppConfig(name="display-sync", headless=True))
+    gfx = app.start_graphics(headless=True)
+    presenter = _ApplyPresenter()
+    gfx._presenter = presenter
+    resize_calls = _recording_device_resize(gfx, monkeypatch)
+
+    try:
+        # Configure non-default settings via convenience setters
+        gfx.set_render_scale(0.75)
+        gfx.set_vsync("adaptive")
+        gfx.set_fps_limit(120.0)
+        gfx.set_refresh_rate(144.0)
+        assert gfx.display_config.effective_vsync_mode == "adaptive"
+        assert gfx.display_config.fps_limit == 120.0
+        assert gfx.display_config.max_refresh_hz == 144.0
+        assert gfx.frame_pacer.target_fps == 120.0
+
+        # Passive OS resize must NOT call presenter.apply_display_config
+        calls_before = len(presenter.applied)
+        m = gfx.sync_drawable_size(1600, 900)
+        assert len(presenter.applied) == calls_before
+        assert m.drawable_size == (1600, 900)
+        assert m.render_size == (1200, 675)
+        assert m.active_vsync == "adaptive"
+        assert m.active_fps_limit == 120.0
+        assert resize_calls[-1] == (1600, 900)
+
+        # Minimized (0x0) resize is ignored cleanly
+        gen_before = m.generation
+        m_min = gfx.sync_drawable_size(0, 0)
+        assert m_min.generation == gen_before
+        assert m_min.drawable_size == (1600, 900)
+    finally:
+        gfx.shutdown()
+        app.shutdown()
+
+
+def test_presenter_window_modes_adaptive_vsync_and_skip_redundant_set_mode():
+    """PygameWindowPresenter handles modes, adaptive fallback, and skips set_mode."""
+    import pygame
+    from pymordial_input_pygame.device import PygameWindowPresenter
+
+    presenter = PygameWindowPresenter()
+    mock_surface = MagicMock()
+    mock_surface.get_size.return_value = (1920, 1080)
+
+    def fake_swap(interval):
+        if interval == -1:
+            return -1  # simulate unsupported adaptive vsync
+        return 0
+
+    with patch(
+        "pymordial_input_pygame.device.pygame.display.set_mode"
+    ) as mock_set_mode, patch(
+        "pymordial_input_pygame.device.pygame.display.set_swap_interval",
+        side_effect=fake_swap,
+        create=True,
+    ), patch(
+        "pymordial_input_pygame.device.pygame.display.get_surface",
+        return_value=mock_surface,
+    ), patch(
+        "pymordial_input_pygame.device.pygame.display.get_desktop_sizes",
+        return_value=[(2560, 1440)],
+        create=True,
+    ), patch(
+        "pymordial_input_pygame.device.pygame.display.get_current_refresh_rate",
+        return_value=144,
+    ):
+        # 1. Windowed adaptive vsync falls back to standard "on"
+        m1 = presenter.apply_display_config(
+            DisplayConfig(window_width=1280, window_height=720, vsync_mode="adaptive")
+        )
+        assert m1.active_window_mode == "windowed"
+        assert m1.active_vsync == "on"
+        assert mock_set_mode.call_count == 1
+
+        # 2. Vsync-only change must NOT call set_mode again
+        m2 = presenter.apply_display_config(
+            DisplayConfig(window_width=1280, window_height=720, vsync=False)
+        )
+        assert m2.active_vsync == "off"
+        assert mock_set_mode.call_count == 1
+
+        # 3. Borderless fullscreen picks desktop size and NOFRAME flag
+        m3 = presenter.apply_display_config(
+            DisplayConfig(
+                window_width=1280,
+                window_height=720,
+                window_mode=WindowMode(fullscreen=True, exclusive=False),
+            )
+        )
+        assert m3.active_window_mode == "borderless"
+        assert mock_set_mode.call_count == 2
+        args, _ = mock_set_mode.call_args
+        assert args[0] == (2560, 1440)
+        assert args[1] & getattr(pygame, "NOFRAME", 0)
+
+        # 4. Exclusive fullscreen uses requested size and FULLSCREEN flag
+        m4 = presenter.apply_display_config(
+            DisplayConfig(
+                window_width=1920,
+                window_height=1080,
+                window_mode=WindowMode(fullscreen=True, exclusive=True),
+            )
+        )
+        assert m4.active_window_mode == "fullscreen"
+        assert mock_set_mode.call_count == 3
+        args, _ = mock_set_mode.call_args
+        assert args[0] == (1920, 1080)
+        assert args[1] & getattr(pygame, "FULLSCREEN", 0)
+
+
+def test_presentation_present_letterbox_and_filter():
+    """present() applies letterbox viewport and texture filter when requested."""
+    from pymordial_renderer import PresentationPipeline
+
+    class _ViewportDevice(_RecordingDevice):
+        def __init__(self) -> None:
+            super().__init__()
+            self.viewport = None
+            self.filter_linear = None
+
+        def set_viewport(self, x, y, w, h) -> None:
+            self.viewport = (x, y, w, h)
+
+        def set_texture_filter(self, handle, linear: bool = True) -> None:
+            self.filter_linear = linear
+
+    gfx = _FakeGraphics()
+    gfx.width = 1920
+    gfx.height = 1080
+    dev = _ViewportDevice()
+    gfx.device = dev
+
+    pp = PresentationPipeline.__new__(PresentationPipeline)
+    pp.graphics = gfx
+    pp._fullscreen_mesh = object()
+    pp._programs = {"hdr_input": object(), "constant": object(), "gradient": object()}
+    pp._initialized = True
+
+    pp.present(
+        PresentationMode.HDR_INPUT,
+        object(),
+        1.0,
+        True,
+        True,
+        (1.0, 0.0, 1.0, 1.0),
+        upscale_filter="nearest",
+        preserve_aspect=True,
+        render_size=(1024, 768),
+    )
+    assert dev.filter_linear is False
+    assert dev.viewport == (240, 0, 1440, 1080)

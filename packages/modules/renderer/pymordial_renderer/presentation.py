@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from engine import ShaderStage
+from engine.graphics.device import compute_letterbox_viewport
 
 
 class PresentationMode(str, Enum):
@@ -133,12 +134,16 @@ class PresentationPipeline:
         scaling_mode: str | None = None,
         color_space: str | None = None,
         render_scale: float | None = None,
+        upscale_filter: str | None = None,
+        preserve_aspect: bool | None = None,
+        render_size: tuple[int, int] | None = None,
     ) -> None:
         """Execute the selected presentation mode.
 
         Writes to output_target (defaults to the screen/default framebuffer).
-        Accepts optional ``scaling_mode``, ``color_space``, and ``render_scale``
-        metadata with backward-compatible defaults.
+        Accepts optional ``scaling_mode``, ``color_space``, ``render_scale``,
+        ``upscale_filter``, ``preserve_aspect``, and ``render_size`` metadata
+        with backward-compatible defaults.
         """
         gfx = self.graphics
         device = gfx.device
@@ -161,7 +166,23 @@ class PresentationPipeline:
         tone_map_flag = 0 if pre_encoded else (1 if tone_mapping_enabled else 0)
         gamma_flag = 0 if pre_encoded else (1 if gamma_correction else 0)
 
+        # Apply upscale filtering ('linear' or 'nearest') when supported.
+        if hdr_texture is not None and upscale_filter is not None and hasattr(device, "set_texture_filter"):
+            device.set_texture_filter(hdr_texture, linear=(upscale_filter.lower() != "nearest"))
+
         device.begin_pass(output_target, clear=True)
+
+        # Optional aspect-ratio preserving viewport (letterbox/pillarbox).
+        if preserve_aspect and render_size is not None and hasattr(device, "set_viewport"):
+            vx, vy, vw, vh = compute_letterbox_viewport(
+                gfx.width,
+                gfx.height,
+                render_size[0],
+                render_size[1],
+            )
+            if (vx, vy, vw, vh) != (0, 0, max(1, gfx.width), max(1, gfx.height)):
+                device.set_viewport(vx, vy, vw, vh)
+
         if mode == PresentationMode.CONSTANT_COLOR:
             device.bind_texture(hdr_texture, unit=0)  # bind to avoid unbound sampler
             device.set_uniform(prog, "u_Color", constant_color)

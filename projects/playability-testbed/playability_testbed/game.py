@@ -115,16 +115,11 @@ def resize_display_config(
     """Build a resize DisplayConfig preserving current display settings.
 
     Draining a VIDEORESIZE must not reset render_scale, vsync, color_space,
-    window_mode or max_refresh_hz back to defaults.
+    window_mode, fps_limit, display_index or max_refresh_hz back to defaults.
     """
-    return DisplayConfig(
+    return current.with_updates(
         window_width=width,
         window_height=height,
-        window_mode=current.window_mode,
-        scaling=current.scaling,
-        color_space=current.color_space,
-        vsync=current.vsync,
-        max_refresh_hz=current.max_refresh_hz,
     )
 
 
@@ -679,28 +674,51 @@ class PlayabilityTestbed:
         self.renderer.render_frame(view)
 
     def _drain_pending_resize(self) -> None:
-        """Apply a pending window resize while preserving display settings."""
+        """Synchronize metrics and GPU targets on a passive OS window resize.
+
+        Uses ``sync_drawable_size`` instead of calling ``set_mode`` back at the
+        window backend, which avoids SDL resize jitter and preserves active
+        display settings (render scale, vsync, fps limit, window mode).
+        """
         if self.gfx is None:
             return
-        pending = self.app.input.device.drain_pending_resize()
-        if pending is None:
+        device = self.app.input.device
+        display_changed = False
+        if hasattr(device, "drain_pending_display_change"):
+            display_changed = bool(device.drain_pending_display_change())
+        pending = device.drain_pending_resize()
+        if pending is None and not display_changed:
             return
-        w, h = pending
-        current = self.gfx.display_config
-        resized = resize_display_config(current, w, h)
-        try:
-            self.gfx.apply_display_config(resized)
-        except Exception:
-            self.gfx.resize(w, h)
-        self.camera.aspect = self.gfx.width / self.gfx.height
+        if pending is None:
+            w, h = device.drawable_size
+        else:
+            w, h = pending
+        if w <= 0 or h <= 0:
+            return
+        refresh_hz = getattr(device, "refresh_hz", None) if display_changed else None
+        dpi_scale = getattr(device, "dpi_scale", None) if display_changed else None
+        if hasattr(self.gfx, "sync_drawable_size"):
+            metrics = self.gfx.sync_drawable_size(
+                w,
+                h,
+                refresh_hz=refresh_hz,
+                dpi_scale=dpi_scale,
+            )
+        else:
+            current = self.gfx.display_config
+            resized = resize_display_config(current, w, h)
+            try:
+                metrics = self.gfx.apply_display_config(resized)
+            except Exception:
+                self.gfx.resize(w, h)
+                metrics = self.gfx.display_metrics
+        self.camera.aspect = self.gfx.framebuffer_width / max(self.gfx.framebuffer_height, 1)
         if self.renderer is not None and hasattr(self.renderer, "resize_targets"):
             self.renderer.resize_targets(
-                self.gfx.width,
-                self.gfx.height,
-                render_scale=(
-                    current.scaling.scale if current.scaling is not None else 1.0
-                ),
-                generation=self.gfx.display_metrics.generation,
+                self.gfx.framebuffer_width,
+                self.gfx.framebuffer_height,
+                render_scale=self.gfx.display_config.effective_scale,
+                generation=metrics.generation,
             )
 
     def run(self) -> None:
@@ -711,10 +729,13 @@ class PlayabilityTestbed:
             self.app.loop.is_running = True
             self.app.loop._last_frame_time = time.perf_counter()
             while self.app.loop.is_running and not self.app._stopping:
-                self.app.step(frame_time=1.0 / 60.0)
+                self.app.step(frame_time=None)
                 self._process_diagnostics()
                 self._drain_pending_resize()
-                self._draw()
+                if not getattr(self.app.input.device, "window_minimized", False):
+                    self._draw()
+                else:
+                    time.sleep(0.016)
                 if self.app.input.quit_requested:
                     self.app.stop()
         finally:
