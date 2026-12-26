@@ -75,6 +75,7 @@ class SSRTGpuPrograms:
 
     diffuse: ShaderHandle | None = None
     visibility: ShaderHandle | None = None
+    diffuse_combined: ShaderHandle | None = None
     specular: ShaderHandle | None = None
     refraction: ShaderHandle | None = None
     opaque_composition: ShaderHandle | None = None
@@ -324,7 +325,7 @@ void main() {
         u_StartBias, u_HitThickness, u_RefinementSteps, u_HierarchyMipBias,
         u_JitterStrength, u_InvScreenSize, u_InvProjection, u_InvView,
         u_ViewProjection, u_Depth, u_Normal, u_HiZMipCount, u_Radiance,
-        u_IndirectMultiplier
+        u_IndirectMultiplier, u_MaxDistance
     );
     // Pack: RGB = indirect radiance, A = confidence.
     out_Indirect = vec4(diff.radiance, diff.confidence);
@@ -384,7 +385,7 @@ void main() {
         u_StartBias, u_HitThickness, u_RefinementSteps, u_HierarchyMipBias,
         u_JitterStrength, u_InvScreenSize, u_InvProjection, u_InvView,
         u_ViewProjection, u_Depth, u_Normal, u_HiZMipCount, u_Radiance,
-        u_IndirectMultiplier
+        u_IndirectMultiplier, u_MaxDistance
     );
     out_Visibility = diff.visibility;
 }
@@ -394,6 +395,77 @@ void main() {
             ShaderStage.VERTEX: gfx.create_shader(ShaderStage.VERTEX, fs_vert, "ssrt_visibility.vert"),
             ShaderStage.FRAGMENT: gfx.create_shader(ShaderStage.FRAGMENT, visibility_frag, "ssrt_visibility.frag"),
         }, name="ssrt_visibility")
+
+        # Combined diffuse pass (MRT): one ray set produces both GI and AO.
+        # Writes GI to location 0 (indirect_diffuse) and AO visibility to
+        # location 1 (ambient_visibility) in a single traversal of the shared
+        # diffuse transport, avoiding tracing the same hemisphere rays twice.
+        combined_frag = (
+            "#version 450 core\n"
+            + SSRT_COMMON
+            + SSRT_TRAVERSAL
+            + SSRT_DIFFUSE
+            + """
+in vec2 v_UV;
+layout(location=0) out vec4 out_Indirect;
+layout(location=1) out float out_Visibility;
+uniform sampler2D u_Depth;
+uniform sampler2D u_Normal;
+uniform sampler2D u_Radiance;
+uniform mat4 u_InvProjection;
+uniform mat4 u_InvView;
+uniform mat4 u_ViewProjection;
+uniform vec2 u_InvScreenSize;
+uniform int u_HiZMipCount;
+uniform int u_MaxSteps;
+uniform float u_MaxDistance;
+uniform float u_VisibilityDistance;
+uniform int u_SampleCount;
+uniform float u_HierarchyMipBias;
+uniform float u_StartBias;
+uniform float u_HitThickness;
+uniform int u_RefinementSteps;
+uniform float u_JitterStrength;
+uniform float u_IndirectMultiplier;
+uniform int u_GIEnabled;
+uniform int u_AOEnabled;
+void main() {
+    vec2 uv = v_UV;
+    float depth = texture(u_Depth, uv).r;
+    if (depth <= 0.0 || depth >= 1.0) {
+        out_Indirect = vec4(0.0, 0.0, 0.0, 0.0);
+        out_Visibility = 1.0;
+        return;
+    }
+    vec3 raw_n = texture(u_Normal, uv).rgb * 2.0 - 1.0;
+    if (dot(raw_n, raw_n) < 1e-6) {
+        out_Indirect = vec4(0.0, 0.0, 0.0, 0.0);
+        out_Visibility = 1.0;
+        return;
+    }
+    vec3 normal = normalize(raw_n);
+    vec3 view_pos = ssrt_depth_to_view(uv, depth, u_InvProjection);
+    vec3 world_pos = ssrt_view_to_world(view_pos, u_InvView);
+
+    SSRTDiffuseResult diff = ssrt_diffuse_transport(
+        uv, depth, normal, world_pos,
+        u_MaxDistance, u_SampleCount, u_MaxSteps,
+        u_StartBias, u_HitThickness, u_RefinementSteps, u_HierarchyMipBias,
+        u_JitterStrength, u_InvScreenSize, u_InvProjection, u_InvView,
+        u_ViewProjection, u_Depth, u_Normal, u_HiZMipCount, u_Radiance,
+        u_IndirectMultiplier, u_VisibilityDistance
+    );
+    out_Indirect = u_GIEnabled == 1
+        ? vec4(diff.radiance, diff.confidence)
+        : vec4(0.0, 0.0, 0.0, 0.0);
+    out_Visibility = u_AOEnabled == 1 ? diff.visibility : 1.0;
+}
+"""
+        )
+        self._programs.diffuse_combined = gfx.create_program({
+            ShaderStage.VERTEX: gfx.create_shader(ShaderStage.VERTEX, fs_vert, "ssrt_diffuse_combined.vert"),
+            ShaderStage.FRAGMENT: gfx.create_shader(ShaderStage.FRAGMENT, combined_frag, "ssrt_diffuse_combined.frag"),
+        }, name="ssrt_diffuse_combined")
 
         # Specular SSR pass.
         specular_frag = (
@@ -826,6 +898,81 @@ void main() {
         self.graphics.device.set_uniform(prog, "u_JitterStrength", s.ssrt.jitter_strength)
         self.graphics.device.set_uniform(prog, "u_IndirectMultiplier", s.ao.strength)
         self._draw_fullscreen(prog)
+        self.graphics.device.end_pass()
+        self.diagnostics["ssrt_pass_count"] += 1
+
+    def render_diffuse_combined_pass(
+        self,
+        depth_tex: TextureHandle,
+        normal_tex: TextureHandle,
+        hiz_mips: list[TextureHandle],
+        radiance_tex: TextureHandle,
+        inv_proj: np.ndarray,
+        inv_view: np.ndarray,
+        view_proj: np.ndarray,
+    ) -> None:
+        """Run GI and AO from one shared set of diffuse rays (MRT).
+
+        Writes ``indirect_diffuse`` (GI radiance + confidence) and
+        ``ambient_visibility`` (AO) in a single pass so the same hemisphere
+        rays are not traced twice. Falls back to the separate passes when the
+        combined program or MRT targets are unavailable.
+        """
+        s = self.settings
+        gi_on = bool(s.gi.enabled)
+        ao_on = bool(s.ao.enabled)
+        prod = self._programs.diffuse_combined
+        if prod is None or self._resources.indirect_diffuse is None or self._resources.ambient_visibility is None:
+            # Fallback: preserve previous behaviour with separate passes.
+            self.render_diffuse_pass(
+                depth_tex, normal_tex, hiz_mips, radiance_tex,
+                inv_proj, inv_view, view_proj,
+            )
+            self.render_visibility_pass(
+                depth_tex, normal_tex, hiz_mips, radiance_tex,
+                inv_proj, inv_view, view_proj,
+            )
+            return
+
+        if not gi_on and not ao_on:
+            self._clear_target(self._resources.indirect_diffuse, (0.0, 0.0, 0.0, 0.0))
+            self._clear_target(self._resources.ambient_visibility, (1.0, 1.0, 1.0, 1.0))
+            return
+
+        self.graphics.device.begin_pass(
+            self._resources.indirect_diffuse,
+            clear=False,
+            extra_targets=[self._resources.ambient_visibility],
+        )
+        self.graphics.device.bind_texture(depth_tex, unit=0)
+        self.graphics.device.bind_texture(normal_tex, unit=1)
+        self.graphics.device.bind_texture(radiance_tex, unit=2)
+        self._bind_hiz_mips(hiz_mips, base_unit=3)
+        self.graphics.device.set_uniform(prod, "u_Depth", 0)
+        self.graphics.device.set_uniform(prod, "u_Normal", 1)
+        self.graphics.device.set_uniform(prod, "u_Radiance", 2)
+        self.graphics.device.set_uniform(prod, "u_HiZ", self._hiz_units(hiz_mips, base_unit=3))
+        self.graphics.device.set_uniform(prod, "u_InvProjection", inv_proj)
+        self.graphics.device.set_uniform(prod, "u_InvView", inv_view)
+        self.graphics.device.set_uniform(prod, "u_ViewProjection", view_proj)
+        self.graphics.device.set_uniform(prod, "u_InvScreenSize", self._inv_ssrt_size)
+        self.graphics.device.set_uniform(prod, "u_HiZMipCount", self.hiz.mip_count)
+        self.graphics.device.set_uniform(prod, "u_MaxSteps", s.ssrt.max_steps)
+        self.graphics.device.set_uniform(prod, "u_MaxDistance", s.gi.max_distance)
+        self.graphics.device.set_uniform(prod, "u_VisibilityDistance", s.ao.radius)
+        self.graphics.device.set_uniform(
+            prod, "u_SampleCount",
+            s.gi.sample_count if gi_on else s.ao.sample_count,
+        )
+        self.graphics.device.set_uniform(prod, "u_HierarchyMipBias", s.ssrt.hierarchy_mip_bias)
+        self.graphics.device.set_uniform(prod, "u_StartBias", s.ssrt.start_bias)
+        self.graphics.device.set_uniform(prod, "u_HitThickness", s.ssrt.hit_thickness)
+        self.graphics.device.set_uniform(prod, "u_RefinementSteps", s.ssrt.refinement_steps)
+        self.graphics.device.set_uniform(prod, "u_JitterStrength", s.ssrt.jitter_strength)
+        self.graphics.device.set_uniform(prod, "u_IndirectMultiplier", s.gi.indirect_multiplier)
+        self.graphics.device.set_uniform(prod, "u_GIEnabled", 1 if gi_on else 0)
+        self.graphics.device.set_uniform(prod, "u_AOEnabled", 1 if ao_on else 0)
+        self._draw_fullscreen(prod)
         self.graphics.device.end_pass()
         self.diagnostics["ssrt_pass_count"] += 1
 

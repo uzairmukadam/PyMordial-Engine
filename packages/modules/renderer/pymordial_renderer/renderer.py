@@ -628,11 +628,15 @@ void main() { out_Color=vec4(gl_FragCoord.z,0.0,0.0,1.0); }
 
 @dataclass(slots=True)
 class SSRTSettings:
-    """Global SSRT traversal configuration shared by GI, AO, SSR, and refraction."""
+    """Global SSRT traversal configuration shared by GI, AO, SSR, and refraction.
+
+    Effect targets render at full active render resolution by default
+    (``resolution_scale = 1.0``).
+    """
 
     enabled: bool = True
     quality: str = "high"
-    resolution_scale: float = 0.5
+    resolution_scale: float = 1.0
     max_steps: int = 64
     max_distance: float = 100.0
     start_bias: float = 0.001
@@ -650,7 +654,7 @@ class GISettings:
     enabled: bool = True
     intensity: float = 0.5
     max_distance: float = 20.0
-    sample_count: int = 4
+    sample_count: int = 8
     hemisphere_bias: float = 0.0
     indirect_multiplier: float = 1.0
 
@@ -736,6 +740,26 @@ class DebugView(str, Enum):
     SHADOW_CASCADE_INDEX = "shadow_cascade_index"
     SHADOW_COVERAGE = "shadow_coverage"
     SHADOW_TRANSITION = "shadow_transition"
+    # Page 1 SSRT views.
+    AO_VISIBILITY = "ao_visibility"
+    AO_OCCLUSION = "ao_occlusion"
+    GI_INDIRECT_RADIANCE = "gi_indirect_radiance"
+    GI_HIT_CONFIDENCE = "gi_hit_confidence"
+    SSR_REFLECTION_RADIANCE = "ssr_reflection_radiance"
+    SSR_HIT_CONFIDENCE = "ssr_hit_confidence"
+    REFRACTION_RADIANCE = "refraction_radiance"
+    OPAQUE_HDR = "opaque_hdr"
+    NET_SSRT_CONTRIBUTION = "net_ssrt_contribution"
+    # Page 2 SSRT views.
+    DIRECT_RADIANCE_SNAPSHOT = "direct_radiance_snapshot"
+    SSRT_OCCLUDER_DEPTH = "ssrt_occluder_depth"
+    HI_Z_MIP_0 = "hi_z_mip_0"
+    HI_Z_MIP_ACTIVE = "hi_z_mip_active"
+    WORLD_NORMALS = "world_normals"
+    MATERIAL = "material"
+    DEPTH_DELTA = "depth_delta"
+    COMBINED_CONFIDENCE = "combined_confidence"
+    TRAVERSAL_DIAGNOSTICS = "traversal_diagnostics"
 
 
 class TriangleDebugMode(str, Enum):
@@ -996,6 +1020,7 @@ class FirstPartyRenderer:
         self._shadow_memory_bytes = 0
         self._hdr_target = None
         self._hdr_scratch_target = None
+        self._direct_radiance_snapshot_target = None
         self._copy_program = None
         self._hiz_copy_program = None
         self._surface_targets = None
@@ -1003,6 +1028,7 @@ class FirstPartyRenderer:
         self._post_program = None
         self._shadow_program = None
         self._hiz_targets = []
+        self._debug_hiz_mip = 0
         self._height_texture = None
         self._initialized = False
         # Coordinated resize state for size-dependent offscreen targets.
@@ -1319,6 +1345,13 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
             self._render_height,
             TextureFormat.RGBA8_UNORM,
         )
+        # Snapshot of direct radiance (pre-SSRT) for debug views. Copied before
+        # render_ssrt overwrites _hdr_target with the final composed scene.
+        self._direct_radiance_snapshot_target=self.graphics.create_render_target(
+            self._render_width,
+            self._render_height,
+            TextureFormat.RGBA8_UNORM,
+        )
         self._copy_program=self._compile("renderer_copy",
             """
 #version 450 core
@@ -1394,6 +1427,8 @@ void main() {
             self.graphics.destroy_render_target(self._hdr_target)
         if self._hdr_scratch_target is not None:
             self.graphics.destroy_render_target(self._hdr_scratch_target)
+        if self._direct_radiance_snapshot_target is not None:
+            self.graphics.destroy_render_target(self._direct_radiance_snapshot_target)
         if self._surface_targets is not None:
             self._surface_targets.destroy()
             self._surface_targets = None
@@ -1482,6 +1517,9 @@ void main() {
         if self._hdr_scratch_target is not None:
             self.graphics.destroy_render_target(self._hdr_scratch_target)
             self._hdr_scratch_target = None
+        if self._direct_radiance_snapshot_target is not None:
+            self.graphics.destroy_render_target(self._direct_radiance_snapshot_target)
+            self._direct_radiance_snapshot_target = None
         if self._geaa_target is not None:
             self.graphics.destroy_render_target(self._geaa_target)
             self._geaa_target = None
@@ -1499,6 +1537,9 @@ void main() {
         self._hdr_scratch_target = self.graphics.create_render_target(
             render_w, render_h, TextureFormat.RGBA8_UNORM,
         )
+        self._direct_radiance_snapshot_target = self.graphics.create_render_target(
+            render_w, render_h, TextureFormat.RGBA8_UNORM,
+        )
         self._geaa_target = self.graphics.create_render_target(
             render_w, render_h, TextureFormat.RGBA8_UNORM,
         )
@@ -1511,7 +1552,7 @@ void main() {
             target=self.graphics.create_render_target(width,height,TextureFormat.RGBA32_FLOAT)
             self._hiz_targets.append(target)
         # Recreate SSRT transient targets at render size * resolution_scale
-        # (opaque_hdr stays at full active render dimensions).
+        # (full active render dimensions by default; opaque_hdr stays full).
         if self.ssrt_gpu is not None:
             self.ssrt_gpu.resize(render_w, render_h)
 
@@ -1594,14 +1635,10 @@ void main() {
         if depth_tex is None or normal_tex is None or not hiz_mips or radiance_tex is None:
             return
 
-        # Phase 1: Shared diffuse transport -> GI.
-        gpu.render_diffuse_pass(
-            depth_tex, normal_tex, hiz_mips, radiance_tex,
-            inv_proj, inv_view, vp,
-        )
-
-        # Phase 1b: AO/visibility (shares diffuse transport infrastructure).
-        gpu.render_visibility_pass(
+        # Phase 1: Shared diffuse transport -> GI + AO in one pass.
+        # One set of hemisphere rays feeds both GI (indirect radiance) and AO
+        # (visibility) via MRT, avoiding tracing the same rays twice.
+        gpu.render_diffuse_combined_pass(
             depth_tex, normal_tex, hiz_mips, radiance_tex,
             inv_proj, inv_view, vp,
         )
@@ -1806,6 +1843,31 @@ void main() {
             source=target.color_texture
             source_size=(width,height)
         self.hiz.diagnostics.build_count+=1
+
+    # ------------------------------------------------------------------ debug Hi-Z mip
+    @property
+    def debug_hiz_mip(self) -> int:
+        """Active Hi-Z mip level for the HI_Z_MIP_ACTIVE debug view."""
+        return self._debug_hiz_mip
+
+    @debug_hiz_mip.setter
+    def debug_hiz_mip(self, value: int) -> None:
+        if self._hiz_targets:
+            self._debug_hiz_mip = max(0, min(int(value), len(self._hiz_targets) - 1))
+        else:
+            self._debug_hiz_mip = 0
+
+    def debug_hiz_mip_count(self) -> int:
+        """Number of Hi-Z mip levels available."""
+        return len(self._hiz_targets)
+
+    def debug_hiz_mip_cycle(self, delta: int) -> int:
+        """Cycle the active Hi-Z mip by ``delta`` (+1 or -1), wrapping."""
+        count = len(self._hiz_targets)
+        if count <= 0:
+            return 0
+        self._debug_hiz_mip = (self._debug_hiz_mip + delta) % count
+        return self._debug_hiz_mip
 
     def render_surface_data(self, view: RenderView, vp) -> None:
         if not getattr(self, '_surface_targets', None):
@@ -2583,6 +2645,14 @@ void main() {
 
         self.build_hiz()
         self.render_geaa()
+        # Snapshot direct radiance (pre-SSRT) into _direct_radiance_snapshot_target
+        # before render_ssrt overwrites _hdr_target with the final composed scene.
+        if self._direct_radiance_snapshot_target is not None and self._copy_program is not None:
+            self.graphics.device.begin_pass(self._direct_radiance_snapshot_target, clear=True)
+            self.graphics.device.bind_texture(self._hdr_target.color_texture, unit=0)
+            self.graphics.device.set_uniform(self._copy_program, "u_Source", 0)
+            self.graphics.device.draw_indexed(self._fullscreen_mesh, self._copy_program, index_count=3, instance_count=1)
+            self.graphics.device.end_pass()
         self.render_ssrt(view, vp, camera_position)
         self.render_volumetric(view, vp, camera_position)
         self.render_triangle_debug(view, vp)
@@ -2633,7 +2703,29 @@ void main() {
             if self._surface_targets is not None:
                 resources["normals"] = self._surface_targets.normal.color_texture
                 resources["depth"] = self._surface_targets.depth.depth_texture
+                resources["material"] = self._surface_targets.material.color_texture
             resources["hdr"] = self._hdr_target.color_texture
+            # Direct radiance snapshot (pre-SSRT copy) for net SSRT contribution
+            # and direct-radiance snapshot views.
+            if self._direct_radiance_snapshot_target is not None:
+                resources["direct_radiance"] = self._direct_radiance_snapshot_target.color_texture
+            # SSRT effect targets.
+            if self.ssrt_gpu is not None:
+                res = self.ssrt_gpu.resources()
+                if res.indirect_diffuse is not None:
+                    resources["indirect_diffuse"] = res.indirect_diffuse.color_texture
+                if res.ambient_visibility is not None:
+                    resources["ambient_visibility"] = res.ambient_visibility.color_texture
+                if res.reflection_radiance is not None:
+                    resources["reflection_radiance"] = res.reflection_radiance.color_texture
+                if res.refraction_radiance is not None:
+                    resources["refraction_radiance"] = res.refraction_radiance.color_texture
+                if res.opaque_hdr is not None:
+                    resources["opaque_hdr"] = res.opaque_hdr.color_texture
+            # Hi-Z pyramid targets for mip views.
+            if self._hiz_targets:
+                resources["hiz_targets"] = self._hiz_targets
+                resources["hiz_mip_0"] = self._hiz_targets[0].color_texture
             if self.volumetric_system is not None:
                 grid = self.volumetric_system.grid
                 resources["volumetric_density"] = grid.density_texture
@@ -2644,6 +2736,7 @@ void main() {
                 exposure=settings.exposure,
                 near_plane=settings.near_distance if hasattr(settings, 'near_distance') else 0.1,
                 far_plane=settings.far_distance if hasattr(settings, 'far_distance') else 500.0,
+                hiz_mip=self._debug_hiz_mip,
             )
             self.debug_views.render(debug_view, resources, dvs, output_target=self._hdr_target)
             self.diagnostics.draw_submissions += 1

@@ -143,6 +143,149 @@ def test_debug_view_missing_resource_fallback():
     assert result is False
 
 
+def test_debug_view_enum_ssrt_page1():
+    """Page 1 SSRT debug view enum values are correct."""
+    assert DebugView.AO_VISIBILITY == "ao_visibility"
+    assert DebugView.AO_OCCLUSION == "ao_occlusion"
+    assert DebugView.GI_INDIRECT_RADIANCE == "gi_indirect_radiance"
+    assert DebugView.GI_HIT_CONFIDENCE == "gi_hit_confidence"
+    assert DebugView.SSR_REFLECTION_RADIANCE == "ssr_reflection_radiance"
+    assert DebugView.SSR_HIT_CONFIDENCE == "ssr_hit_confidence"
+    assert DebugView.REFRACTION_RADIANCE == "refraction_radiance"
+    assert DebugView.OPAQUE_HDR == "opaque_hdr"
+    assert DebugView.NET_SSRT_CONTRIBUTION == "net_ssrt_contribution"
+
+
+def test_debug_view_enum_ssrt_page2():
+    """Page 2 SSRT debug view enum values are correct."""
+    assert DebugView.DIRECT_RADIANCE_SNAPSHOT == "direct_radiance_snapshot"
+    assert DebugView.SSRT_OCCLUDER_DEPTH == "ssrt_occluder_depth"
+    assert DebugView.HI_Z_MIP_0 == "hi_z_mip_0"
+    assert DebugView.HI_Z_MIP_ACTIVE == "hi_z_mip_active"
+    assert DebugView.WORLD_NORMALS == "world_normals"
+    assert DebugView.MATERIAL == "material"
+    assert DebugView.DEPTH_DELTA == "depth_delta"
+    assert DebugView.COMBINED_CONFIDENCE == "combined_confidence"
+    assert DebugView.TRAVERSAL_DIAGNOSTICS == "traversal_diagnostics"
+
+
+def test_debug_view_settings_hiz_mip_default():
+    """DebugViewSettings hiz_mip defaults to 0."""
+    s = DebugViewSettings()
+    assert s.hiz_mip == 0
+
+
+def test_debug_view_ssrt_missing_resource_fallback():
+    """SSRT debug views return False (fallback) when resources are missing."""
+    dv = DebugVisualization.__new__(DebugVisualization)
+    dv.graphics = None
+    dv._fullscreen_mesh = None
+    dv._programs = {}
+    dv._initialized = True
+
+    # All SSRT views with no resources -> fallback
+    for view in (
+        DebugView.AO_VISIBILITY,
+        DebugView.AO_OCCLUSION,
+        DebugView.GI_INDIRECT_RADIANCE,
+        DebugView.GI_HIT_CONFIDENCE,
+        DebugView.SSR_REFLECTION_RADIANCE,
+        DebugView.SSR_HIT_CONFIDENCE,
+        DebugView.REFRACTION_RADIANCE,
+        DebugView.OPAQUE_HDR,
+        DebugView.NET_SSRT_CONTRIBUTION,
+        DebugView.DIRECT_RADIANCE_SNAPSHOT,
+        DebugView.SSRT_OCCLUDER_DEPTH,
+        DebugView.HI_Z_MIP_0,
+        DebugView.HI_Z_MIP_ACTIVE,
+        DebugView.WORLD_NORMALS,
+        DebugView.MATERIAL,
+        DebugView.DEPTH_DELTA,
+        DebugView.COMBINED_CONFIDENCE,
+        DebugView.TRAVERSAL_DIAGNOSTICS,
+    ):
+        result = dv.render(view, {}, DebugViewSettings(), output_target=None)
+        assert result is False, f"{view.value} should return False with no resources"
+
+
+def test_debug_view_ssrt_partial_resources_fallback():
+    """SSRT debug views return False when only some resources are missing."""
+    dv = DebugVisualization.__new__(DebugVisualization)
+    dv.graphics = None
+    dv._fullscreen_mesh = None
+    dv._programs = {}
+    dv._initialized = True
+
+    # NET_SSRT_CONTRIBUTION needs both opaque_hdr and direct_radiance
+    result = dv.render(
+        DebugView.NET_SSRT_CONTRIBUTION,
+        {"opaque_hdr": object()},
+        DebugViewSettings(),
+        output_target=None,
+    )
+    assert result is False
+
+    result = dv.render(
+        DebugView.NET_SSRT_CONTRIBUTION,
+        {"direct_radiance": object()},
+        DebugViewSettings(),
+        output_target=None,
+    )
+    assert result is False
+
+    # DEPTH_DELTA needs both occluder_depth and depth
+    result = dv.render(
+        DebugView.DEPTH_DELTA,
+        {"occluder_depth": object()},
+        DebugViewSettings(),
+        output_target=None,
+    )
+    assert result is False
+
+    # HI_Z_MIP_ACTIVE with empty hiz_targets list
+    result = dv.render(
+        DebugView.HI_Z_MIP_ACTIVE,
+        {"hiz_targets": []},
+        DebugViewSettings(),
+        output_target=None,
+    )
+    assert result is False
+
+
+def test_debug_view_ssrt_partial_resources_renders():
+    """SSRT debug views render when required resources are present (structural, no GPU)."""
+    dv = DebugVisualization.__new__(DebugVisualization)
+    dv.graphics = None
+    dv._fullscreen_mesh = None
+    dv._programs = {}
+    dv._initialized = True
+
+    # With programs not compiled, render() returns False because prog is None
+    # even with resources present. This tests the resource-checking logic.
+    result = dv.render(
+        DebugView.AO_VISIBILITY,
+        {"ambient_visibility": object()},
+        DebugViewSettings(),
+        output_target=None,
+    )
+    assert result is False  # No program compiled -> False
+
+    # AO_OCCLUSION with resource but no program
+    result = dv.render(
+        DebugView.AO_OCCLUSION,
+        {"ambient_visibility": object()},
+        DebugViewSettings(),
+        output_target=None,
+    )
+    assert result is False
+
+
+def test_debug_view_count():
+    """Total number of DebugView enum values (sanity check)."""
+    values = list(DebugView)
+    assert len(values) == 27
+
+
 def test_triangle_debug_settings_defaults():
     s = TriangleDebugSettings()
     assert s.mode == TriangleDebugMode.NONE

@@ -29,7 +29,8 @@ W3-3 adds the shared SSRT transport layer:
 
 - `SSRTSettings` — global traversal configuration (max steps, max distance,
   start bias, hit thickness, refinement steps, jitter strength, roughness
-  budget multiplier) owned by `RendererSettings.ssrt`.
+  budget multiplier) owned by `RendererSettings.ssrt`. SSRT effect targets
+  render at full active render resolution by default (`resolution_scale=1.0`).
 - Effect-specific settings: `GISettings`, `AOSettings`, `SSRSettings`,
   `RefractionSettings` — describe interpretation only, never reimplement
   traversal.

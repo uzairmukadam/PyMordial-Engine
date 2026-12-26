@@ -260,6 +260,39 @@ def test_opaque_composition_binds_environment_fallback():
     assert "_create_environment_fallback" in source
 
 
+def test_ssrt_gpu_default_targets_match_full_resolution():
+    """SSRT effect targets default to full active render resolution."""
+    import pymordial
+    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
+
+    app = pymordial.Application(
+        pymordial.AppConfig(name="ssrt-full-res", headless=True)
+    )
+    gfx = app.start_graphics(headless=True)
+    try:
+        settings = RendererSettings()
+        assert settings.ssrt.resolution_scale == 1.0
+        passes = SSRTGpuPasses(gfx, settings, None, None)
+        passes.initialize()
+
+        width, height = gfx.width, gfx.height
+
+        def rt_size(rt):
+            entry = gfx.device._render_targets.get(rt.index, rt.generation)
+            return (entry[1].size[0], entry[1].size[1]) if entry is not None else None
+
+        r = passes.resources()
+        assert rt_size(r.indirect_diffuse) == (width, height)
+        assert rt_size(r.ambient_visibility) == (width, height)
+        assert rt_size(r.reflection_radiance) == (width, height)
+        assert rt_size(r.refraction_radiance) == (width, height)
+        assert rt_size(r.opaque_hdr) == (width, height)
+        assert passes._inv_ssrt_size == (1.0 / width, 1.0 / height)
+        assert passes._inv_full_size == (1.0 / width, 1.0 / height)
+    finally:
+        app.shutdown()
+
+
 def test_ssrt_gpu_resize_respects_resolution_scale():
     """SSRTGpuPasses.resize recreates effect targets at render * scale and
     opaque_hdr at full active resolution; Hi-Z pyramid is resynced by the
@@ -391,3 +424,243 @@ def test_ssrt_transport_is_shared():
     assert ao.transport is transport
     assert ssr.transport is transport
     assert refr.transport is transport
+
+
+def _render_ao_visibility(*, with_occluder: bool) -> np.ndarray:
+    """Render a flat ground plane with AO-only SSRT and return visibility."""
+    import engine
+    import pymordial
+    from pymordial_renderer import RenderLight, VolumetricSettings
+
+    app = engine.Application(
+        engine.AppConfig(name="ssrt-ao-regression", headless=True)
+    )
+    try:
+        gfx = app.start_graphics(width=128, height=128, headless=True)
+        ecs = engine.World()
+        settings = RendererSettings(
+            ssrt=SSRTSettings(enabled=True, quality="low", max_steps=32),
+            gi=GISettings(enabled=False),
+            ao=AOSettings(enabled=True, radius=1.0, strength=1.0, sample_count=4),
+            ssr=SSRSettings(enabled=False),
+            refraction=RefractionSettings(enabled=False),
+            volumetric=VolumetricSettings(enabled=False),
+            fxaa_enabled=False,
+            geaa_quality="off",
+        )
+        renderer = FirstPartyRenderer(gfx, ecs, settings)
+        try:
+            mesh = renderer.create_box_mesh()
+            ground_mat = RendererMaterial(
+                "ground",
+                shading_model=ShadingModel.STANDARD_PBR,
+                alpha_mode=AlphaMode.OPAQUE,
+                base_color=(0.4, 0.6, 0.4, 1.0),
+            )
+
+            def add_box(position, half, material):
+                entity = ecs.create_entity()
+                ecs.add_transform(entity)
+                ecs.set_trs(
+                    entity, position, (0.0, 0.0, 0.0, 1.0), half
+                )
+                renderer.register_entity(entity, mesh, material, cast_shadow=True)
+
+            add_box((0.0, -0.5, 0.0), (10.0, 0.5, 10.0), ground_mat)
+            if with_occluder:
+                occluder_mat = RendererMaterial(
+                    "occluder",
+                    shading_model=ShadingModel.STANDARD_PBR,
+                    alpha_mode=AlphaMode.OPAQUE,
+                    base_color=(0.8, 0.3, 0.2, 1.0),
+                )
+                add_box((0.0, 1.0, 0.0), (1.0, 1.0, 1.0), occluder_mat)
+            renderer.register_scene_light(RenderLight(
+                kind="directional",
+                direction=(0.0, -1.0, 0.0),
+                color=(1.0, 1.0, 1.0),
+                intensity=3.0,
+            ))
+            renderer.initialize()
+            renderer.presentation.present = lambda *a, **k: None
+            camera = engine.PerspectiveCamera(
+                position=np.asarray((0.0, 4.0, 7.0), dtype=np.float32),
+                target=np.asarray((0.0, 0.0, 0.0), dtype=np.float32),
+                aspect=1.0,
+                near=0.1,
+                far=100.0,
+            )
+            renderer.extract_scene()
+            view = renderer.create_view(camera)
+            renderer.render_frame(view)
+
+            target = renderer.ssrt_gpu.resources().ambient_visibility
+            entry = gfx.device._render_targets.get(target.index, target.generation)
+            fbo, color, _depth = entry
+            w, h = color.size
+            gfx.device._use_framebuffer(fbo)
+            raw = fbo.read(viewport=(0, 0, w, h), components=1, dtype="f4")
+            gfx.device._use_framebuffer(gfx.device._ctx.screen)
+            return np.frombuffer(raw, dtype=np.float32).reshape(h, w)[::-1].copy()
+        finally:
+            renderer.shutdown()
+    finally:
+        app.shutdown()
+
+
+def test_ao_open_surface_does_not_self_occlude():
+    """AO hit tests must compare linear depth so ground rays do not
+    immediately self-intersect and darken a central screen rectangle."""
+    visibility = _render_ao_visibility(with_occluder=False)
+    assert float(visibility.min()) > 0.99, (
+        "Open flat surface self-occluded: "
+        "min visibility {}".format(float(visibility.min()))
+    )
+    # Genuine occlusion must still register when an occluder is present.
+    occluded = _render_ao_visibility(with_occluder=True)
+    assert float(occluded.min()) < 0.9, (
+        "AO did not detect a real occluder: "
+        "min visibility {}".format(float(occluded.min()))
+    )
+
+
+def test_gi_default_sample_count_is_eight():
+    """Diffuse GI traces 8 hemisphere rays by default."""
+    assert GISettings().sample_count == 8
+
+
+def test_ssrt_hemisphere_sampling_is_two_dimensional():
+    """Hemisphere samples use two independent low-discrepancy increments.
+
+    Using 0.618 and 1.618 together is degenerate: fract(i * 1.618) equals
+    fract(i * 0.618), collapsing every sample onto a 1-D spiral. That produced
+    a fixed dotted/dashed pattern over the screen.
+    """
+    from pymordial_renderer.ssrt_shaders import SSRT_DIFFUSE
+
+    assert "0.7548776662466927" in SSRT_DIFFUSE
+    assert "0.5698402909980532" in SSRT_DIFFUSE
+    assert "1.618033988749895" not in SSRT_DIFFUSE
+
+
+def test_ssrt_combined_diffuse_pass_uses_mrt():
+    """GI and AO share one diffuse ray set via a combined MRT pass."""
+    import inspect
+    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
+    from pymordial_renderer.renderer import FirstPartyRenderer
+
+    passes_src = inspect.getsource(SSRTGpuPasses)
+    assert "render_diffuse_combined_pass" in passes_src
+    assert "extra_targets" in passes_src
+    assert "u_GIEnabled" in passes_src
+    assert "u_AOEnabled" in passes_src
+    assert "layout(location=1)" in passes_src
+
+    # The production render path calls the combined pass instead of tracing
+    # the same diffuse rays twice in separate GI and visibility passes.
+    render_src = inspect.getsource(FirstPartyRenderer.render_ssrt)
+    assert "render_diffuse_combined_pass" in render_src
+
+
+def _render_ssrt_gi_ao() -> tuple[np.ndarray, np.ndarray]:
+    """Render a simple occluder scene with GI+AO enabled; return (GI, vis)."""
+    import engine
+    import pymordial
+    from pymordial_renderer import RenderLight, VolumetricSettings
+
+    app = engine.Application(engine.AppConfig(name="ssrt-combined", headless=True))
+    try:
+        gfx = app.start_graphics(width=128, height=128, headless=True)
+        ecs = engine.World()
+        settings = RendererSettings(
+            ssrt=SSRTSettings(enabled=True, quality="low", max_steps=32),
+            gi=GISettings(enabled=True, sample_count=8),
+            ao=AOSettings(enabled=True, radius=1.0, strength=1.0, sample_count=4),
+            ssr=SSRSettings(enabled=False),
+            refraction=RefractionSettings(enabled=False),
+            volumetric=VolumetricSettings(enabled=False),
+            fxaa_enabled=False,
+            geaa_quality="off",
+        )
+        renderer = FirstPartyRenderer(gfx, ecs, settings)
+        try:
+            mesh = renderer.create_box_mesh()
+            ground_mat = RendererMaterial(
+                "ground",
+                shading_model=ShadingModel.STANDARD_PBR,
+                alpha_mode=AlphaMode.OPAQUE,
+                base_color=(0.4, 0.6, 0.4, 1.0),
+            )
+            occluder_mat = RendererMaterial(
+                "occluder",
+                shading_model=ShadingModel.STANDARD_PBR,
+                alpha_mode=AlphaMode.OPAQUE,
+                base_color=(0.8, 0.3, 0.2, 1.0),
+            )
+
+            def add_box(position, half, material):
+                entity = ecs.create_entity()
+                ecs.add_transform(entity)
+                ecs.set_trs(entity, position, (0.0, 0.0, 0.0, 1.0), half)
+                renderer.register_entity(entity, mesh, material, cast_shadow=True)
+
+            add_box((0.0, -0.5, 0.0), (10.0, 0.5, 10.0), ground_mat)
+            add_box((0.0, 1.0, 0.0), (1.0, 1.0, 1.0), occluder_mat)
+            renderer.register_scene_light(RenderLight(
+                kind="directional",
+                direction=(0.0, -1.0, 0.0),
+                color=(1.0, 1.0, 1.0),
+                intensity=3.0,
+            ))
+            renderer.initialize()
+            renderer.presentation.present = lambda *a, **k: None
+            camera = engine.PerspectiveCamera(
+                position=np.asarray((0.0, 4.0, 7.0), dtype=np.float32),
+                target=np.asarray((0.0, 0.0, 0.0), dtype=np.float32),
+                aspect=1.0,
+                near=0.1,
+                far=100.0,
+            )
+            renderer.extract_scene()
+            view = renderer.create_view(camera)
+            renderer.render_frame(view)
+
+            res = renderer.ssrt_gpu.resources()
+
+            def read(target, components):
+                entry = gfx.device._render_targets.get(target.index, target.generation)
+                fbo, color, _depth = entry
+                w, h = color.size
+                gfx.device._use_framebuffer(fbo)
+                raw = fbo.read(viewport=(0, 0, w, h), components=components, dtype="f4")
+                gfx.device._use_framebuffer(gfx.device._ctx.screen)
+                shape = (h, w) if components == 1 else (h, w, components)
+                return np.frombuffer(raw, dtype=np.float32).reshape(shape)[::-1].copy()
+
+            gi = read(res.indirect_diffuse, 4)
+            vis = read(res.ambient_visibility, 1)
+            return gi, vis
+        finally:
+            renderer.shutdown()
+    finally:
+        app.shutdown()
+
+
+def test_combined_diffuse_pass_populates_gi_and_ao():
+    """A single combined pass must produce both GI confidence and AO."""
+    gi, vis = _render_ssrt_gi_ao()
+    assert float(gi[..., 3].max()) > 0.15, "GI confidence missing"
+    assert float(vis.min()) < 0.9, "AO occlusion missing"
+
+
+def test_ssrt_hiz_reject_uses_linear_depth():
+    """The Hi-Z conservative reject must compare linear view-space depth, not
+    window depth. Window depth is non-linear, so a fixed window-space epsilon
+    spans many world units at typical near/far ranges and the hierarchy would
+    almost never skip (degrading to a naive max-step march)."""
+    from pymordial_renderer.ssrt_shaders import SSRT_TRAVERSAL
+
+    assert "mip_linear" in SSRT_TRAVERSAL
+    assert "ray_linear < mip_linear - hit_thickness" in SSRT_TRAVERSAL
+    # The old window-space reject with a fixed epsilon must be gone.
+    assert "ray_depth < mip_depth - 0.001" not in SSRT_TRAVERSAL

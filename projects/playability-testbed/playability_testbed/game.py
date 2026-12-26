@@ -35,6 +35,7 @@ from pymordial_renderer import (
     Visibility,
     GEAAConfig,
     GEAAQuality,
+    DebugView,
 )
 
 from .levels import LevelLayout, build_level_a, build_level_b
@@ -169,6 +170,25 @@ def make_actions() -> ActionSet:
         ):
             gameplay.bind(name, ActionValueType.DIGITAL, ActionBinding.key_binding(key))
 
+    # SSRT debug view number keys (0-9), page toggle (TAB), Hi-Z mip cycling ([ / ]).
+    # These are always available (not dev-tool gated) for SSRT debugging.
+    for name, key in (
+        ("debug_view_0", pymordial.Key.KEY_0),
+        ("debug_view_1", pymordial.Key.KEY_1),
+        ("debug_view_2", pymordial.Key.KEY_2),
+        ("debug_view_3", pymordial.Key.KEY_3),
+        ("debug_view_4", pymordial.Key.KEY_4),
+        ("debug_view_5", pymordial.Key.KEY_5),
+        ("debug_view_6", pymordial.Key.KEY_6),
+        ("debug_view_7", pymordial.Key.KEY_7),
+        ("debug_view_8", pymordial.Key.KEY_8),
+        ("debug_view_9", pymordial.Key.KEY_9),
+        ("debug_page_toggle", pymordial.Key.TAB),
+        ("debug_hiz_mip_prev", pymordial.Key.LEFTBRACKET),
+        ("debug_hiz_mip_next", pymordial.Key.RIGHTBRACKET),
+    ):
+        gameplay.bind(name, ActionValueType.DIGITAL, ActionBinding.key_binding(key))
+
     return ActionSet([gameplay])
 
 
@@ -221,6 +241,9 @@ class PlayabilityTestbed:
         self._validation_entities = []
         self._validation_bodies = []
         self.dev_module = None
+        # SSRT debug view state: page 1 or 2, active view index (0-9) per page.
+        self._ssrt_debug_page = 1
+        self._ssrt_debug_view_index = 0
 
     def start(self) -> None:
         self.app.start_input()
@@ -291,6 +314,13 @@ class PlayabilityTestbed:
         self._install_shadow_validation_scene()
         self.state.level_status = "active"
         self._update_window_title()
+        gpu = self.gfx.device.gpu_info()
+        if gpu:
+            print(
+                "[Testbed] GPU: "
+                f"{gpu.get('device', 'unknown')} | vendor: {gpu.get('vendor', 'unknown')}"
+                f" | version: {gpu.get('version', 'unknown')}"
+            )
         if DEV_TOOLS_ENABLED:
             print("[Testbed] Dev tools enabled (F1=Overlay, F2=Graphics, F3=Modules)")
         else:
@@ -602,6 +632,10 @@ class PlayabilityTestbed:
             f"PyMordial Playability Testbed | Level {self.state.active_level_name.upper()} "
             f"| Scheme {scheme} | Checkpoint {self.state.checkpoint_name}"
         )
+        if self.renderer is not None:
+            dv = self.renderer.settings.presentation.debug_view
+            if dv != DebugView.NONE:
+                title += f" | SSRT Debug: p{self._ssrt_debug_page} v{self._ssrt_debug_view_index} ({dv.value})"
         self.app.input.set_window_title(title)
 
     def _overlay_context(self) -> dict[str, object]:
@@ -614,7 +648,60 @@ class PlayabilityTestbed:
                 "checkpoint": self.state.checkpoint_name,
                 "async": self.state.async_status,
             },
+            "ssrt_debug": {
+                "page": self._ssrt_debug_page,
+                "view_index": self._ssrt_debug_view_index,
+                "view": self._ssrt_debug_view_name(),
+            },
         }
+
+    def _ssrt_debug_view_name(self) -> str:
+        """Human-readable name for the currently selected SSRT debug view."""
+        page = self._ssrt_debug_page
+        idx = self._ssrt_debug_view_index
+        if page == 1:
+            names = [
+                "final scene", "AO visibility", "AO occlusion", "GI indirect radiance",
+                "GI hit confidence", "SSR reflection radiance", "SSR hit confidence",
+                "refraction radiance", "opaque HDR", "net SSRT contribution",
+            ]
+        else:
+            names = [
+                "final scene", "direct radiance snapshot", "SSRT occluder depth",
+                "Hi-Z mip 0", "Hi-Z mip active", "world normals", "material",
+                "depth delta", "combined confidence", "traversal diagnostics",
+            ]
+        return names[idx] if 0 <= idx < len(names) else "unknown"
+
+    def _ssrt_debug_view_for_index(self, page: int, idx: int) -> DebugView:
+        """Map page + key index to a DebugView enum value."""
+        if page == 1:
+            mapping = [
+                DebugView.NONE,
+                DebugView.AO_VISIBILITY,
+                DebugView.AO_OCCLUSION,
+                DebugView.GI_INDIRECT_RADIANCE,
+                DebugView.GI_HIT_CONFIDENCE,
+                DebugView.SSR_REFLECTION_RADIANCE,
+                DebugView.SSR_HIT_CONFIDENCE,
+                DebugView.REFRACTION_RADIANCE,
+                DebugView.OPAQUE_HDR,
+                DebugView.NET_SSRT_CONTRIBUTION,
+            ]
+        else:
+            mapping = [
+                DebugView.NONE,
+                DebugView.DIRECT_RADIANCE_SNAPSHOT,
+                DebugView.SSRT_OCCLUDER_DEPTH,
+                DebugView.HI_Z_MIP_0,
+                DebugView.HI_Z_MIP_ACTIVE,
+                DebugView.WORLD_NORMALS,
+                DebugView.MATERIAL,
+                DebugView.DEPTH_DELTA,
+                DebugView.COMBINED_CONFIDENCE,
+                DebugView.TRAVERSAL_DIAGNOSTICS,
+            ]
+        return mapping[idx] if 0 <= idx < len(mapping) else DebugView.NONE
 
     def _process_diagnostics(self) -> None:
         if self.actions.pressed("reset"):
@@ -675,6 +762,35 @@ class PlayabilityTestbed:
             ):
                 opened = self.dev_module.toggle_module_panel()
                 print(f"[Testbed] Module panel [F3]: {'open' if opened else 'closed'}")
+
+        # SSRT debug view number keys (0-9) select a view on the active page.
+        # TAB toggles between page 1 and page 2. [ and ] cycle the active Hi-Z mip.
+        if self.renderer is not None:
+            for i in range(10):
+                if self.actions.pressed(f"debug_view_{i}"):
+                    self._ssrt_debug_view_index = i
+                    view = self._ssrt_debug_view_for_index(self._ssrt_debug_page, i)
+                    self.renderer.settings.presentation.debug_view = view
+                    print(
+                        f"[Testbed] SSRT debug page {self._ssrt_debug_page} view {i}: "
+                        f"{self._ssrt_debug_view_name()} ({view.value})"
+                    )
+                    break
+            if self.actions.pressed("debug_page_toggle"):
+                self._ssrt_debug_page = 2 if self._ssrt_debug_page == 1 else 1
+                self._ssrt_debug_view_index = 0
+                view = self._ssrt_debug_view_for_index(self._ssrt_debug_page, 0)
+                self.renderer.settings.presentation.debug_view = view
+                print(
+                    f"[Testbed] SSRT debug page {self._ssrt_debug_page} view 0: "
+                    f"{self._ssrt_debug_view_name()} ({view.value})"
+                )
+            if self.actions.pressed("debug_hiz_mip_prev"):
+                mip = self.renderer.debug_hiz_mip_cycle(-1)
+                print(f"[Testbed] Hi-Z mip: {mip} / {self.renderer.debug_hiz_mip_count() - 1}")
+            if self.actions.pressed("debug_hiz_mip_next"):
+                mip = self.renderer.debug_hiz_mip_cycle(+1)
+                print(f"[Testbed] Hi-Z mip: {mip} / {self.renderer.debug_hiz_mip_count() - 1}")
 
         scheme = self.actions.active_control_scheme.value
         if scheme != self.last_scheme:

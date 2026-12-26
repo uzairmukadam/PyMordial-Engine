@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import time
-from typing import Optional, Protocol
+from typing import Optional, Protocol, Sequence
 
 from engine.graphics.handles import (
     BufferHandle,
@@ -474,6 +474,14 @@ class GraphicsDevice:
         """Return read-only backend capabilities."""
         raise NotImplementedError
 
+    def gpu_info(self) -> dict[str, str]:
+        """Return backend GPU identification info where available.
+
+        Keys are descriptive strings such as ``vendor``, ``device`` and
+        ``version``. Backends that cannot query this return an empty dict.
+        """
+        return {}
+
     def begin_frame(self) -> None:
         """Begin a frame (backend may prepare frame state)."""
         raise NotImplementedError
@@ -627,7 +635,15 @@ class GraphicsDevice:
         self,
         render_target: Optional[RenderTargetHandle] = None,
         clear: bool = True,
+        extra_targets: Optional[Sequence[RenderTargetHandle]] = None,
     ) -> None:
+        """Begin rendering to ``render_target`` (or the screen when None).
+
+        ``extra_targets`` optionally attaches additional colour targets for
+        multiple render targets (MRT): the shader writes location 0 to
+        ``render_target`` and locations 1..N to the extra targets in order.
+        Backends that cannot support MRT may raise.
+        """
         raise NotImplementedError
 
     def end_pass(self) -> None:

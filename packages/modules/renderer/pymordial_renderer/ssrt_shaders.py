@@ -32,8 +32,10 @@ SSRT_COMMON = r"""
 // min-depth reduction at half resolution.
 uniform sampler2D u_HiZ[16];
 
-// Depth convention: linear 0..1 in [near, far] mapped to NDC [-1, 1].
-// Reconstruct view-space position from depth + UV + inverse projection.
+// Depth convention: window-space depth from the depth buffer (0..1). For a
+// perspective projection it is non-linear, so reconstruct view-space position
+// with the inverse projection and convert to linear view depth before applying
+// world-space tolerances.
 vec3 ssrt_depth_to_view(vec2 uv, float depth, mat4 inv_projection) {
     vec4 ndc = vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
     vec4 view = inv_projection * ndc;
@@ -69,6 +71,25 @@ float ssrt_world_depth(vec3 world_pos, mat4 view_projection) {
     return clamp((clip.z / clip.w) * 0.5 + 0.5, 0.0, 1.0);
 }
 
+// Convert a window-space depth value (as stored in the depth buffer) to
+// positive linear view-space distance from the camera. Projected depth is
+// non-linear, so hit tolerances such as hit_thickness must be compared in
+// linear space; otherwise near/far compression makes the tolerance span many
+// world units and rays immediately self-intersect the surface they start on.
+float ssrt_linear_depth(float depth, mat4 inv_projection) {
+    vec4 view = inv_projection * vec4(0.0, 0.0, depth * 2.0 - 1.0, 1.0);
+    if (abs(view.w) > 1e-6) {
+        view = view / view.w;
+    }
+    return -view.z;
+}
+
+// Linear view-space depth (positive distance along the camera forward axis)
+// of a world-space point.
+float ssrt_world_linear_depth(vec3 world_pos, mat4 view_projection, mat4 inv_projection) {
+    return ssrt_linear_depth(ssrt_world_depth(world_pos, view_projection), inv_projection);
+}
+
 // Sample conservative depth from the selected Hi-Z mip texture.
 // Each mip is a separate base-level texture, so UV is already normalized to
 // the mip and textureLod is used with level 0 on the selected array element.
@@ -82,11 +103,18 @@ float ssrt_hiz_sample(vec2 uv, int level, int mip_count) {
 vec2 ssrt_jitter(vec2 uv, vec2 inv_screen_size, float strength) {
     vec2 pixel = uv / inv_screen_size; // pixel coords
     float i = dot(pixel, vec2(127.0, 311.0));
-    float phi = i * 0.618033988749895;
     float u = fract(i * 0.618033988749895);
     float v = fract(i * 1.618033988749895);
     vec2 jitter = vec2(u - 0.5, v - 0.5);
     return jitter * strength * inv_screen_size;
+}
+
+// Deterministic per-pixel hash in [0, 1) used to rotate the sampling pattern
+// per pixel so neighboring pixels do not share identical ray directions.
+float ssrt_hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
 }
 
 // Confidence from hit factors.
@@ -193,6 +221,7 @@ SSRTHit ssrt_trace(
         }
 
         float ray_depth = clamp((clip.z / clip.w) * 0.5 + 0.5, 0.0, 1.0);
+        float ray_linear = ssrt_linear_depth(ray_depth, inv_projection);
 
         // Select hierarchy level based on distance (coarser farther away),
         // adjusted by the configured mip bias.
@@ -205,7 +234,15 @@ SSRTHit ssrt_trace(
 
         // Conservative reject: ray depth in front of the cell's nearest
         // surface means the cell is empty and can be skipped.
-        if (ray_depth < mip_depth - 0.001) {
+        //
+        // The comparison must be done in linear view-space depth, not window
+        // depth. Window depth is non-linear: with a typical near/far range
+        // (e.g. 0.1 / 1000) a fixed window-space epsilon (0.001) spans tens of
+        // world units, so the hierarchy would almost never skip and the trace
+        // would degrade into a naive max-step march. Convert the Hi-Z minimum
+        // to linear space and use a small world-space epsilon instead.
+        float mip_linear = ssrt_linear_depth(mip_depth, inv_projection);
+        if (ray_linear < mip_linear - hit_thickness) {
             hit.hierarchy_skips++;
             float advance = base_step * pow(2.0, float(level));
             prev_pos = pos;
@@ -226,10 +263,13 @@ SSRTHit ssrt_trace(
             continue; // background cell -> keep marching
         }
 
-        float prev_ray_depth = ssrt_world_depth(prev_pos, view_projection);
+        float scene_linear = ssrt_linear_depth(full_depth, inv_projection);
+        float prev_ray_linear = ssrt_world_linear_depth(
+            prev_pos, view_projection, inv_projection
+        );
         if (travel > min_self_dist &&
-            ray_depth >= full_depth - hit_thickness &&
-            prev_ray_depth <= full_depth + hit_thickness) {
+            ray_linear >= scene_linear - hit_thickness &&
+            prev_ray_linear <= scene_linear + hit_thickness) {
             // Candidate crossing — bounded binary refinement between the
             // previous and current ray positions.
             vec3 lo_pos = prev_pos;
@@ -249,8 +289,11 @@ SSRTHit ssrt_trace(
                 if (mid_scene_depth <= 0.0 || mid_scene_depth >= 1.0) {
                     break;
                 }
-                float mid_ray_depth = ssrt_world_depth(mid_pos, view_projection);
-                if (mid_ray_depth >= mid_scene_depth) {
+                float mid_ray_linear = ssrt_world_linear_depth(
+                    mid_pos, view_projection, inv_projection
+                );
+                float mid_scene_linear = ssrt_linear_depth(mid_scene_depth, inv_projection);
+                if (mid_ray_linear >= mid_scene_linear) {
                     hi_pos = mid_pos;
                     best_uv = mid_uv;
                     best_depth = mid_scene_depth;
@@ -274,11 +317,21 @@ SSRTHit ssrt_trace(
                 min(best_uv.x, 1.0 - best_uv.x),
                 min(best_uv.y, 1.0 - best_uv.y)
             );
+            // Depth tolerance reflects both the configured surface thickness
+            // and the binary refinement resolution (in linear world units).
+            float depth_tolerance = max(
+                hit_thickness,
+                base_step / max(pow(2.0, float(refinement_steps)), 1.0)
+            );
+            float hit_depth_diff = abs(
+                ssrt_world_linear_depth(best_pos, view_projection, inv_projection) -
+                ssrt_linear_depth(best_depth, inv_projection)
+            );
             hit.confidence = ssrt_confidence(
                 hit.distance,
                 max_distance,
-                abs(ssrt_world_depth(best_pos, view_projection) - best_depth),
-                hit_thickness,
+                hit_depth_diff,
+                depth_tolerance,
                 edge_dist,
                 0.5,
                 dot(-dir, n)
@@ -304,10 +357,16 @@ SSRT_DIFFUSE = r"""
 // Include SSRT_COMMON and SSRT_TRAVERSAL before this block.
 
 // Cosine-weighted hemisphere sample oriented around normal.
-vec3 ssrt_hemisphere_sample(int index, int total, vec3 normal) {
-    float phi = float(index) * 0.618033988749895;
-    float u = fract(float(index) * 0.618033988749895);
-    float v = fract(float(index) * 1.618033988749895);
+// `phase` rotates the sample sequence per pixel so neighboring pixels do not
+// share the same ray directions (reduces banding with a small ray budget).
+//
+// Uses the R2 low-discrepancy sequence (two independent irrational
+// increments). Using 1.618 with 0.618 as the two coordinates would collapse
+// the samples onto a 1-D spiral because fract(i * 1.618) == fract(i * 0.618),
+// producing a visible fixed dotted/dashed pattern across the screen.
+vec3 ssrt_hemisphere_sample(int index, int total, vec3 normal, float phase) {
+    float u = fract(0.5 + float(index) * 0.7548776662466927 + phase);
+    float v = fract(0.5 + float(index) * 0.5698402909980532 + phase * 0.7548776662466927);
     float r = sqrt(u);
     float theta = 2.0 * 3.141592653589793 * v;
     float x = r * cos(theta);
@@ -355,7 +414,8 @@ SSRTDiffuseResult ssrt_diffuse_transport(
     sampler2D normal_tex,
     int hiz_mip_count,
     sampler2D radiance_tex,
-    float indirect_multiplier
+    float indirect_multiplier,
+    float visibility_distance
 ) {
     SSRTDiffuseResult result;
     result.radiance = vec3(0.0);
@@ -370,8 +430,13 @@ SSRTDiffuseResult ssrt_diffuse_transport(
     float total_conf = 0.0;
     int hits = 0;
 
+    // Per-pixel rotation of the hemisphere sample pattern (hash of the pixel
+    // coordinate) so adjacent pixels use different directions.
+    vec2 pixel = uv / inv_screen_size;
+    float phase = ssrt_hash12(pixel);
+
     for (int i = 0; i < sample_count; i++) {
-        vec3 sample_dir = ssrt_hemisphere_sample(i, sample_count, n);
+        vec3 sample_dir = ssrt_hemisphere_sample(i, sample_count, n, phase);
 
         SSRTHit hit = ssrt_trace(
             uv, depth, origin_position, sample_dir,
@@ -392,8 +457,9 @@ SSRTDiffuseResult ssrt_diffuse_transport(
             result.radiance += incoming * weight;
             total_radiance_w += weight;
 
-            // Visibility for AO: closer hits = more occlusion.
-            float vis = 1.0 - clamp(hit.distance / max_distance, 0.0, 1.0);
+            // Visibility for AO: closer hits = more occlusion. Uses the AO
+            // radius so GI and AO can share the same traced rays.
+            float vis = 1.0 - clamp(hit.distance / max(visibility_distance, 1e-4), 0.0, 1.0);
             occlusion_num += vis * hit.confidence;
             total_conf += hit.confidence;
             hits++;

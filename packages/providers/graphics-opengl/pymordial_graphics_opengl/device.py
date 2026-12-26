@@ -6,7 +6,7 @@ GraphicsDevice and opaque handles only.
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, Sequence
 
 import moderngl
 import numpy as np
@@ -234,6 +234,7 @@ class OpenGLBackend(GraphicsDevice):
         "_overlay_state_stack",
         "_pass_stack",
         "_subset_vao_cache",
+        "_mrt_fbos",
     )
 
     def __init__(
@@ -305,12 +306,27 @@ class OpenGLBackend(GraphicsDevice):
         # vertex attributes (e.g. the position-only shadow shader). Keyed by
         # (program, mesh) so each is built once per mesh lifetime.
         self._subset_vao_cache: dict[tuple, object] = {}
+        # Cached framebuffers for multiple-render-target passes, keyed by the
+        # render target handles they reference. Released on destroy/resize.
+        self._mrt_fbos: dict[tuple, object] = {}
 
         self._apply_default_state()
 
     # ------------------------------------------------------------------ lifecycle
     def capabilities(self) -> GraphicsCapabilities:
         return self._capabilities
+
+    def gpu_info(self) -> dict[str, str]:
+        """Report the active OpenGL renderer/vendor (GPU identification)."""
+        info = getattr(self._ctx, "info", None) or {}
+        result: dict[str, str] = {}
+        if "GL_VENDOR" in info:
+            result["vendor"] = str(info["GL_VENDOR"])
+        if "GL_RENDERER" in info:
+            result["device"] = str(info["GL_RENDERER"])
+        if "GL_VERSION" in info:
+            result["version"] = str(info["GL_VERSION"])
+        return result
 
     def begin_frame(self) -> None:
         self._ctx.enable(moderngl.DEPTH_TEST)
@@ -360,6 +376,7 @@ class OpenGLBackend(GraphicsDevice):
         self._depth_write = write
 
     def shutdown(self) -> None:
+        self._release_mrt_framebuffers()
         self._buffers.clear()
         self._textures.clear()
         self._samplers.clear()
@@ -553,6 +570,7 @@ class OpenGLBackend(GraphicsDevice):
         width: int,
         height: int,
     ) -> None:
+        self._release_mrt_framebuffers()
         entry = self._render_targets.get(handle.index, handle.generation)
         if entry is None:
             raise GraphicsDeviceError(f"Invalid or stale render target handle: {handle}")
@@ -586,6 +604,7 @@ class OpenGLBackend(GraphicsDevice):
         self._render_targets._objects[handle.index] = (fbo, color, depth)
 
     def destroy_render_target(self, handle: RenderTargetHandle) -> None:
+        self._release_mrt_framebuffers()
         if handle.color_texture is not None:
             self._textures.destroy_at(handle.color_texture.index)
         if handle.depth_texture is not None:
@@ -735,6 +754,35 @@ class OpenGLBackend(GraphicsDevice):
         # ``program`` state (assigning to it shadows Context.program()).
         if self._current_program is not program:
             self._current_program = program
+
+    def _mrt_framebuffer(self, main_handle, extra_handles):
+        """Create or reuse a framebuffer with multiple colour attachments."""
+        key = (
+            (main_handle.index, main_handle.generation),
+            tuple((h.index, h.generation) for h in extra_handles),
+        )
+        cached = self._mrt_fbos.get(key)
+        if cached is not None:
+            return cached
+        colors = []
+        for handle in (main_handle, *extra_handles):
+            entry = self._render_targets.get(handle.index, handle.generation)
+            if entry is None:
+                raise GraphicsDeviceError(
+                    f"Invalid or stale render target handle: {handle}"
+                )
+            colors.append(entry[1])
+        fbo = self._ctx.framebuffer(color_attachments=colors)
+        self._mrt_fbos[key] = fbo
+        return fbo
+
+    def _release_mrt_framebuffers(self) -> None:
+        for fbo in self._mrt_fbos.values():
+            try:
+                fbo.release()
+            except Exception:
+                pass
+        self._mrt_fbos.clear()
 
     def _use_framebuffer(self, fbo) -> None:
         previous = self._current_framebuffer
@@ -933,6 +981,7 @@ class OpenGLBackend(GraphicsDevice):
         self,
         render_target: Optional[RenderTargetHandle] = None,
         clear: bool = True,
+        extra_targets: Optional[Sequence[RenderTargetHandle]] = None,
     ) -> None:
         fbo = None
         target_w = self._width
@@ -947,6 +996,8 @@ class OpenGLBackend(GraphicsDevice):
             color = entry[1]
             target_w = int(color.size[0])
             target_h = int(color.size[1])
+            if extra_targets:
+                fbo = self._mrt_framebuffer(render_target, extra_targets)
         # Save state so end_pass() can restore it (viewport, depth, blend,
         # scissor) without leaking into the next pass or an overlay pass.
         self._pass_stack.append(

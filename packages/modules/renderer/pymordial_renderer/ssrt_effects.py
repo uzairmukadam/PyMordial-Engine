@@ -140,10 +140,12 @@ class SSRTGI:
 
     def _hemisphere_sample(self, index: int, total: int, normal: np.ndarray) -> np.ndarray:
         """Cosine-weighted hemisphere sample oriented around the normal."""
-        # Golden ratio spiral for stable, bounded distribution.
-        phi = index * 0.618033988749895
-        u = (index * 0.618033988749895) % 1.0
-        v = (index * 1.618033988749895) % 1.0
+        # R2 low-discrepancy sequence (two independent irrational increments).
+        # Using 1.618 with 0.618 would collapse the samples onto a 1-D spiral
+        # because fract(i * 1.618) == fract(i * 0.618), producing a fixed
+        # dotted/dashed sampling pattern.
+        u = (0.5 + index * 0.7548776662466927) % 1.0
+        v = (0.5 + index * 0.5698402909980532) % 1.0
 
         # Cosine-weighted hemisphere in local space.
         r = math.sqrt(u)
