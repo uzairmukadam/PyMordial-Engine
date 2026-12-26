@@ -44,16 +44,27 @@ Gamepad: left stick moves, right stick orbits, South jumps.
 
 Window title reports the active level, control scheme and checkpoint.
 
-## Level A
+## Level A — Test Hub
 
-- Large green flat ground
-- Red head-on wall and orange corner
-- Blue shallow and medium ramps
-- Gold raised platform
-- Green separated gap geometry
-- Yellow narrow walkway
-- Magenta camera-obstruction pillar
-- `start` and `checkpoint_01` spawns
+A single arena with feature zones arranged around the playability area:
+
+- **Movement (south)**: flat ground, shallow/medium ramps, raised platform, gaps,
+  narrow walkway, stairs, head-on wall, `start` and `checkpoint_01` spawns.
+- **Camera (south-east)**: pillars and corners for obstruction / orbit tests.
+- **Shadow (east)**: casters at near/mid/far distances, an elevated caster and a
+  receiver wall for cascade / PCSS inspection.
+- **SSRT (north)**: metallic reflective floor strip, rectangular glass panel and
+  glass sphere with coloured geometry behind them (refraction), warm/cool
+  emissive blocks (GI light) and neutral bounce receivers.
+- **Materials (west)**: metallic x roughness cube grid, emissive, unlit, glass
+  cube and a POM test plane.
+- **Volumetric (north-east)**: fog box + pillars.
+- **Particle (north-west)**: emitter on a pedestal.
+- **Physics (south-west)**: dynamic crates and a ramp.
+
+SSRT debug views: number keys `0-9` select a view, `TAB` toggles the two pages,
+`[`/`]` cycle the active Hi-Z mip, and `N` toggles the static / random sampling
+noise mode.
 
 ## Level B
 

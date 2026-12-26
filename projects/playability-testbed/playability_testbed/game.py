@@ -36,6 +36,11 @@ from pymordial_renderer import (
     GEAAConfig,
     GEAAQuality,
     DebugView,
+    LocalBoxSource,
+    HeightFogSource,
+    ParticleEmitter,
+    UIRect,
+    UIText,
 )
 
 from .levels import LevelLayout, build_level_a, build_level_b
@@ -99,6 +104,48 @@ def build_box_mesh(gfx):
     from pymordial import CpuMesh, ResourceKey
     from engine.resources.mesh_format import build_cpu_mesh
 
+    cpu_mesh = build_cpu_mesh(
+        positions=np.asarray(positions, dtype=np.float32),
+        normals=np.asarray(normals, dtype=np.float32),
+        uvs=np.asarray(uvs, dtype=np.float32),
+        indices=np.asarray(indices, dtype=np.uint32),
+    )
+    return gfx.create_mesh_from_cpu(cpu_mesh)
+
+
+def build_sphere_mesh(gfx, radius: float = 1.0, rings: int = 16, segments: int = 24):
+    """Build a UV sphere mesh (unit-radius by default unless scaled)."""
+    import math
+
+    import numpy as np
+
+    from engine.resources.mesh_format import build_cpu_mesh
+
+    positions = []
+    normals = []
+    uvs = []
+    indices = []
+    for r in range(rings + 1):
+        v = r / rings
+        theta = v * math.pi
+        sin_t = math.sin(theta)
+        cos_t = math.cos(theta)
+        for s in range(segments + 1):
+            u = s / segments
+            phi = u * 2.0 * math.pi
+            x = sin_t * math.cos(phi)
+            y = cos_t
+            z = sin_t * math.sin(phi)
+            positions.append((x * radius, y * radius, z * radius))
+            normals.append((x, y, z))
+            uvs.append((u, v))
+    stride = segments + 1
+    for r in range(rings):
+        for s in range(segments):
+            a = r * stride + s
+            c = a + stride
+            # CCW outward winding.
+            indices.extend((a, a + 1, c, a + 1, c + 1, c))
     cpu_mesh = build_cpu_mesh(
         positions=np.asarray(positions, dtype=np.float32),
         normals=np.asarray(normals, dtype=np.float32),
@@ -237,6 +284,7 @@ class PlayabilityTestbed:
         self.last_scheme = "KeyboardMouse"
         self.renderer = None
         self.renderer_box_mesh = None
+        self.sphere_mesh = None
         self.hiz = None
         self.visibility = None
         self._validation_entities = []
@@ -291,6 +339,7 @@ class PlayabilityTestbed:
             overlay_context_provider=self._overlay_context,
         )
         self.renderer_box_mesh = self.renderer.create_box_mesh()
+        self.sphere_mesh = build_sphere_mesh(self.gfx)
         self.renderer.register_scene_light(RenderLight(
             kind="directional",
             direction=(0.35, -1.0, 0.25),
@@ -312,7 +361,7 @@ class PlayabilityTestbed:
         self.level_manager.current = self.layout_a.level
         self._install_layout(self.layout_a)
         self._create_player(self.layout_a.level.active_spawn)
-        self._install_shadow_validation_scene()
+        self._install_zone_extras()
         self.state.level_status = "active"
         self._update_window_title()
         gpu = self.gfx.device.gpu_info()
@@ -350,33 +399,63 @@ class PlayabilityTestbed:
                 block.rotation,
                 block.half_size,
             )
-            body = self.app.world.create_body_for_entity(
-                entity,
-                pymordial.BodyDescription(
-                    body_type=pymordial.BodyType.STATIC,
-                    position=block.position,
-                    rotation=block.rotation,
-                ),
-                pymordial.ColliderDescription(
-                    shape=pymordial.ColliderShape.BOX,
-                    dimensions=block.half_size,
-                    density=1.0,
-                    friction=0.8,
-                    restitution=0.0,
-                ),
-            )
+            is_sphere = getattr(block, "shape", "box") == "sphere"
+            if block.collide:
+                body_type = (
+                    pymordial.BodyType.DYNAMIC
+                    if getattr(block, "dynamic", False)
+                    else pymordial.BodyType.STATIC
+                )
+                if is_sphere:
+                    collider_shape = pymordial.ColliderShape.SPHERE
+                    collider_dims = (min(block.half_size),)
+                else:
+                    collider_shape = pymordial.ColliderShape.BOX
+                    collider_dims = block.half_size
+                self.app.world.create_body_for_entity(
+                    entity,
+                    pymordial.BodyDescription(
+                        body_type=body_type,
+                        position=block.position,
+                        rotation=block.rotation,
+                    ),
+                    pymordial.ColliderDescription(
+                        shape=collider_shape,
+                        dimensions=collider_dims,
+                        density=1.0,
+                        friction=0.8,
+                        restitution=0.0,
+                    ),
+                )
             self.level_entities.append((entity, block.tint, block.half_size))
-            metallic = 0.75 if "narrow_walkway" in block.name or "raised_platform" in block.name else 0.05
-            roughness = 0.25 if metallic > 0.5 else 0.72
             material = RendererMaterial(
                 name=f"level_{block.name}",
-                shading_model=ShadingModel.STANDARD_PBR,
+                shading_model=ShadingModel(block.shading_model),
                 alpha_mode=AlphaMode.OPAQUE,
                 base_color=block.tint,
-                metallic=metallic,
-                roughness=roughness,
+                metallic=block.metallic,
+                roughness=block.roughness,
+                emissive=block.emissive,
+                transmission=block.transmission,
+                ior=block.ior,
+                thickness=block.thickness,
+                displacement_mode=block.displacement_mode,
+                height_scale=block.height_scale,
             )
-            self.renderer.register_entity(entity, self.renderer_box_mesh, material, cast_shadow=True)
+            mesh = self.renderer_box_mesh
+            if is_sphere and self.sphere_mesh is not None:
+                mesh = self.sphere_mesh
+            self.renderer.register_entity(
+                entity,
+                mesh,
+                material,
+                cast_shadow=block.cast_shadow,
+                receive_shadow=block.receive_shadow,
+                bounds=(
+                    block.position[0], block.position[1], block.position[2],
+                    block.half_size[0], block.half_size[1], block.half_size[2],
+                ) if is_sphere else None,
+            )
 
     def _install_shadow_validation_scene(self) -> None:
         """S2 extended validation scene (additive; existing layout preserved).
@@ -477,6 +556,171 @@ class PlayabilityTestbed:
                 True,
                 True,
             )
+
+    def _install_ssrt_validation_scene(self) -> None:
+        """SSRT visual test objects (refraction + SSRT-based lighting).
+
+        Placed in front of the Level A start spawn and registered without
+        colliders (so gameplay movement tests are unaffected):
+
+        - A transmissive glass panel with coloured geometry behind it to
+          observe SSRT screen-space refraction (Page 1 view 7 of the SSRT
+          debug views shows the refraction radiance).
+        - Emissive "light source" blocks whose light is spread by SSRT GI
+          (the SSRT-based lighting path that replaces forward+).
+        - Neutral bounce receivers to see the indirect colour bleeding.
+        """
+        if self.renderer is None or self.renderer_box_mesh is None:
+            return
+        ecs = self.app.world.ecs
+
+        def add(
+            name,
+            half,
+            position,
+            color,
+            *,
+            emissive=(0.0, 0.0, 0.0),
+            transmission=0.0,
+            ior=1.5,
+            thickness=0.0,
+            metallic=0.05,
+            roughness=0.72,
+        ):
+            entity = ecs.create_entity()
+            ecs.add_transform(entity)
+            ecs.set_trs(entity, position, (0.0, 0.0, 0.0, 1.0), half)
+            material = RendererMaterial(
+                name=f"ssrt_validation_{name}",
+                shading_model=ShadingModel.STANDARD_PBR,
+                alpha_mode=AlphaMode.OPAQUE,
+                base_color=color,
+                metallic=metallic,
+                roughness=roughness,
+                emissive=emissive,
+                transmission=transmission,
+                ior=ior,
+                thickness=thickness,
+            )
+            self.renderer.register_entity(
+                entity,
+                self.renderer_box_mesh,
+                material,
+                cast_shadow=True,
+                receive_shadow=True,
+            )
+            self._validation_entities.append(entity)
+
+        # Transmissive glass panel + coloured geometry behind it (refraction).
+        add(
+            "glass_panel",
+            (1.6, 1.4, 0.08),
+            (0.0, 1.5, 6.2),
+            (0.85, 0.95, 1.0, 1.0),
+            transmission=0.9,
+            ior=1.5,
+            thickness=0.25,
+            roughness=0.05,
+            metallic=0.0,
+        )
+        add(
+            "behind_glass",
+            (0.8, 0.8, 0.2),
+            (0.0, 1.0, 4.4),
+            (0.95, 0.55, 0.15, 1.0),
+        )
+        add(
+            "behind_glass_stripe",
+            (0.5, 0.5, 0.2),
+            (1.0, 1.4, 4.4),
+            (0.2, 0.8, 0.95, 1.0),
+        )
+
+        # Emissive blocks: SSRT GI light sources (forward+ replacement).
+        add(
+            "emitter_warm",
+            (0.35, 0.5, 0.35),
+            (-3.0, 1.3, 4.0),
+            (1.0, 0.95, 0.9, 1.0),
+            emissive=(4.0, 2.4, 1.2),
+            roughness=0.9,
+        )
+        add(
+            "emitter_cool",
+            (0.35, 0.5, 0.35),
+            (3.0, 1.3, 4.0),
+            (0.9, 0.95, 1.0, 1.0),
+            emissive=(1.2, 2.4, 4.0),
+            roughness=0.9,
+        )
+
+        # Neutral bounce receivers to see indirect colour bleeding.
+        add(
+            "bounce_receiver_left",
+            (1.0, 0.8, 0.2),
+            (-3.0, 1.0, 1.2),
+            (0.85, 0.85, 0.85, 1.0),
+        )
+        add(
+            "bounce_receiver_right",
+            (1.0, 0.8, 0.2),
+            (3.0, 1.0, 1.2),
+            (0.85, 0.85, 0.85, 1.0),
+        )
+
+    def _install_zone_extras(self) -> None:
+        """Register volumetric + particle effects for the hub zones."""
+        if self.renderer is None:
+            return
+        vsys = getattr(self.renderer, "volumetric_system", None)
+        if vsys is not None:
+            try:
+                transform = np.array(
+                    [
+                        [1.0, 0.0, 0.0, 24.0],
+                        [0.0, 1.0, 0.0, 2.5],
+                        [0.0, 0.0, 1.0, -26.0],
+                        [0.0, 0.0, 0.0, 1.0],
+                    ],
+                    dtype=np.float32,
+                )
+                vsys.register_source(
+                    LocalBoxSource(
+                        source_id="hub_fog_box",
+                        size=(14.0, 5.0, 14.0),
+                        density=0.04,
+                        edge_falloff=1.0,
+                        transform=transform,
+                    )
+                )
+                vsys.register_source(
+                    HeightFogSource(
+                        source_id="hub_height_fog",
+                        reference_height=1.0,
+                        falloff=0.5,
+                        base_density=0.008,
+                    )
+                )
+            except Exception as exc:  # pragma: no cover - diagnostics only
+                print(f"[Testbed] Volumetric sources unavailable: {exc}")
+
+        psys = getattr(self.renderer, "particle_system", None)
+        if psys is not None:
+            try:
+                psys.register_emitter(
+                    ParticleEmitter(
+                        emitter_id="hub_dust",
+                        position=(-24.0, 1.2, -26.0),
+                        direction=(0.0, 1.0, 0.0),
+                        spawn_rate=25.0,
+                        lifetime=2.0,
+                        speed=1.2,
+                        size=0.14,
+                        color=(1.0, 0.75, 0.35, 1.0),
+                    )
+                )
+            except Exception as exc:  # pragma: no cover - diagnostics only
+                print(f"[Testbed] Particle emitter unavailable: {exc}")
 
     def _create_player(self, spawn) -> None:
         if spawn is None:
@@ -811,9 +1055,20 @@ class PlayabilityTestbed:
     def _draw(self) -> None:
         if self.renderer is None:
             return
+        self._queue_ui_test()
         self.renderer.extract_scene()
         view = self.renderer.create_view(self.camera)
         self.renderer.render_frame(view)
+
+    def _queue_ui_test(self) -> None:
+        """Queue a small screen-space UI element (exercises UIRenderer)."""
+        ui = getattr(self.renderer, "ui_renderer", None)
+        if ui is None:
+            return
+        ui.add_rect(UIRect(x=12.0, y=12.0, width=210.0, height=30.0,
+                           color=(0.05, 0.05, 0.08, 0.65)))
+        ui.add_text(UIText(x=18.0, y=18.0, text="UI test: PyMordial Test Hub",
+                           font_size=15.0, color=(1.0, 0.95, 0.75, 1.0)))
 
     def _drain_pending_resize(self) -> None:
         """Synchronize metrics and GPU targets on a passive OS window resize.

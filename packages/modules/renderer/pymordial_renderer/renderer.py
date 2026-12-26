@@ -36,7 +36,7 @@ from .graph import RendererGraph
 from .hiz import HiZPyramid
 from .visibility import Visibility
 from .geaa import GEAAConfig, GEAAQuality
-from .surface import SurfaceDataTargets
+from .surface import SurfaceDataTargets, TransmissionTargets
 from .ssrt import SSRTHit, SSRTTraceParams, SSRTTransport
 from .ssrt_effects import SSRTGI, SSRTAmbientOcclusion, SSRTReflections, SSRTRefraction
 from .ssrt_shaders import SSRT_COMMON, SSRT_TRAVERSAL, SSRT_DIFFUSE, SSRT_SPECULAR, SSRT_REFRACTION
@@ -1032,6 +1032,7 @@ class FirstPartyRenderer:
         self._copy_program = None
         self._hiz_copy_program = None
         self._surface_targets = None
+        self._transmission_targets = None
         self._fullscreen_mesh = None
         self._post_program = None
         self._shadow_program = None
@@ -1387,6 +1388,11 @@ void main() {
             self._render_width,
             self._render_height,
         )
+        self._transmission_targets = TransmissionTargets(
+            self.graphics,
+            self._render_width,
+            self._render_height,
+        )
         self._geaa_target = self.graphics.create_render_target(
             self._render_width,
             self._render_height,
@@ -1441,6 +1447,9 @@ void main() {
         if self._surface_targets is not None:
             self._surface_targets.destroy()
             self._surface_targets = None
+        if self._transmission_targets is not None:
+            self._transmission_targets.destroy()
+            self._transmission_targets = None
         if self._height_texture is not None:
             self.graphics.device.destroy_texture(self._height_texture)
         if self._geaa_target is not None:
@@ -1535,6 +1544,9 @@ void main() {
         if self._surface_targets is not None:
             self._surface_targets.destroy()
             self._surface_targets = None
+        if self._transmission_targets is not None:
+            self._transmission_targets.destroy()
+            self._transmission_targets = None
         for target in self._hiz_targets:
             self.graphics.destroy_render_target(target)
         self._hiz_targets = []
@@ -1553,6 +1565,7 @@ void main() {
             render_w, render_h, TextureFormat.RGBA8_UNORM,
         )
         self._surface_targets = SurfaceDataTargets(self.graphics, render_w, render_h)
+        self._transmission_targets = TransmissionTargets(self.graphics, render_w, render_h)
         # Sync the Hi-Z pyramid dimensions/mip counts to the active render
         # dimensions before recreating its mip targets.
         self.hiz.resize(render_w, render_h)
@@ -1682,9 +1695,12 @@ void main() {
         # Phase 3: Refraction (only trace when transmissive geometry is visible).
         has_transmissive = bool(gpu.queue_transmissive.instances)
         if has_transmissive:
+            trans = getattr(self, "_transmission_targets", None)
             gpu.render_refraction_pass(
                 depth_tex, normal_tex, hiz_mips, radiance_tex,
                 inv_proj, inv_view, vp, surface_id_tex, camera_position,
+                trans_depth_tex=trans.depth.depth_texture if trans is not None else None,
+                trans_normal_tex=trans.normal.color_texture if trans is not None else None,
             )
         elif gpu.resources().refraction_radiance is not None:
             gpu._clear_target(gpu.resources().refraction_radiance, (0.0, 0.0, 0.0, 0.0))
@@ -1912,10 +1928,14 @@ void main() {
         # transparent/transmissive/additive so transparent surfaces do not
         # pollute the canonical SSRT occluder depth buffer.
         occluder_instances: list = []
+        transmissive_instances: list = []
         if self.ssrt_gpu is not None:
             for instance in view.visible_instances:
-                if SSRTGpuPasses.classify_instance(instance) in ("opaque", "cutout"):
+                cls = SSRTGpuPasses.classify_instance(instance)
+                if cls in ("opaque", "cutout"):
                     occluder_instances.append(instance)
+                elif cls == "transmissive":
+                    transmissive_instances.append(instance)
         else:
             occluder_instances = list(view.visible_instances)
 
@@ -1952,6 +1972,33 @@ void main() {
                 count = self.graphics.device.mesh_index_count(instance.mesh)
                 if count > 0:
                     self.graphics.device.draw_indexed(instance.mesh, program, count, 1)
+            self.graphics.device.end_pass()
+
+        # Transmissive surfaces get their own G-buffer so refraction can read
+        # the glass front surface (depth/normal) without polluting the opaque
+        # SSRT occluder depth used for GI/AO/SSR tracing.
+        if (
+            transmissive_instances
+            and getattr(self, "_transmission_targets", None) is not None
+        ):
+            tt = self._transmission_targets
+            self.graphics.device.begin_pass(tt.depth, clear=True)
+            for instance in transmissive_instances:
+                self.graphics.device.set_uniform(self._unlit_program, "u_Model", instance.transform)
+                self.graphics.device.set_uniform(self._unlit_program, "u_ViewProjection", vp)
+                self.graphics.device.set_uniform(self._unlit_program, "u_BaseColor", (1.0, 1.0, 1.0, 1.0))
+                self.graphics.device.set_uniform(self._unlit_program, "u_Emissive", (0.0, 0.0, 0.0))
+                count = self.graphics.device.mesh_index_count(instance.mesh)
+                if count > 0:
+                    self.graphics.device.draw_indexed(instance.mesh, self._unlit_program, count, 1)
+            self.graphics.device.end_pass()
+            self.graphics.device.begin_pass(tt.normal, clear=True)
+            for instance in transmissive_instances:
+                self.graphics.device.set_uniform(self._surface_normal_program, "u_Model", instance.transform)
+                self.graphics.device.set_uniform(self._surface_normal_program, "u_ViewProjection", vp)
+                count = self.graphics.device.mesh_index_count(instance.mesh)
+                if count > 0:
+                    self.graphics.device.draw_indexed(instance.mesh, self._surface_normal_program, count, 1)
             self.graphics.device.end_pass()
 
     def extract_scene(self) -> RenderScene:

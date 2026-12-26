@@ -557,6 +557,99 @@ def test_ssrt_frame_offset_uniform_plumbed():
     assert "self.frame_offset" in src
 
 
+def test_refraction_uses_transmission_gbuffer():
+    """Transmissive surfaces have a dedicated G-buffer; refraction reads it."""
+    import inspect
+    from pymordial_renderer.renderer import FirstPartyRenderer
+    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
+
+    passes_src = inspect.getsource(SSRTGpuPasses)
+    assert "u_TransDepth" in passes_src
+    assert "u_TransNormal" in passes_src
+    assert "trans_depth_tex" in passes_src
+    render_src = inspect.getsource(FirstPartyRenderer)
+    assert "_transmission_targets" in render_src
+    assert "TransmissionTargets" in render_src
+
+
+def _render_refraction_scene():
+    """Render a scene with a transmissive box; return refraction target."""
+    import engine
+    import pymordial
+    from pymordial_renderer import RenderLight, VolumetricSettings
+
+    app = engine.Application(engine.AppConfig(name="ssrt-refract", headless=True))
+    try:
+        gfx = app.start_graphics(width=128, height=128, headless=True)
+        ecs = engine.World()
+        settings = RendererSettings(
+            ssrt=SSRTSettings(enabled=True, quality="low", max_steps=32),
+            gi=GISettings(enabled=False),
+            ao=AOSettings(enabled=False),
+            ssr=SSRSettings(enabled=False),
+            refraction=RefractionSettings(enabled=True),
+            volumetric=VolumetricSettings(enabled=False),
+            fxaa_enabled=False,
+            geaa_quality="off",
+        )
+        renderer = FirstPartyRenderer(gfx, ecs, settings)
+        try:
+            mesh = renderer.create_box_mesh()
+            ground_mat = RendererMaterial(
+                "ground", shading_model=ShadingModel.STANDARD_PBR,
+                alpha_mode=AlphaMode.OPAQUE, base_color=(0.4, 0.6, 0.4, 1.0),
+            )
+            glass_mat = RendererMaterial(
+                "glass", shading_model=ShadingModel.STANDARD_PBR,
+                alpha_mode=AlphaMode.OPAQUE, base_color=(0.7, 0.9, 1.0, 1.0),
+                transmission=0.9, ior=1.5, thickness=0.5,
+            )
+
+            def add_box(position, half, material):
+                entity = ecs.create_entity()
+                ecs.add_transform(entity)
+                ecs.set_trs(entity, position, (0.0, 0.0, 0.0, 1.0), half)
+                renderer.register_entity(entity, mesh, material, cast_shadow=True)
+
+            add_box((0.0, -0.5, 0.0), (10.0, 0.5, 10.0), ground_mat)
+            add_box((0.0, 2.0, -5.0), (10.0, 2.0, 0.5), ground_mat)
+            add_box((0.0, 1.0, 0.0), (0.8, 0.8, 0.8), glass_mat)
+            renderer.register_scene_light(RenderLight(
+                kind="directional", direction=(0.35, -1.0, 0.25),
+                color=(1.0, 1.0, 1.0), intensity=3.0,
+            ))
+            renderer.initialize()
+            renderer.presentation.present = lambda *a, **k: None
+            camera = engine.PerspectiveCamera(
+                position=np.asarray((0.0, 3.0, 8.0), dtype=np.float32),
+                target=np.asarray((0.0, 0.8, 0.0), dtype=np.float32),
+                aspect=1.0, near=0.1, far=100.0,
+            )
+            renderer.extract_scene()
+            view = renderer.create_view(camera)
+            renderer.render_frame(view)
+
+            target = renderer.ssrt_gpu.resources().refraction_radiance
+            entry = gfx.device._render_targets.get(target.index, target.generation)
+            fbo, color, _depth = entry
+            w, h = color.size
+            gfx.device._use_framebuffer(fbo)
+            raw = fbo.read(viewport=(0, 0, w, h), components=4, dtype="f4")
+            gfx.device._use_framebuffer(gfx.device._ctx.screen)
+            return np.frombuffer(raw, dtype=np.float32).reshape((h, w, 4))[::-1].copy()
+        finally:
+            renderer.shutdown()
+    finally:
+        app.shutdown()
+
+
+def test_refraction_writes_for_transmissive_geometry():
+    """The refraction pass resolves transmissive pixels (confidence > 0)."""
+    refr = _render_refraction_scene()
+    assert float(refr[..., 3].max()) > 0.1, "refraction confidence missing"
+    assert float(refr[..., :3].max()) > 0.0, "refracted radiance missing"
+
+
 def test_ssrt_hemisphere_sampling_is_two_dimensional():
     """Hemisphere samples use two independent low-discrepancy increments.
 

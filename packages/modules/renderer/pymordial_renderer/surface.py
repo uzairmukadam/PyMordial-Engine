@@ -80,3 +80,36 @@ class SurfaceDataTargets:
             self.identity,
         ):
             self.graphics.destroy_render_target(target)
+
+
+class TransmissionTargets:
+    """Dedicated G-buffer for transmissive (glass) surfaces.
+
+    Transmissive surfaces are excluded from the opaque SurfaceData targets so
+    they never pollute the SSRT occluder depth/G-buffer. Refraction reads the
+    transmissive front surface here instead: its depth encodes presence/position
+    and the normal drives Snell refraction. Both targets are cleared to
+    depth=1 / normal=0 where no transmissive surface is present.
+    """
+
+    def __init__(self, graphics, width: int, height: int) -> None:
+        self.graphics = graphics
+        self.width = max(1, int(width))
+        self.height = max(1, int(height))
+        layout = SurfaceDataLayout()
+        self.depth = graphics.create_render_target(
+            self.width,
+            self.height,
+            TextureFormat.RGBA32_FLOAT,
+            TextureFormat.DEPTH32_FLOAT,
+        )
+        self.normal = graphics.create_render_target(
+            self.width,
+            self.height,
+            layout.normal_format,
+            layout.depth_format,
+        )
+
+    def destroy(self) -> None:
+        for target in (self.depth, self.normal):
+            self.graphics.destroy_render_target(target)

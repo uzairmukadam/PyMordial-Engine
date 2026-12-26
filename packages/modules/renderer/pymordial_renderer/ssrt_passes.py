@@ -549,6 +549,8 @@ uniform sampler2D u_Depth;
 uniform sampler2D u_Normal;
 uniform sampler2D u_Radiance;
 uniform sampler2D u_SurfaceID;
+uniform sampler2D u_TransDepth;
+uniform sampler2D u_TransNormal;
 uniform mat4 u_InvProjection;
 uniform mat4 u_InvView;
 uniform mat4 u_ViewProjection;
@@ -569,12 +571,15 @@ uniform float u_Roughness;
 uniform vec3 u_CameraPosition;
 void main() {
     vec2 uv = v_UV;
-    float depth = texture(u_Depth, uv).r;
+    // Refraction only runs on transmissive surfaces, whose depth/normal live
+    // in the dedicated transmission G-buffer (the opaque G-buffer excludes
+    // them so glass never pollutes GI/AO/SSR tracing).
+    float depth = texture(u_TransDepth, uv).r;
     if (depth <= 0.0 || depth >= 1.0) {
         out_Refraction = vec4(0.0);
         return;
     }
-    vec3 raw_n = texture(u_Normal, uv).rgb * 2.0 - 1.0;
+    vec3 raw_n = texture(u_TransNormal, uv).rgb * 2.0 - 1.0;
     if (dot(raw_n, raw_n) < 1e-6) {
         out_Refraction = vec4(0.0);
         return;
@@ -1088,6 +1093,8 @@ void main() {
         view_proj: np.ndarray,
         surface_id_tex: TextureHandle,
         camera_position,
+        trans_depth_tex: TextureHandle | None = None,
+        trans_normal_tex: TextureHandle | None = None,
     ) -> None:
         """Run the GPU refraction pass."""
         if not self.settings.refraction.enabled:
@@ -1110,6 +1117,13 @@ void main() {
         self.graphics.device.set_uniform(prog, "u_Depth", 0)
         self.graphics.device.set_uniform(prog, "u_Normal", 1)
         self.graphics.device.set_uniform(prog, "u_Radiance", 2)
+        # Transmissive-surface G-buffer (depth/normal of the glass front face).
+        has_trans = trans_depth_tex is not None and trans_normal_tex is not None
+        if has_trans:
+            self.graphics.device.bind_texture(trans_depth_tex, unit=20)
+            self.graphics.device.bind_texture(trans_normal_tex, unit=21)
+        self.graphics.device.set_uniform(prog, "u_TransDepth", 20 if has_trans else 0)
+        self.graphics.device.set_uniform(prog, "u_TransNormal", 21 if has_trans else 1)
         self.graphics.device.set_uniform(prog, "u_HiZ", self._hiz_units(hiz_mips, base_unit=3))
         self.graphics.device.set_uniform(prog, "u_InvProjection", inv_proj)
         self.graphics.device.set_uniform(prog, "u_InvView", inv_view)
