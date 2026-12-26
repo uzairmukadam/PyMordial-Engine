@@ -684,43 +684,64 @@ SSRTRefractionResult ssrt_refraction(
 
     vec3 n_geom = normalize(normal);
     vec3 v = normalize(view_direction); // surface -> viewer
-    float origin_surface_id = texture(surface_id_tex, uv).r;
 
     // Determine entry vs exit interface from the surface normal orientation.
     // Front-facing (viewer on the positive normal side) enters the material;
     // back-facing exits from material to air.
     bool entering = dot(v, n_geom) >= 0.0;
     vec3 n = entering ? n_geom : -n_geom;
-    float eta = entering ? (1.0 / max(ior, 0.0001)) : max(ior, 0.0001);
-    float cos_i = clamp(dot(n, v), 0.0, 1.0);
-    float sin_t2 = eta * eta * (1.0 - cos_i * cos_i);
+    vec3 inc = -v; // incident travel direction (towards the surface)
 
-    if (sin_t2 > 1.0) {
+    // Entry refraction (Snell).
+    float eta = entering ? (1.0 / max(ior, 0.0001)) : max(ior, 0.0001);
+    vec3 dir1 = refract(inc, n, eta);
+    if (dot(dir1, dir1) < 1e-6) {
         result.total_internal_reflection = true;
         return result;
     }
 
-    float cos_t = sqrt(max(0.0, 1.0 - sin_t2));
-    // Incident direction is -v; refract it through the oriented normal.
-    vec3 refract_dir = -eta * v + (eta * cos_i - cos_t) * n;
-    refract_dir = normalize(refract_dir);
+    vec3 trace_origin = origin_position;
+    vec3 trace_dir = dir1;
+    vec3 trace_normal = n;
+
+    if (thickness > 0.0 && entering) {
+        // Two-interface (thick) refraction: travel through the medium by the
+        // material thickness, then refract again at the exit surface (same
+        // normal reversed, as in the reference SSRT implementation). This is
+        // what produces the lens-like bend through glass slabs and spheres.
+        vec3 exit_pos = origin_position + dir1 * thickness;
+        vec3 dir2 = refract(dir1, -n, max(ior, 0.0001));
+        if (dot(dir2, dir2) < 1e-6) {
+            result.total_internal_reflection = true;
+            return result;
+        }
+        trace_origin = exit_pos;
+        trace_dir = dir2;
+        trace_normal = dir2;
+    }
 
     // Roughness-influenced spread for rough transmission.
     float spread = roughness * 0.4;
     if (spread > 0.001) {
         vec2 jitter = ssrt_jitter(uv, inv_screen_size, spread);
         vec3 perturb = vec3(jitter, 0.0) * 0.3;
-        refract_dir = normalize(refract_dir + perturb);
+        trace_dir = normalize(trace_dir + perturb);
     }
 
+    vec2 trace_uv = ssrt_world_to_uv(trace_origin, view_projection);
+    if (trace_uv.x < 0.0 || trace_uv.x > 1.0 || trace_uv.y < 0.0 || trace_uv.y > 1.0) {
+        return result;
+    }
+    float trace_depth = ssrt_world_depth(trace_origin, view_projection);
+
     SSRTHit hit = ssrt_trace(
-        uv, depth, origin_position, refract_dir,
+        trace_uv, trace_depth, trace_origin, trace_dir,
         max_steps, max_distance,
         start_bias, hit_thickness,
         refinement_steps, hierarchy_mip_bias, jitter_strength,
         inv_screen_size, inv_projection, inv_view, view_projection,
         depth_tex, normal_tex, hiz_mip_count,
-        n_geom, origin_surface_id, surface_id_tex
+        trace_normal, 0.0, surface_id_tex
     );
 
     if (!hit.valid) {

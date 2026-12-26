@@ -551,6 +551,8 @@ uniform sampler2D u_Radiance;
 uniform sampler2D u_SurfaceID;
 uniform sampler2D u_TransDepth;
 uniform sampler2D u_TransNormal;
+uniform sampler2D u_TransMaterial;
+uniform int u_HasTransMaterial;
 uniform mat4 u_InvProjection;
 uniform mat4 u_InvView;
 uniform mat4 u_ViewProjection;
@@ -591,11 +593,19 @@ void main() {
 
     // Read-only material/snapshot parameters bound as uniforms (never mutate
     // a RendererMaterial and never read as material.* inside render_ssrt).
+    // Per-material transmission attributes (ior/thickness/roughness) come from
+    // the transmission G-buffer; the uniforms remain the fallback.
     float ior = u_Ior;
     float thickness = u_Thickness;
     vec3 absorption = u_AbsorptionColor;
     float absorption_distance = u_AbsorptionDistance;
     float roughness = u_Roughness;
+    if (u_HasTransMaterial == 1) {
+        vec4 tm = texture(u_TransMaterial, uv);
+        if (tm.r > 0.0) ior = tm.r;
+        thickness = tm.g;
+        roughness = tm.b;
+    }
 
     SSRTRefractionResult refr = ssrt_refraction(
         uv, depth, normal, view_dir, world_pos,
@@ -692,7 +702,9 @@ uniform sampler2D u_OpaqueHDR;
 uniform sampler2D u_Reflection;
 uniform sampler2D u_Refraction;
 uniform sampler2D u_Material;
+uniform sampler2D u_TransMaterial;
 uniform int u_HasMaterial;
+uniform int u_HasTransMaterial;
 uniform float u_ApplyRefraction;
 uniform vec2 u_InvScreenSize;
 uniform vec2 u_EffectUVScale;
@@ -706,23 +718,28 @@ void main() {
     vec3 refraction = refraction_packed.rgb;
     float t_conf = refraction_packed.a;
     // Modulate reflection weight by surface smoothness & metallic so matte
-    // diffuse surfaces are not overwritten like mirrors.
+    // diffuse surfaces are not overwritten like mirrors. Missing opaque
+    // material (background / clear target) keeps the neutral weight instead
+    // of discarding the pixel (refraction over sky must still apply).
     float refl_scale = 1.0;
     if (u_HasMaterial == 1) {
         vec4 mat_data = texture(u_Material, uv);
-        if (mat_data.b <= 0.0) {
-            // Background pixel: keep opaque/sky untouched.
-            out_Color = vec4(opaque, 1.0);
-            return;
+        if (mat_data.b > 0.0) {
+            float metallic = clamp(mat_data.r, 0.0, 1.0);
+            float roughness = clamp(mat_data.g, 0.0, 1.0);
+            float smoothness = 1.0 - roughness;
+            refl_scale = smoothness * mix(0.08, 1.0, metallic);
         }
-        float metallic = clamp(mat_data.r, 0.0, 1.0);
-        float roughness = clamp(mat_data.g, 0.0, 1.0);
-        float smoothness = 1.0 - roughness;
-        refl_scale = smoothness * mix(0.08, 1.0, metallic);
+    }
+    // Per-material transmission amount gates how much transmitted radiance is
+    // visible through the glass.
+    float trans_scale = 1.0;
+    if (u_HasTransMaterial == 1) {
+        trans_scale = clamp(texture(u_TransMaterial, uv).a, 0.0, 1.0);
     }
     // Energy-conscious split: Fresnel-like weighting by confidence.
     float refl_w = clamp(r_conf * refl_scale, 0.0, 1.0);
-    float trans_w = clamp(t_conf * u_ApplyRefraction, 0.0, 1.0);
+    float trans_w = clamp(t_conf * u_ApplyRefraction * trans_scale, 0.0, 1.0);
     float total = refl_w + trans_w;
     if (total > 1.0) {
         refl_w /= total;
@@ -1095,6 +1112,7 @@ void main() {
         camera_position,
         trans_depth_tex: TextureHandle | None = None,
         trans_normal_tex: TextureHandle | None = None,
+        trans_material_tex: TextureHandle | None = None,
     ) -> None:
         """Run the GPU refraction pass."""
         if not self.settings.refraction.enabled:
@@ -1124,6 +1142,11 @@ void main() {
             self.graphics.device.bind_texture(trans_normal_tex, unit=21)
         self.graphics.device.set_uniform(prog, "u_TransDepth", 20 if has_trans else 0)
         self.graphics.device.set_uniform(prog, "u_TransNormal", 21 if has_trans else 1)
+        has_trans_material = trans_material_tex is not None
+        if has_trans_material:
+            self.graphics.device.bind_texture(trans_material_tex, unit=22)
+        self.graphics.device.set_uniform(prog, "u_TransMaterial", 22 if has_trans_material else 0)
+        self.graphics.device.set_uniform(prog, "u_HasTransMaterial", 1 if has_trans_material else 0)
         self.graphics.device.set_uniform(prog, "u_HiZ", self._hiz_units(hiz_mips, base_unit=3))
         self.graphics.device.set_uniform(prog, "u_InvProjection", inv_proj)
         self.graphics.device.set_uniform(prog, "u_InvView", inv_view)
@@ -1214,6 +1237,7 @@ void main() {
         output_target: RenderTargetHandle | None = None,
         *,
         material_tex: TextureHandle | None = None,
+        trans_material_tex: TextureHandle | None = None,
         apply_refraction: bool = True,
     ) -> None:
         """Compose transparent/transmissive surfaces over OpaqueHDR.
@@ -1231,11 +1255,16 @@ void main() {
         has_material = 1 if material_tex is not None else 0
         if material_tex is not None:
             self.graphics.device.bind_texture(material_tex, unit=3)
+        has_trans_material = 1 if trans_material_tex is not None else 0
+        if trans_material_tex is not None:
+            self.graphics.device.bind_texture(trans_material_tex, unit=4)
         self.graphics.device.set_uniform(prog, "u_OpaqueHDR", 0)
         self.graphics.device.set_uniform(prog, "u_Reflection", 1)
         self.graphics.device.set_uniform(prog, "u_Refraction", 2)
         self.graphics.device.set_uniform(prog, "u_Material", 3 if has_material else 0)
         self.graphics.device.set_uniform(prog, "u_HasMaterial", has_material)
+        self.graphics.device.set_uniform(prog, "u_TransMaterial", 4 if has_trans_material else 0)
+        self.graphics.device.set_uniform(prog, "u_HasTransMaterial", has_trans_material)
         self.graphics.device.set_uniform(prog, "u_ApplyRefraction", 1.0 if apply_refraction else 0.0)
         self.graphics.device.set_uniform(prog, "u_InvScreenSize",
                                          self._inv_full_size)

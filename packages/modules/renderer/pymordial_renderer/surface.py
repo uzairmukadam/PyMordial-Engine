@@ -109,7 +109,15 @@ class TransmissionTargets:
             layout.normal_format,
             layout.depth_format,
         )
+        # Per-material transmission attributes: r=ior, g=thickness,
+        # b=roughness, a=transmission.
+        self.material = graphics.create_render_target(
+            self.width,
+            self.height,
+            layout.material_format,
+            layout.depth_format,
+        )
 
     def destroy(self) -> None:
-        for target in (self.depth, self.normal):
+        for target in (self.depth, self.normal, self.material):
             self.graphics.destroy_render_target(target)

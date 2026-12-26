@@ -572,6 +572,25 @@ def test_refraction_uses_transmission_gbuffer():
     assert "TransmissionTargets" in render_src
 
 
+def test_refraction_per_material_attributes_and_thick_model():
+    """Refraction reads per-material ior/thickness/roughness from the
+    transmission G-buffer and uses a two-interface (entry+exit) model."""
+    import inspect
+    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
+    from pymordial_renderer.ssrt_shaders import SSRT_REFRACTION
+
+    passes_src = inspect.getsource(SSRTGpuPasses)
+    assert "u_TransMaterial" in passes_src
+    assert "u_HasTransMaterial" in passes_src
+    assert "trans_material_tex" in passes_src
+
+    shader = SSRT_REFRACTION
+    # entry + exit refraction
+    assert "refract(inc, n, eta)" in shader
+    assert "refract(dir1, -n" in shader
+    assert "exit_pos" in shader
+
+
 def _render_refraction_scene():
     """Render a scene with a transmissive box; return refraction target."""
     import engine

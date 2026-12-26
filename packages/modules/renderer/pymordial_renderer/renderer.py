@@ -1195,6 +1195,10 @@ in vec3 v_Normal; layout(location=0) out vec4 out_Normal; void main(){ out_Norma
 in vec2 v_UV; uniform vec4 u_BaseColor; layout(location=0) out vec4 out_Base; void main(){ out_Base=u_BaseColor; }""")
         self._surface_material_program=self._compile("renderer_surface_material",PBR_VERTEX,"""#version 450 core
 uniform float u_Metallic; uniform float u_Roughness; layout(location=0) out vec4 out_Material; void main(){ out_Material=vec4(u_Metallic,u_Roughness,1.0,1.0); }""")
+        self._transmission_material_program=self._compile("renderer_transmission_material",PBR_VERTEX,"""#version 450 core
+uniform float u_Ior; uniform float u_Thickness; uniform float u_Roughness; uniform float u_Transmission;
+layout(location=0) out vec4 out_TransMaterial;
+void main(){ out_TransMaterial=vec4(u_Ior, u_Thickness, u_Roughness, u_Transmission); }""")
         self._surface_emission_program=self._compile("renderer_surface_emission",PBR_VERTEX,"""#version 450 core
 uniform vec3 u_Emissive; layout(location=0) out vec4 out_Emission; void main(){ out_Emission=vec4(u_Emissive,1); }""")
         self._surface_identity_program=self._compile("renderer_surface_identity",PBR_VERTEX,"""#version 450 core
@@ -1701,6 +1705,7 @@ void main() {
                 inv_proj, inv_view, vp, surface_id_tex, camera_position,
                 trans_depth_tex=trans.depth.depth_texture if trans is not None else None,
                 trans_normal_tex=trans.normal.color_texture if trans is not None else None,
+                trans_material_tex=trans.material.color_texture if trans is not None else None,
             )
         elif gpu.resources().refraction_radiance is not None:
             gpu._clear_target(gpu.resources().refraction_radiance, (0.0, 0.0, 0.0, 0.0))
@@ -1729,6 +1734,7 @@ void main() {
             if getattr(self, "_surface_targets", None) is not None
             else None
         )
+        trans_targets = getattr(self, "_transmission_targets", None)
         gpu.render_transparent_composition(
             gpu.resources().opaque_hdr.color_texture
             if gpu.resources().opaque_hdr is not None else None,
@@ -1742,6 +1748,9 @@ void main() {
             if gpu.resources().refraction_confidence is not None else None,
             self._hdr_target,
             material_tex=material_tex,
+            trans_material_tex=(
+                trans_targets.material.color_texture if trans_targets is not None else None
+            ),
             apply_refraction=has_transmissive,
         )
 
@@ -1999,6 +2008,21 @@ void main() {
                 count = self.graphics.device.mesh_index_count(instance.mesh)
                 if count > 0:
                     self.graphics.device.draw_indexed(instance.mesh, self._surface_normal_program, count, 1)
+            self.graphics.device.end_pass()
+            # Per-material transmission attributes (ior, thickness, roughness,
+            # transmission) for the refraction tracer.
+            self.graphics.device.begin_pass(tt.material, clear=True)
+            for instance in transmissive_instances:
+                mat = instance.material
+                self.graphics.device.set_uniform(self._transmission_material_program, "u_Model", instance.transform)
+                self.graphics.device.set_uniform(self._transmission_material_program, "u_ViewProjection", vp)
+                self.graphics.device.set_uniform(self._transmission_material_program, "u_Ior", mat.ior)
+                self.graphics.device.set_uniform(self._transmission_material_program, "u_Thickness", mat.thickness)
+                self.graphics.device.set_uniform(self._transmission_material_program, "u_Roughness", mat.roughness)
+                self.graphics.device.set_uniform(self._transmission_material_program, "u_Transmission", mat.transmission)
+                count = self.graphics.device.mesh_index_count(instance.mesh)
+                if count > 0:
+                    self.graphics.device.draw_indexed(instance.mesh, self._transmission_material_program, count, 1)
             self.graphics.device.end_pass()
 
     def extract_scene(self) -> RenderScene:
