@@ -206,8 +206,13 @@ SSRTHit ssrt_trace(
 
     float min_self_dist = max(start_bias * 2.0, 0.02);
     float base_step = max(max_distance / max(float(max_steps), 1.0), 0.0001);
+    // Per-pixel step phase offset (hash of the origin pixel) so every pixel
+    // samples the ray at a different distance along its own path. Without this
+    // every ray samples the scene at the same distances from the camera, which
+    // produces coherent rings/banding where surfaces are crossed.
+    float step_phase = ssrt_hash12(origin_uv / inv_screen_size + vec2(19.0, 47.0));
     vec3 prev_pos = origin;
-    vec3 pos = origin + dir * base_step;
+    vec3 pos = origin + dir * base_step * (0.5 + step_phase);
 
     for (int s = 0; s < max_steps; s++) {
         hit.travel_steps = s + 1;
@@ -385,16 +390,20 @@ SSRT_DIFFUSE = r"""
 // Include SSRT_COMMON and SSRT_TRAVERSAL before this block.
 
 // Cosine-weighted hemisphere sample oriented around normal.
-// `phase` rotates the sample sequence per pixel so neighboring pixels do not
-// share the same ray directions (reduces banding with a small ray budget).
 //
 // Uses the R2 low-discrepancy sequence (two independent irrational
 // increments). Using 1.618 with 0.618 as the two coordinates would collapse
 // the samples onto a 1-D spiral because fract(i * 1.618) == fract(i * 0.618),
 // producing a visible fixed dotted/dashed pattern across the screen.
-vec3 ssrt_hemisphere_sample(int index, int total, vec3 normal, float phase) {
-    float u = fract(0.5 + float(index) * 0.7548776662466927 + phase);
-    float v = fract(0.5 + float(index) * 0.5698402909980532 + phase * 0.7548776662466927);
+//
+// `rnd_u` and `rnd_v` are TWO INDEPENDENT per-pixel offsets (Cranley-Patterson
+// rotation). Using a single scalar for both offsets translates the sample set
+// along one fixed direction in (u,v) space, so the sample configurations across
+// the screen vary along a 1-D family and form a coherent banding pattern
+// instead of decorrelated noise.
+vec3 ssrt_hemisphere_sample(int index, int total, vec3 normal, float rnd_u, float rnd_v) {
+    float u = fract(0.5 + float(index) * 0.7548776662466927 + rnd_u);
+    float v = fract(0.5 + float(index) * 0.5698402909980532 + rnd_v);
     float r = sqrt(u);
     float theta = 2.0 * 3.141592653589793 * v;
     float x = r * cos(theta);
@@ -461,13 +470,15 @@ SSRTDiffuseResult ssrt_diffuse_transport(
     float conf_sum = 0.0;
     int hits = 0;
 
-    // Per-pixel rotation of the hemisphere sample pattern (hash of the pixel
-    // coordinate) so adjacent pixels use different directions.
+    // Independent per-pixel 2D offsets for the sample set (Cranley-Patterson
+    // rotation). Two decorrelated hashes so the sample configurations vary in
+    // 2D across the screen (a single shared offset line produces banding).
     vec2 pixel = uv / inv_screen_size;
-    float phase = ssrt_hash12(pixel);
+    float rnd_u = ssrt_hash12(pixel);
+    float rnd_v = ssrt_hash12(pixel + vec2(37.0, 91.0));
 
     for (int i = 0; i < sample_count; i++) {
-        vec3 sample_dir = ssrt_hemisphere_sample(i, sample_count, n, phase);
+        vec3 sample_dir = ssrt_hemisphere_sample(i, sample_count, n, rnd_u, rnd_v);
 
         SSRTHit hit = ssrt_trace(
             uv, depth, origin_position, sample_dir,
