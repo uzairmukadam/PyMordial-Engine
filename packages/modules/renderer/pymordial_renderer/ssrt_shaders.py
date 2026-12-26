@@ -170,9 +170,10 @@ SSRTHit ssrt_trace(
     // Start slightly off the surface to avoid self-intersection. The ray is
     // marched coherently in world space and projected into screen space each
     // step so origin, direction and hit positions all share world space.
-    vec3 pos = origin_position + dir * max(start_bias, 0.0001);
-    vec3 prev_pos = origin_position;
+    float min_self_dist = max(start_bias * 2.0, 0.002);
     float base_step = max(max_distance / max(float(max_steps), 1.0), 0.0001);
+    vec3 prev_pos = origin_position + dir * max(start_bias, 0.0001);
+    vec3 pos = prev_pos + dir * base_step;
 
     for (int s = 0; s < max_steps; s++) {
         hit.travel_steps = s + 1;
@@ -226,7 +227,8 @@ SSRTHit ssrt_trace(
         }
 
         float prev_ray_depth = ssrt_world_depth(prev_pos, view_projection);
-        if (ray_depth >= full_depth - hit_thickness &&
+        if (travel > min_self_dist &&
+            ray_depth >= full_depth - hit_thickness &&
             prev_ray_depth <= full_depth + hit_thickness) {
             // Candidate crossing — bounded binary refinement between the
             // previous and current ray positions.
@@ -266,7 +268,8 @@ SSRTHit ssrt_trace(
             hit.hit_position = hit_world;
             hit.distance = length(hit_world - origin_position);
 
-            vec3 n = normalize(texture(normal_tex, best_uv).rgb * 2.0 - 1.0);
+            vec3 raw_n = texture(normal_tex, best_uv).rgb * 2.0 - 1.0;
+            vec3 n = dot(raw_n, raw_n) > 1e-6 ? normalize(raw_n) : -dir;
             float edge_dist = min(
                 min(best_uv.x, 1.0 - best_uv.x),
                 min(best_uv.y, 1.0 - best_uv.y)
@@ -491,7 +494,8 @@ SSRTSSRResult ssrt_specular(
         float conf = hit.confidence * edge_factor;
         float rough_att = 1.0 - roughness * 0.3;
 
-        result.reflection_radiance = radiance * conf * rough_att;
+        // Store un-premultiplied radiance; composition blends using confidence in .a.
+        result.reflection_radiance = radiance * rough_att;
         result.confidence = conf;
         result.valid = true;
     }
@@ -602,7 +606,8 @@ SSRTRefractionResult ssrt_refraction(
 
     float conf = hit.confidence * (1.0 - clamp(travel_distance / max_distance, 0.0, 1.0));
 
-    result.refracted_radiance = radiance * attenuation * conf;
+    // Store un-premultiplied radiance; composition blends using confidence in .a.
+    result.refracted_radiance = radiance * attenuation;
     result.confidence = conf;
     result.valid = true;
 

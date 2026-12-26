@@ -7,6 +7,9 @@
             "request": "launch",
             "module": "playability_testbed.main",
             "cwd": "${workspaceFolder}/projects/playability-testbed",
+            "env": {
+                "PYMORDIAL_DEV_TOOLS": "1"
+            },
             "console": "integratedTerminal",
             "justMyCode": false,
             "subProcess": false

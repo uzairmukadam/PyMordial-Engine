@@ -490,6 +490,8 @@ void main() {
             height=self.atlas_height,
             data=self.atlas_rgba,
         )
+        if hasattr(device, "set_texture_filter"):
+            device.set_texture_filter(self.atlas_texture, linear=False)
         layout = VertexLayout(
             attributes=(
                 VertexAttribute(name="position", format=VertexFormat.FLOAT2, slot=0, offset=0),

@@ -291,6 +291,10 @@ class PlayabilityTestbed:
         self._install_shadow_validation_scene()
         self.state.level_status = "active"
         self._update_window_title()
+        if DEV_TOOLS_ENABLED:
+            print("[Testbed] Dev tools enabled (F1=Overlay, F2=Graphics, F3=Modules)")
+        else:
+            print("[Testbed] Dev tools disabled (set PYMORDIAL_DEV_TOOLS=1 to enable F1/F2/F3)")
 
     def _create_shader_resources(self) -> None:
         self.renderer_mesh = build_box_mesh(self.gfx)
@@ -652,13 +656,25 @@ class PlayabilityTestbed:
 
         # Dev-tool hotkeys are strictly gated behind DEV_TOOLS_ENABLED.
         # When disabled, F1/F2/F3 must not mutate overlay mode or panel flags.
+        # Direct key_pressed fallback keeps F1/F2/F3 responsive even if input
+        # scheme is manually locked to Gamepad.
         if DEV_TOOLS_ENABLED and self.dev_module is not None:
-            if self.actions.pressed("overlay"):
-                self.dev_module.cycle_overlay()
-            if self.actions.pressed("graphics_panel"):
-                self.dev_module.toggle_graphics_panel()
-            if self.actions.pressed("module_panel"):
-                self.dev_module.toggle_module_panel()
+            inp = self.app.input
+            if self.actions.pressed("overlay") or (
+                inp is not None and inp.key_pressed(pymordial.Key.F1)
+            ):
+                mode = self.dev_module.cycle_overlay()
+                print(f"[Testbed] Dev overlay [F1]: {mode}")
+            if self.actions.pressed("graphics_panel") or (
+                inp is not None and inp.key_pressed(pymordial.Key.F2)
+            ):
+                opened = self.dev_module.toggle_graphics_panel()
+                print(f"[Testbed] Graphics panel [F2]: {'open' if opened else 'closed'}")
+            if self.actions.pressed("module_panel") or (
+                inp is not None and inp.key_pressed(pymordial.Key.F3)
+            ):
+                opened = self.dev_module.toggle_module_panel()
+                print(f"[Testbed] Module panel [F3]: {'open' if opened else 'closed'}")
 
         scheme = self.actions.active_control_scheme.value
         if scheme != self.last_scheme:

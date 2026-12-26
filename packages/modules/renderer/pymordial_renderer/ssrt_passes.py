@@ -151,9 +151,11 @@ class SSRTGpuPasses:
     def initialize(self) -> None:
         if self._initialized:
             return
-        width = max(1, int(self.graphics.width * self.settings.ssrt.resolution_scale))
-        height = max(1, int(self.graphics.height * self.settings.ssrt.resolution_scale))
-        self._allocate_resources(width, height, self.graphics.width, self.graphics.height)
+        full_w = max(1, int(getattr(self.graphics, "render_width", self.graphics.width)))
+        full_h = max(1, int(getattr(self.graphics, "render_height", self.graphics.height)))
+        width = max(1, int(full_w * self.settings.ssrt.resolution_scale))
+        height = max(1, int(full_h * self.settings.ssrt.resolution_scale))
+        self._allocate_resources(width, height, full_w, full_h)
         # Compile GPU programs (fullscreen quad passes).
         self._compile_programs()
         self._environment_fallback = self._create_environment_fallback()
@@ -307,7 +309,12 @@ void main() {
     }
     // World-space normal from the G-buffer normal target (inverse-transpose
     // transformed in the surface-normal vertex shader).
-    vec3 normal = normalize(texture(u_Normal, uv).rgb * 2.0 - 1.0);
+    vec3 raw_n = texture(u_Normal, uv).rgb * 2.0 - 1.0;
+    if (dot(raw_n, raw_n) < 1e-6) {
+        out_Indirect = vec4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+    vec3 normal = normalize(raw_n);
     vec3 view_pos = ssrt_depth_to_view(uv, depth, u_InvProjection);
     vec3 world_pos = ssrt_view_to_world(view_pos, u_InvView);
 
@@ -362,7 +369,12 @@ void main() {
         out_Visibility = 1.0;
         return;
     }
-    vec3 normal = normalize(texture(u_Normal, uv).rgb * 2.0 - 1.0);
+    vec3 raw_n = texture(u_Normal, uv).rgb * 2.0 - 1.0;
+    if (dot(raw_n, raw_n) < 1e-6) {
+        out_Visibility = 1.0;
+        return;
+    }
+    vec3 normal = normalize(raw_n);
     vec3 view_pos = ssrt_depth_to_view(uv, depth, u_InvProjection);
     vec3 world_pos = ssrt_view_to_world(view_pos, u_InvView);
 
@@ -418,7 +430,12 @@ void main() {
         out_Reflection = vec4(0.0);
         return;
     }
-    vec3 normal = normalize(texture(u_Normal, uv).rgb * 2.0 - 1.0);
+    vec3 raw_n = texture(u_Normal, uv).rgb * 2.0 - 1.0;
+    if (dot(raw_n, raw_n) < 1e-6) {
+        out_Reflection = vec4(0.0);
+        return;
+    }
+    vec3 normal = normalize(raw_n);
     vec3 view_pos = ssrt_depth_to_view(uv, depth, u_InvProjection);
     vec3 world_pos = ssrt_view_to_world(view_pos, u_InvView);
     vec3 view_dir = normalize(u_CameraPosition - world_pos);
@@ -477,7 +494,12 @@ void main() {
         out_Refraction = vec4(0.0);
         return;
     }
-    vec3 normal = normalize(texture(u_Normal, uv).rgb * 2.0 - 1.0);
+    vec3 raw_n = texture(u_Normal, uv).rgb * 2.0 - 1.0;
+    if (dot(raw_n, raw_n) < 1e-6) {
+        out_Refraction = vec4(0.0);
+        return;
+    }
+    vec3 normal = normalize(raw_n);
     vec3 view_pos = ssrt_depth_to_view(uv, depth, u_InvProjection);
     vec3 world_pos = ssrt_view_to_world(view_pos, u_InvView);
     vec3 view_dir = normalize(u_CameraPosition - world_pos);
@@ -516,6 +538,8 @@ uniform sampler2D u_Direct;
 uniform sampler2D u_Indirect;
 uniform sampler2D u_Visibility;
 uniform sampler2D u_Environment;
+uniform sampler2D u_Depth;
+uniform int u_HasDepth;
 uniform float u_EnvironmentIntensity;
 uniform float u_GiIntensity;
 uniform vec2 u_InvScreenSize;
@@ -523,6 +547,13 @@ uniform vec2 u_EffectUVScale;
 void main() {
     vec2 uv = v_UV;
     vec3 direct = texture(u_Direct, uv).rgb;
+    if (u_HasDepth == 1) {
+        float depth = texture(u_Depth, uv).r;
+        if (depth <= 0.0 || depth >= 1.0) {
+            out_Color = vec4(direct, 1.0);
+            return;
+        }
+    }
     vec4 indirect_packed = texture(u_Indirect, uv * u_EffectUVScale);
     vec3 indirect = indirect_packed.rgb;
     float gi_conf = indirect_packed.a;
@@ -550,6 +581,9 @@ layout(location=0) out vec4 out_Color;
 uniform sampler2D u_OpaqueHDR;
 uniform sampler2D u_Reflection;
 uniform sampler2D u_Refraction;
+uniform sampler2D u_Material;
+uniform int u_HasMaterial;
+uniform float u_ApplyRefraction;
 uniform vec2 u_InvScreenSize;
 uniform vec2 u_EffectUVScale;
 void main() {
@@ -561,9 +595,24 @@ void main() {
     vec4 refraction_packed = texture(u_Refraction, uv * u_EffectUVScale);
     vec3 refraction = refraction_packed.rgb;
     float t_conf = refraction_packed.a;
+    // Modulate reflection weight by surface smoothness & metallic so matte
+    // diffuse surfaces are not overwritten like mirrors.
+    float refl_scale = 1.0;
+    if (u_HasMaterial == 1) {
+        vec4 mat_data = texture(u_Material, uv);
+        if (mat_data.b <= 0.0) {
+            // Background pixel: keep opaque/sky untouched.
+            out_Color = vec4(opaque, 1.0);
+            return;
+        }
+        float metallic = clamp(mat_data.r, 0.0, 1.0);
+        float roughness = clamp(mat_data.g, 0.0, 1.0);
+        float smoothness = 1.0 - roughness;
+        refl_scale = smoothness * mix(0.08, 1.0, metallic);
+    }
     // Energy-conscious split: Fresnel-like weighting by confidence.
-    float refl_w = clamp(r_conf, 0.0, 1.0);
-    float trans_w = clamp(t_conf, 0.0, 1.0);
+    float refl_w = clamp(r_conf * refl_scale, 0.0, 1.0);
+    float trans_w = clamp(t_conf * u_ApplyRefraction, 0.0, 1.0);
     float total = refl_w + trans_w;
     if (total > 1.0) {
         refl_w /= total;
@@ -892,6 +941,7 @@ void main() {
         indirect_tex: TextureHandle,
         visibility_tex: TextureHandle,
         environment_tex: TextureHandle | None,
+        depth_tex: TextureHandle | None = None,
     ) -> None:
         """Compose direct + indirect + AO into OpaqueHDR."""
         prog = self._programs.opaque_composition
@@ -909,10 +959,15 @@ void main() {
         env_tex = environment_tex if environment_tex is not None else self._environment_fallback
         if env_tex is not None:
             self.graphics.device.bind_texture(env_tex, unit=env_unit)
+        has_depth = 1 if depth_tex is not None else 0
+        if depth_tex is not None:
+            self.graphics.device.bind_texture(depth_tex, unit=4)
         self.graphics.device.set_uniform(prog, "u_Direct", 0)
         self.graphics.device.set_uniform(prog, "u_Indirect", 1)
         self.graphics.device.set_uniform(prog, "u_Visibility", 2)
         self.graphics.device.set_uniform(prog, "u_Environment", env_unit)
+        self.graphics.device.set_uniform(prog, "u_Depth", 4 if has_depth else 0)
+        self.graphics.device.set_uniform(prog, "u_HasDepth", has_depth)
         self.graphics.device.set_uniform(prog, "u_EnvironmentIntensity", self.settings.environment_intensity)
         self.graphics.device.set_uniform(prog, "u_GiIntensity", self.settings.gi.intensity)
         self.graphics.device.set_uniform(prog, "u_InvScreenSize",
@@ -930,6 +985,9 @@ void main() {
         reflection_conf_tex: TextureHandle,
         refraction_conf_tex: TextureHandle,
         output_target: RenderTargetHandle | None = None,
+        *,
+        material_tex: TextureHandle | None = None,
+        apply_refraction: bool = True,
     ) -> None:
         """Compose transparent/transmissive surfaces over OpaqueHDR.
 
@@ -943,13 +1001,15 @@ void main() {
         self.graphics.device.bind_texture(opaque_hdr_tex, unit=0)
         self.graphics.device.bind_texture(reflection_tex, unit=1)
         self.graphics.device.bind_texture(refraction_tex, unit=2)
-        self.graphics.device.bind_texture(reflection_conf_tex, unit=3)
-        self.graphics.device.bind_texture(refraction_conf_tex, unit=4)
+        has_material = 1 if material_tex is not None else 0
+        if material_tex is not None:
+            self.graphics.device.bind_texture(material_tex, unit=3)
         self.graphics.device.set_uniform(prog, "u_OpaqueHDR", 0)
         self.graphics.device.set_uniform(prog, "u_Reflection", 1)
         self.graphics.device.set_uniform(prog, "u_Refraction", 2)
-        self.graphics.device.set_uniform(prog, "u_ReflectionConf", 3)
-        self.graphics.device.set_uniform(prog, "u_RefractionConf", 4)
+        self.graphics.device.set_uniform(prog, "u_Material", 3 if has_material else 0)
+        self.graphics.device.set_uniform(prog, "u_HasMaterial", has_material)
+        self.graphics.device.set_uniform(prog, "u_ApplyRefraction", 1.0 if apply_refraction else 0.0)
         self.graphics.device.set_uniform(prog, "u_InvScreenSize",
                                          self._inv_full_size)
         self.graphics.device.set_uniform(prog, "u_EffectUVScale", (1.0, 1.0))

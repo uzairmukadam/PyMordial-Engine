@@ -29,6 +29,16 @@ Physics, Pygame Audio and OpenGL Graphics. It does not import provider implement
 | F8 | Restore automatic switching |
 | H | Snap camera to target |
 | Escape | Quit |
+| F1 | Cycle dev performance overlay (`off` -> `basic` -> `detailed`) when `PYMORDIAL_DEV_TOOLS=1` |
+| F2 | Toggle dev graphics/display panel when `PYMORDIAL_DEV_TOOLS=1` |
+| F3 | Toggle dev module/game panel when `PYMORDIAL_DEV_TOOLS=1` |
+
+Developer panels are enabled automatically by the `Debug PyMordial Graphics` VS Code launch config, or from the shell with:
+
+```powershell
+$env:PYMORDIAL_DEV_TOOLS = "1"
+uv run --package pymordial-playability-testbed python -m playability_testbed.main
+```
 
 Gamepad: left stick moves, right stick orbits, South jumps.
 

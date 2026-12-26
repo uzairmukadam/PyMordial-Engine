@@ -1612,11 +1612,15 @@ void main() {
             inv_proj, inv_view, vp, camera_position,
         )
 
-        # Phase 3: Refraction.
-        gpu.render_refraction_pass(
-            depth_tex, normal_tex, hiz_mips, radiance_tex,
-            inv_proj, inv_view, vp, camera_position,
-        )
+        # Phase 3: Refraction (only trace when transmissive geometry is visible).
+        has_transmissive = bool(gpu.queue_transmissive.instances)
+        if has_transmissive:
+            gpu.render_refraction_pass(
+                depth_tex, normal_tex, hiz_mips, radiance_tex,
+                inv_proj, inv_view, vp, camera_position,
+            )
+        elif gpu.resources().refraction_radiance is not None:
+            gpu._clear_target(gpu.resources().refraction_radiance, (0.0, 0.0, 0.0, 0.0))
 
         # Phase 4: Opaque composition -> OpaqueHDR.
         # Direct radiance is the HDR color buffer; indirect/visibility from SSRT.
@@ -1627,9 +1631,15 @@ void main() {
             gpu.resources().ambient_visibility.color_texture
             if gpu.resources().ambient_visibility is not None else None,
             None,  # environment fallback texture (future: IBL)
+            depth_tex=depth_tex,
         )
 
         # Phase 5: Transparent/transmission composition over OpaqueHDR.
+        material_tex = (
+            self._surface_targets.material.color_texture
+            if getattr(self, "_surface_targets", None) is not None
+            else None
+        )
         gpu.render_transparent_composition(
             gpu.resources().opaque_hdr.color_texture
             if gpu.resources().opaque_hdr is not None else None,
@@ -1642,6 +1652,8 @@ void main() {
             gpu.resources().refraction_confidence.color_texture
             if gpu.resources().refraction_confidence is not None else None,
             self._hdr_target,
+            material_tex=material_tex,
+            apply_refraction=has_transmissive,
         )
 
         # Diagnostics reflect real GPU pass execution.
@@ -1770,14 +1782,13 @@ void main() {
         if not self._initialized:
             return
         source=self._surface_targets.depth.depth_texture if getattr(self,"_surface_targets",None) is not None else self._hdr_target.depth_texture
-        source_size=(self.graphics.width,self.graphics.height)
+        source_size=(self._render_width,self._render_height)
         for i,target in enumerate(self._hiz_targets):
             width,height=target.width if hasattr(target,"width") else (1,1)
             entry=self.graphics.device._render_targets.get(target.index,target.generation)
             if entry is not None:
                 width=entry[1].size[0]
                 height=entry[1].size[1]
-            self.graphics.begin_frame()
             self.graphics.device.begin_pass(target,clear=True)
             if source is not None:
                 self.graphics.device.bind_texture(source,unit=0)

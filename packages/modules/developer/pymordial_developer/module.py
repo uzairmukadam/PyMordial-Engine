@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Mapping
@@ -246,6 +246,15 @@ class DeveloperModule(Module):
             f"BACKEND: {_fmt(ctx.get('backend')).upper()}",
             f"DEBUG VIEW: {_fmt(ctx.get('debug_view', 'none'))}",
         ]
+        if "vsync_mode" in ctx:
+            lines.append(f"VSYNC MODE: {_fmt(ctx.get('vsync_mode')).upper()}")
+        if "fps_limit" in ctx:
+            cap = float(ctx.get("fps_limit") or 0.0)
+            lines.append(f"FPS LIMIT: {cap:.0f}" if cap > 0.0 else "FPS LIMIT: UNLIMITED")
+        if "dpi_scale" in ctx:
+            lines.append(f"DPI SCALE: {_fmt(ctx.get('dpi_scale', 1.0))}X")
+        if "display_index" in ctx:
+            lines.append(f"DISPLAY INDEX: {_fmt(ctx.get('display_index', 0))}")
         return DeveloperOverlayPanel(
             title="GRAPHICS [F2]",
             lines=tuple(lines),

@@ -441,6 +441,8 @@ class _ApplyPresenter:
             drawable_size=(config.window_width, config.window_height),
             render_size=(config.window_width, config.window_height),
             generation=1,
+            active_vsync=config.effective_vsync_mode,
+            active_window_mode=config.window_mode.kind,
         )
 
 

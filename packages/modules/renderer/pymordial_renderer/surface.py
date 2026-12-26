@@ -43,26 +43,31 @@ class SurfaceDataTargets:
             self.width,
             self.height,
             self.layout.normal_format,
+            self.layout.depth_format,
         )
         self.base_color = graphics.create_render_target(
             self.width,
             self.height,
             self.layout.base_color_format,
+            self.layout.depth_format,
         )
         self.material = graphics.create_render_target(
             self.width,
             self.height,
             self.layout.material_format,
+            self.layout.depth_format,
         )
         self.emission = graphics.create_render_target(
             self.width,
             self.height,
             self.layout.emission_format,
+            self.layout.depth_format,
         )
         self.identity = graphics.create_render_target(
             self.width,
             self.height,
             self.layout.identity_format,
+            self.layout.depth_format,
         )
 
     def destroy(self) -> None:

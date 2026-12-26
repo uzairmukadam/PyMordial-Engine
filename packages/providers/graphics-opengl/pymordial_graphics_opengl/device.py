@@ -837,8 +837,16 @@ class OpenGLBackend(GraphicsDevice):
 
         vw = max(1, int(width))
         vh = max(1, int(height))
-        self._use_framebuffer(self._ctx.screen)
+        # Always bind the default screen framebuffer explicitly so an out-of-sync
+        # cache can never route the overlay into an offscreen target.
+        if self._ctx.screen is not None:
+            self._ctx.screen.use()
+        self._current_framebuffer = self._ctx.screen
         self._ctx.viewport = (0, 0, vw, vh)
+        try:
+            self._ctx.color_mask = (True, True, True, True)
+        except Exception:
+            pass
         if scissor is None:
             sx, sy, sw, sh = 0, 0, vw, vh
         else:
@@ -862,7 +870,10 @@ class OpenGLBackend(GraphicsDevice):
         self._cull_enabled = False
         self._ctx.enable(moderngl.BLEND)
         self._ctx.blend_func = (moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA)
-        self._ctx.blend_equation = moderngl.FUNC_ADD
+        try:
+            self._ctx.blend_equation = moderngl.FUNC_ADD
+        except Exception:
+            pass
         self._blend_enabled = True
         self._blend_src = BlendFactor.SRC_ALPHA
         self._blend_dst = BlendFactor.ONE_MINUS_SRC_ALPHA
@@ -1099,13 +1110,18 @@ class OpenGLBackend(GraphicsDevice):
         )
 
     def set_texture_filter(self, handle: TextureHandle, linear: bool = True) -> None:
-        """Set min/mag sampling filter on a texture ('linear' vs 'nearest')."""
+        """Set min/mag sampling filter and clamp wrapping on a texture."""
         tex = self._textures.get(handle.index, handle.generation)
         if tex is None:
             return
         flt = moderngl.LINEAR if linear else moderngl.NEAREST
         try:
             tex.filter = (flt, flt)
+        except Exception:
+            pass
+        try:
+            tex.repeat_x = False
+            tex.repeat_y = False
         except Exception:
             pass
 
