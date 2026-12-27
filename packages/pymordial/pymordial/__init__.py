@@ -21,7 +21,7 @@ def _create_input_device():
 
 
 def _create_audio_device():
-    from pymordial_audio_pygame import PygameAudioDevice
+    from engine.audio.mixer import PygameAudioDevice
 
     return PygameAudioDevice()
 

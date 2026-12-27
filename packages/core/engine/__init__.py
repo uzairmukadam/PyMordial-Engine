@@ -110,12 +110,15 @@ from engine.input.types import (
 from engine.world.world import World as GameWorld
 from engine.audio.audio import Audio
 from engine.audio.device import AudioDevice, AudioDeviceError
+from engine.audio.spatial import compute_left_right_gains, compute_spatial_gain_pan
 from engine.audio.types import (
+    AudioCapabilities,
     ListenerState,
     NULL_PLAYBACK,
     NULL_SOUND,
     PlaybackHandle,
     Sound,
+    SpatialSettings,
 )
 
 # Engine / Core API version for this reset. Not preserved from the legacy engine.
@@ -268,9 +271,13 @@ __all__ = [
     "Audio",
     "AudioDevice",
     "AudioDeviceError",
+    "AudioCapabilities",
     "ListenerState",
     "NULL_PLAYBACK",
     "NULL_SOUND",
     "PlaybackHandle",
     "Sound",
+    "SpatialSettings",
+    "compute_spatial_gain_pan",
+    "compute_left_right_gains",
 ]

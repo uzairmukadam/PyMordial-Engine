@@ -1,5 +1,6 @@
-"""Pygame mixer Audio provider."""
+"""Compatibility shim: audio backend now lives in Core."""
 
-from pymordial_audio_pygame.device import PygameAudioDevice
+import importlib as _importlib
 
-__all__ = ["PygameAudioDevice"]
+_mod = _importlib.import_module('engine.audio.mixer.device')
+globals().update({k: v for k, v in vars(_mod).items() if not k.startswith('__')})

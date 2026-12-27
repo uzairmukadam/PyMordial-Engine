@@ -26,7 +26,7 @@ checkboxes: mark `[x]` when code **and** its tests are complete.
 | 1 | [Audit current state](PHASE_1_AUDIT.md) | 🟢 Complete |
 | 2 | [Complete graphics](PHASE_2_GRAPHICS.md) | 🟢 Complete |
 | 3 | [Complete physics](PHASE_3_PHYSICS.md) | 🟢 Complete |
-| 4 | [Complete audio](PHASE_4_AUDIO.md) | ⬜ Planned |
+| 4 | [Complete audio](PHASE_4_AUDIO.md) | 🟢 Complete |
 | 5 | [Remaining subsystems](PHASE_5_REMAINING.md) | ⬜ Planned |
 | 6 | [Clean residues](PHASE_6_CLEANUP.md) | ⬜ Planned |
 | 7 | [Optimize](PHASE_7_OPTIMIZE.md) | ⬜ Planned |

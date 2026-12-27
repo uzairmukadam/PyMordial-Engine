@@ -55,6 +55,10 @@ def _builtin_factory(subsystem: str, **kwargs: Any) -> Optional[Callable[..., An
         from engine.physics.rapier import RapierPhysicsBackend
 
         return RapierPhysicsBackend
+    if subsystem == "audio":
+        from engine.audio.mixer import PygameAudioDevice
+
+        return PygameAudioDevice
     return None
 
 

@@ -9,7 +9,14 @@ from __future__ import annotations
 
 from typing import Optional
 
-from engine.audio.types import Sound, PlaybackHandle, NULL_PLAYBACK, ListenerState
+from engine.audio.types import (
+    AudioCapabilities,
+    ListenerState,
+    NULL_PLAYBACK,
+    PlaybackHandle,
+    Sound,
+    SpatialSettings,
+)
 
 
 class AudioDeviceError(Exception):
@@ -36,6 +43,27 @@ class AudioDevice:
         """Return True if the backend is initialized."""
         raise NotImplementedError
 
+    def capabilities(self) -> AudioCapabilities:
+        """Return read-only backend capabilities."""
+        raise NotImplementedError
+
+    def available_devices(self) -> tuple[str, ...]:
+        """Return names of available output devices (may be empty)."""
+        return ()
+
+    # ------------------------------------------------------------------ buses
+    def set_bus_volume(self, bus: str, volume: float) -> None:
+        raise NotImplementedError
+
+    def get_bus_volume(self, bus: str) -> float:
+        raise NotImplementedError
+
+    def set_bus_muted(self, bus: str, muted: bool) -> None:
+        raise NotImplementedError
+
+    def is_bus_muted(self, bus: str) -> bool:
+        raise NotImplementedError
+
     # ------------------------------------------------------------------ sounds
     def load_sound(self, sound: Sound) -> None:
         """Load a sound resource into the backend."""
@@ -53,8 +81,26 @@ class AudioDevice:
         volume: float = 1.0,
         looping: bool = False,
         position: Optional[tuple[float, float, float]] = None,
+        bus: str = "sfx",
+        spatial: Optional[SpatialSettings] = None,
+        velocity: Optional[tuple[float, float, float]] = None,
     ) -> PlaybackHandle:
         """Play a sound and return a playback handle."""
+        raise NotImplementedError
+
+    def play_music(
+        self,
+        sound: Sound,
+        *,
+        volume: float = 1.0,
+        looping: bool = True,
+        bus: str = "music",
+    ) -> PlaybackHandle:
+        """Start streaming music playback and return a handle."""
+        raise NotImplementedError
+
+    def stop_all(self) -> None:
+        """Stop every active playback."""
         raise NotImplementedError
 
     def stop(self, handle: PlaybackHandle) -> None:
@@ -84,6 +130,22 @@ class AudioDevice:
 
     def set_looping(self, handle: PlaybackHandle, looping: bool) -> None:
         """Set whether the playback loops."""
+        raise NotImplementedError
+
+    # ------------------------------------------------------------------ spatial sources
+    def set_source_position(
+        self, handle: PlaybackHandle, position: tuple[float, float, float]
+    ) -> None:
+        raise NotImplementedError
+
+    def set_source_velocity(
+        self, handle: PlaybackHandle, velocity: tuple[float, float, float]
+    ) -> None:
+        raise NotImplementedError
+
+    def set_source_attenuation(
+        self, handle: PlaybackHandle, spatial: SpatialSettings
+    ) -> None:
         raise NotImplementedError
 
     # ------------------------------------------------------------------ listener

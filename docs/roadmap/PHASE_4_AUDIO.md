@@ -1,6 +1,6 @@
 # Phase 4 — Complete Audio
 
-**Status:** ⬜ Planned
+**Status:** 🟢 Complete
 **Depends on:** Phase 1
 **Decisions:** Core owns the audio engine + built-in backend; higher-level
 systems (music management, dialogue, occlusion) stay modules.
@@ -13,28 +13,30 @@ music streaming, spatial basics, voice recycling.
 ## Tasks
 
 ### Consolidation
-- [ ] Move `packages/providers/audio-pygame/pymordial_audio_pygame/device.py`
-      → `engine/audio/mixer/`
-- [ ] Keep `engine/audio/device.py` contract as internal seam
-- [ ] Auto-register built-in audio backend
-- [ ] Move `pygame-ce` dependency into `packages/core/pyproject.toml`
+- [x] Move `packages/providers/audio-pygame/pymordial_audio_pygame/device.py`
+      → `engine/audio/mixer/` (provider is now a shim)
+- [x] Keep `engine/audio/device.py` contract as internal seam
+- [x] Auto-register built-in audio backend
+- [x] Move `pygame-ce` dependency into `packages/core/pyproject.toml` (already owned)
 
 ### Feature set
-- [ ] Channel groups / buses + master volume
-- [ ] Music streaming for long assets
-- [ ] Spatial basics (pan/attenuation) on top of `ListenerState`
-- [ ] Sound pooling + voice recycling on `update(dt)`
-- [ ] Device enumeration
-- [ ] Clear volume/loop semantics
-- [ ] Keep minimal public API
+- [x] Channel groups / buses + master volume (`set_bus_volume`/`set_bus_muted`)
+- [x] Music streaming for long assets (`play_music`)
+- [x] Spatial basics (pan/attenuation) on top of `ListenerState`
+      (`engine/audio/spatial.py`, source position/velocity/attenuation)
+- [x] Voice recycling on `update(dt)`
+- [x] Device enumeration (`available_devices`)
+- [x] Clear volume/loop semantics (base volume × bus × master, distance gain/pan)
+- [x] Kept public API minimal; 3D DSP stays in the device capability seam
+- [x] `AudioCapabilities` reports `spatial_mode="stereo"`, `hrtf=False`, `reverb=False`
 
 ## Testing
 
-- [ ] Playback (play/pause/resume/stop/loop/volume)
-- [ ] Bus volume behavior
-- [ ] Music stream path
-- [ ] Spatial pan verification
-- [ ] Full suite green
+- [x] Playback (play/pause/resume/stop/loop/volume)
+- [x] Bus volume behavior
+- [x] Music stream path
+- [x] Spatial pan verification (`tests/audio/test_audio_spatial.py`)
+- [x] Full suite green
 
 ## Exit criteria
 

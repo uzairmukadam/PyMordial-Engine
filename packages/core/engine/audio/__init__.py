@@ -10,12 +10,15 @@ only when needed.
 
 from engine.audio.device import AudioDevice, AudioDeviceError
 from engine.audio.audio import Audio
+from engine.audio.spatial import compute_left_right_gains, compute_spatial_gain_pan
 from engine.audio.types import (
+    AudioCapabilities,
     ListenerState,
     NULL_PLAYBACK,
     NULL_SOUND,
     PlaybackHandle,
     Sound,
+    SpatialSettings,
 )
 
 __all__ = [
@@ -24,11 +27,15 @@ __all__ = [
     "AudioDeviceError",
     # high-level
     "Audio",
-    # backend
     # types
+    "AudioCapabilities",
     "ListenerState",
     "NULL_PLAYBACK",
     "NULL_SOUND",
     "PlaybackHandle",
     "Sound",
+    "SpatialSettings",
+    # spatial math
+    "compute_spatial_gain_pan",
+    "compute_left_right_gains",
 ]

@@ -47,10 +47,35 @@ class ListenerState:
     up: tuple[float, float, float] = (0.0, 1.0, 0.0)
 
 
+@dataclass(frozen=True, slots=True)
+class SpatialSettings:
+    """Per-source spatialization parameters."""
+
+    min_distance: float = 1.0
+    max_distance: float = 100.0
+    rolloff: float = 1.0
+    model: str = "inverse"  # "linear", "inverse", "logarithmic"
+    pan_strength: float = 1.0
+
+
+@dataclass(frozen=True, slots=True)
+class AudioCapabilities:
+    """Read-only audio backend capabilities."""
+
+    backend: str = "audio"
+    spatial_mode: str = "2d"  # "2d", "stereo", "spatial3d"
+    hrtf: bool = False
+    reverb: bool = False
+    streaming: bool = False
+    max_voices: int = 0
+
+
 __all__ = [
     "Sound",
     "PlaybackHandle",
     "NULL_SOUND",
     "NULL_PLAYBACK",
     "ListenerState",
+    "SpatialSettings",
+    "AudioCapabilities",
 ]
