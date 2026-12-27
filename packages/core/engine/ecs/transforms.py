@@ -103,36 +103,78 @@ def trs_to_mat4(
 class TransformStorage:
     """Contiguous transform storage for all entities with transforms.
 
-    Arrays are indexed by dense slot. Provides both friendly per-entity access
-    and high-throughput batch views.
+    Arrays are indexed by dense slot and use capacity doubling so adding
+    entities is O(1) amortized. Provides both friendly per-entity access and
+    high-throughput batch views.
     """
 
-    __slots__ = ("_index_to_slot", "_slots", "_positions", "_rotations", "_scales", "_matrices", "_dirty")
+    __slots__ = (
+        "_index_to_slot",
+        "_slots",
+        "_capacity",
+        "_positions",
+        "_rotations",
+        "_scales",
+        "_matrices",
+        "_dirty",
+    )
 
     def __init__(self) -> None:
         self._index_to_slot: dict[int, int] = {}
         self._slots: list[int] = []  # dense slot -> entity index
-        self._positions = np.zeros((0, 3), dtype=np.float32)
-        self._rotations = np.zeros((0, 4), dtype=np.float32)
-        self._scales = np.ones((0, 3), dtype=np.float32)
-        self._matrices = np.zeros((0, 16), dtype=np.float32)
-        self._dirty = np.zeros(0, dtype=bool)
+        self._capacity = 0
+        self._alloc(0)
+
+    def _alloc(self, capacity: int) -> None:
+        self._capacity = int(capacity)
+        self._positions = np.zeros((self._capacity, 3), dtype=np.float32)
+        self._rotations = np.zeros((self._capacity, 4), dtype=np.float32)
+        if self._capacity:
+            self._rotations[:, 3] = 1.0
+        self._scales = np.ones((self._capacity, 3), dtype=np.float32)
+        self._matrices = np.zeros((self._capacity, 16), dtype=np.float32)
+        if self._capacity:
+            self._matrices[:, [0, 5, 10, 15]] = 1.0
+        self._dirty = np.zeros(self._capacity, dtype=bool)
+
+    def _grow(self) -> None:
+        new_cap = max(64, self._capacity * 2)
+        n = len(self._slots)
+        old = (
+            self._positions,
+            self._rotations,
+            self._scales,
+            self._matrices,
+            self._dirty,
+        )
+        self._alloc(new_cap)
+        if n:
+            self._positions[:n] = old[0][:n]
+            self._rotations[:n] = old[1][:n]
+            self._scales[:n] = old[2][:n]
+            self._matrices[:n] = old[3][:n]
+            self._dirty[:n] = old[4][:n]
 
     def __len__(self) -> int:
         return len(self._slots)
 
     def _ensure(self, entity: Entity) -> int:
         index = entity.index
-        if index in self._index_to_slot:
-            return self._index_to_slot[index]
-        slot = len(self._slots)
+        slot = self._index_to_slot.get(index)
+        if slot is not None:
+            return slot
+        n = len(self._slots)
+        if n >= self._capacity:
+            self._grow()
+        slot = n
         self._index_to_slot[index] = slot
         self._slots.append(index)
-        self._positions = np.vstack([self._positions, np.array([[0.0, 0.0, 0.0]], dtype=np.float32)])
-        self._rotations = np.vstack([self._rotations, np.array(quat_identity(), dtype=np.float32).reshape(1, 4)])
-        self._scales = np.vstack([self._scales, np.array([[1.0, 1.0, 1.0]], dtype=np.float32)])
-        self._matrices = np.vstack([self._matrices, np.eye(4, dtype=np.float32).flatten().reshape(1, 16)])
-        self._dirty = np.append(self._dirty, True)
+        self._positions[slot] = 0.0
+        self._rotations[slot] = (0.0, 0.0, 0.0, 1.0)
+        self._scales[slot] = 1.0
+        self._matrices[slot] = 0.0
+        self._matrices[slot, [0, 5, 10, 15]] = 1.0
+        self._dirty[slot] = True
         return slot
 
     def add(self, entity: Entity) -> None:
@@ -182,7 +224,7 @@ class TransformStorage:
         return slot
 
     def remove(self, entity: Entity) -> bool:
-        slot = self._index_to_slot.get(entity.index)
+        slot = self._index_to_slot.pop(entity.index, None)
         if slot is None:
             return False
         last = len(self._slots) - 1
@@ -195,59 +237,102 @@ class TransformStorage:
             self._scales[slot] = self._scales[last]
             self._matrices[slot] = self._matrices[last]
             self._dirty[slot] = self._dirty[last]
-        self._index_to_slot.pop(entity.index, None)
         self._slots.pop()
-        self._positions = np.delete(self._positions, slot, axis=0)
-        self._rotations = np.delete(self._rotations, slot, axis=0)
-        self._scales = np.delete(self._scales, slot, axis=0)
-        self._matrices = np.delete(self._matrices, slot, axis=0)
-        self._dirty = np.delete(self._dirty, slot)
         return True
 
     def refresh_matrices(self) -> int:
         """Compose matrices for all dirty transforms. Returns count updated."""
-        count = 0
-        for slot in range(len(self._slots)):
-            if self._dirty[slot]:
-                self._matrices[slot] = trs_to_mat4(
-                    self._positions[slot], self._rotations[slot], self._scales[slot]
-                ).flatten()
-                self._dirty[slot] = False
-                count += 1
-        return count
+        n = len(self._slots)
+        if n == 0:
+            return 0
+        dirty = np.flatnonzero(self._dirty[:n])
+        if dirty.size == 0:
+            return 0
+        rot = self._rotations[dirty].astype(np.float64, copy=False)
+        norm = np.sqrt(np.sum(rot * rot, axis=1, keepdims=True))
+        norm[norm < 1e-8] = 1.0
+        q = rot / norm
+        x = q[:, 0]
+        y = q[:, 1]
+        z = q[:, 2]
+        w = q[:, 3]
+        x2 = x + x
+        y2 = y + y
+        z2 = z + z
+        xx = x * x2
+        xy = x * y2
+        xz = x * z2
+        yy = y * y2
+        yz = y * z2
+        zz = z * z2
+        wx = w * x2
+        wy = w * y2
+        wz = w * z2
+        r00 = 1.0 - (yy + zz)
+        r01 = xy - wz
+        r02 = xz + wy
+        r10 = xy + wz
+        r11 = 1.0 - (xx + zz)
+        r12 = yz - wx
+        r20 = xz - wy
+        r21 = yz + wx
+        r22 = 1.0 - (xx + yy)
+
+        pos = self._positions[dirty]
+        scl = self._scales[dirty]
+        sx = scl[:, 0]
+        sy = scl[:, 1]
+        sz = scl[:, 2]
+
+        out = np.empty((dirty.size, 16), dtype=np.float32)
+        out[:, 0] = r00 * sx
+        out[:, 1] = r01 * sy
+        out[:, 2] = r02 * sz
+        out[:, 3] = pos[:, 0]
+        out[:, 4] = r10 * sx
+        out[:, 5] = r11 * sy
+        out[:, 6] = r12 * sz
+        out[:, 7] = pos[:, 1]
+        out[:, 8] = r20 * sx
+        out[:, 9] = r21 * sy
+        out[:, 10] = r22 * sz
+        out[:, 11] = pos[:, 2]
+        out[:, 12] = 0.0
+        out[:, 13] = 0.0
+        out[:, 14] = 0.0
+        out[:, 15] = 1.0
+        self._matrices[dirty] = out
+        self._dirty[dirty] = False
+        return int(dirty.size)
 
     # ------------------------------------------------------------------ batch views
     def positions_view(self) -> np.ndarray:
         """Return the contiguous (N, 3) float32 position array (slot order)."""
-        return self._positions
+        return self._positions[: len(self._slots)]
 
     def rotations_view(self) -> np.ndarray:
         """Return the contiguous (N, 4) float32 quaternion array (slot order)."""
-        return self._rotations
+        return self._rotations[: len(self._slots)]
 
     def scales_view(self) -> np.ndarray:
         """Return the contiguous (N, 3) float32 scale array (slot order)."""
-        return self._scales
+        return self._scales[: len(self._slots)]
 
     def matrices_view(self) -> np.ndarray:
         """Return the contiguous (N, 16) float32 column-major matrix array.
 
         Callers should call refresh_matrices() first if transforms may be dirty.
         """
-        return self._matrices
+        return self._matrices[: len(self._slots)]
 
     def active_entity_slots(self) -> list[int]:
-        """Return entity indices in dense slot order."""
-        return list(self._slots)
+        """Return entity indices in dense slot order (read-only view)."""
+        return self._slots
 
     def clear(self) -> None:
         self._index_to_slot.clear()
         self._slots.clear()
-        self._positions = np.zeros((0, 3), dtype=np.float32)
-        self._rotations = np.zeros((0, 4), dtype=np.float32)
-        self._scales = np.ones((0, 3), dtype=np.float32)
-        self._matrices = np.zeros((0, 16), dtype=np.float32)
-        self._dirty = np.zeros(0, dtype=bool)
+        self._alloc(0)
 
 
 __all__ = [

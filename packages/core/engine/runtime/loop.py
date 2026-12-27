@@ -109,11 +109,11 @@ class EngineLoop:
             self.app.input.end_frame()
 
         # World: per-frame update.
-        self.app.world.update(self.fixed_dt)
+        self.app.world.update(game_dt)
 
         # Audio: per-frame update.
         if self.app.audio is not None:
-            self.app.audio.update(self.fixed_dt)
+            self.app.audio.update(game_dt)
 
         # Deterministic render/present phase.
         if self.on_render is not None:
@@ -149,11 +149,11 @@ class EngineLoop:
         if physics is None or sync is None:
             return
         world = self.app.ecs
-        positions = world.positions_view()
-        rotations = world.rotations_view()
-        entities = world.active_transform_entities()
-        entity_to_slot = {e.index: i for i, e in enumerate(entities)}
-        sync.sync_to_physics(positions, rotations, [e.index for e in entities], entity_to_slot)
+        sync.sync_to_physics_fast(
+            world.positions_view(),
+            world.rotations_view(),
+            world.active_transform_entity_indices(),
+        )
 
     def _sync_physics_to_ecs(self) -> None:
         """Write Physics-owned dynamic body transforms to ECS."""
@@ -162,11 +162,11 @@ class EngineLoop:
         if physics is None or sync is None:
             return
         world = self.app.ecs
-        positions = world.positions_view()
-        rotations = world.rotations_view()
-        entities = world.active_transform_entities()
-        entity_to_slot = {e.index: i for i, e in enumerate(entities)}
-        sync.sync_to_ecs(positions, rotations, [e.index for e in entities], entity_to_slot)
+        sync.sync_to_ecs_fast(
+            world.positions_view(),
+            world.rotations_view(),
+            world.active_transform_entity_indices(),
+        )
 
 
 __all__ = ["EngineLoop"]

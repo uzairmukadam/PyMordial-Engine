@@ -115,23 +115,25 @@ class EntityAllocator:
 
     def _grow(self) -> None:
         new_capacity = self._capacity * 2
-        # Preserve active entities and their generations.
-        active = self.active_entities()
-        self._sparse = [-1] * new_capacity
-        self._dense = [0] * new_capacity
-        self._generation = [0] * new_capacity
-        self._free = list(range(new_capacity - 1, -1, -1))
-        self._active_count = 0
-        # Re-allocate active entities preserving generation.
-        for entity in active:
-            self._generation[entity.index] = entity.generation
-        for entity in active:
-            index = entity.index
-            slot = self._active_count
-            self._dense[slot] = index
-            self._sparse[index] = slot
-            self._active_count += 1
-            self._free.remove(index)
+        old_dense = self._dense
+        old_generation = self._generation
+        count = self._active_count
+        active_indices = old_dense[:count]
+        active_set = set(active_indices)
+
+        dense = [0] * new_capacity
+        sparse = [-1] * new_capacity
+        generation = [0] * new_capacity
+        for slot, index in enumerate(active_indices):
+            dense[slot] = index
+            sparse[index] = slot
+            generation[index] = old_generation[index]
+        self._dense = dense
+        self._sparse = sparse
+        self._generation = generation
+        self._free = [
+            index for index in range(new_capacity - 1, -1, -1) if index not in active_set
+        ]
         self._capacity = new_capacity
 
 

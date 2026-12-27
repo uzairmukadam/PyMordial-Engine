@@ -656,8 +656,8 @@ class OpenGLBackend(GraphicsDevice):
         index = self._meshes.allocate((vbo, ibo, vertex_count, index_count, topology, vertex_layout))
         return MeshHandle(index=index, generation=self._meshes._generations[index])
 
-    def _vao_for(self, program, mesh_entry):
-        """Create a ModernGL VAO binding a program to a mesh layout.
+    def _vao_for(self, program, mesh_entry, mesh_key=None):
+        """Create (or fetch a cached) ModernGL VAO for a program/mesh pair.
 
         Only attributes active in the program are bound; ModernGL requires
         every bound attribute to be an active program attribute.
@@ -670,6 +670,11 @@ class OpenGLBackend(GraphicsDevice):
         each vertex is read at the correct offset.
         """
         vbo, ibo, vertex_count, index_count, topology, layout = mesh_entry
+        key = (id(program), mesh_key if mesh_key is not None else id(vbo))
+        cached = self._subset_vao_cache.get(key)
+        if cached is not None:
+            return cached
+
         active = set(program._attribute_locations) if hasattr(program, "_attribute_locations") else set()
         attribute_names = [attr.name for attr in layout.attributes if attr.name in active]
 
@@ -684,24 +689,20 @@ class OpenGLBackend(GraphicsDevice):
 
         mode = _PRIMITIVE_TOPOLOGY_TO_MGL.get(topology, moderngl.TRIANGLES)
         if not attribute_names:
-            return self._ctx.vertex_array(program, [], index_buffer=ibo, mode=mode)
-        if len(attribute_names) == len(layout.attributes):
+            vao = self._ctx.vertex_array(program, [], index_buffer=ibo, mode=mode)
+        elif len(attribute_names) == len(layout.attributes):
             # All layout attributes are bound: the deduced stride matches the
             # interleaved layout exactly.
-            return self._ctx.simple_vertex_array(
+            vao = self._ctx.simple_vertex_array(
                 program,
                 vbo,
                 *attribute_names,
                 index_buffer=ibo,
                 mode=mode,
             )
-        # Subset binding: build a tightly-packed buffer of just the bound
-        # attributes and cache the resulting VAO per mesh/program.
-        key = (id(program), id(vbo))
-        cached = self._subset_vao_cache.get(key)
-        if cached is not None:
-            return cached
-        vao = self._build_subset_vao(program, mesh_entry, attribute_names)
+        else:
+            # Subset binding with a tightly-packed cached buffer.
+            vao = self._build_subset_vao(program, mesh_entry, attribute_names)
         self._subset_vao_cache[key] = vao
         return vao
 
@@ -1089,7 +1090,7 @@ class OpenGLBackend(GraphicsDevice):
         if prog is None:
             raise GraphicsDeviceError(f"Invalid or stale shader handle: {program}")
         self._use_program(prog)
-        vao = self._vao_for(prog, entry)
+        vao = self._vao_for(prog, entry, (mesh.index, mesh.generation))
         vao.render(instances=instance_count, first=first_vertex, vertices=vertex_count)
 
     def draw_indexed(
@@ -1109,7 +1110,7 @@ class OpenGLBackend(GraphicsDevice):
         if prog is None:
             raise GraphicsDeviceError(f"Invalid or stale shader handle: {program}")
         self._use_program(prog)
-        vao = self._vao_for(prog, entry)
+        vao = self._vao_for(prog, entry, (mesh.index, mesh.generation))
 
         _graphics_debug(
                         f"DRAW: "
@@ -1146,29 +1147,39 @@ class OpenGLBackend(GraphicsDevice):
             raise GraphicsDeviceError(f"Invalid or stale instance buffer handle: {instance_buffer}")
         self._use_program(prog)
         vbo, ibo, _, _, _, layout = entry
-        active = set(prog._members) if hasattr(prog, "_members") else set()
-
-        fmt_map = {
-            "position": "2f",
-            "uv0": "2f",
-            "color": "4f",
-            "instance_rect": "4f",
-            "instance_uv": "4f",
-            "instance_color": "4f",
-        }
-        vbo_attrs = [a for a in ["position", "uv0", "color"] if a in active]
-        inst_attrs = [a for a in ["instance_rect", "instance_uv", "instance_color"] if a in active]
-        vbo_fmt = " ".join(fmt_map[a] for a in vbo_attrs)
-        inst_fmt = " ".join(fmt_map[a] for a in inst_attrs)
-
-        vao = self._ctx.vertex_array(
-            prog,
-            [
-                (vbo, vbo_fmt, *vbo_attrs),
-                (ibuf, inst_fmt, *inst_attrs),
-            ],
-            index_buffer=ibo,
+        cache_key = (
+            "inst",
+            mesh.index,
+            mesh.generation,
+            program.index,
+            program.generation,
+            instance_buffer.index,
+            instance_buffer.generation,
         )
+        vao = self._subset_vao_cache.get(cache_key)
+        if vao is None:
+            active = set(prog._members) if hasattr(prog, "_members") else set()
+            fmt_map = {
+                "position": "2f",
+                "uv0": "2f",
+                "color": "4f",
+                "instance_rect": "4f",
+                "instance_uv": "4f",
+                "instance_color": "4f",
+            }
+            vbo_attrs = [a for a in ["position", "uv0", "color"] if a in active]
+            inst_attrs = [a for a in ["instance_rect", "instance_uv", "instance_color"] if a in active]
+            vbo_fmt = " ".join(fmt_map[a] for a in vbo_attrs)
+            inst_fmt = " ".join(fmt_map[a] for a in inst_attrs)
+            vao = self._ctx.vertex_array(
+                prog,
+                [
+                    (vbo, vbo_fmt, *vbo_attrs),
+                    (ibuf, inst_fmt, *inst_attrs),
+                ],
+                index_buffer=ibo,
+            )
+            self._subset_vao_cache[cache_key] = vao
         vao.render(instances=instance_count)
 
     def set_viewport(self, x: int, y: int, width: int, height: int) -> None:

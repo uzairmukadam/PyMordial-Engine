@@ -174,36 +174,38 @@ class ModuleHost:
         self.registry = registry if registry is not None else ModuleRegistry()
         self._attached: list[ModuleRecord] = []
         self._failed: str | None = None
-        self._fixed_hooks: list[tuple[Any, Any]] = []
-        self._update_hooks: list[tuple[Any, Any]] = []
+        self._fixed_hooks: tuple[tuple[Any, Any], ...] = ()
+        self._update_hooks: tuple[tuple[Any, Any], ...] = ()
 
     @property
     def attached(self) -> tuple[ModuleRecord, ...]:
         return tuple(self._attached)
 
     def _rebuild_hooks(self) -> None:
-        self._fixed_hooks = []
-        self._update_hooks = []
+        fixed_hooks: list[tuple[Any, Any]] = []
+        update_hooks: list[tuple[Any, Any]] = []
         for record in self._attached:
             instance = record.instance
             if instance is None:
                 continue
             fixed = getattr(instance, "on_fixed_update", None)
             if callable(fixed):
-                self._fixed_hooks.append((instance, fixed))
+                fixed_hooks.append((instance, fixed))
             update = getattr(instance, "on_update", None)
             if callable(update):
-                self._update_hooks.append((instance, update))
+                update_hooks.append((instance, update))
+        self._fixed_hooks = tuple(fixed_hooks)
+        self._update_hooks = tuple(update_hooks)
 
     @property
     def fixed_hooks(self) -> tuple[tuple[Any, Any], ...]:
         """Cached (instance, on_fixed_update callable) pairs for the loop."""
-        return tuple(self._fixed_hooks)
+        return self._fixed_hooks
 
     @property
     def update_hooks(self) -> tuple[tuple[Any, Any], ...]:
         """Cached (instance, on_update callable) pairs for the loop."""
-        return tuple(self._update_hooks)
+        return self._update_hooks
 
     def detach_module(self, module_id: str, app: Any) -> bool:
         """Detach a single attached module (reverse-safe) and rebuild hooks."""
@@ -281,8 +283,8 @@ class ModuleHost:
                     pass
         self._attached.clear()
         self._failed = None
-        self._fixed_hooks = []
-        self._update_hooks = []
+        self._fixed_hooks = ()
+        self._update_hooks = ()
 
     def _rollback(self, app: Any) -> None:
         for record in reversed(self._attached):
@@ -297,15 +299,15 @@ class ModuleHost:
                     pass
         self._attached.clear()
         self._failed = None
-        self._fixed_hooks = []
-        self._update_hooks = []
+        self._fixed_hooks = ()
+        self._update_hooks = ()
 
     def forget(self) -> None:
         """Drop host bookkeeping without detaching (app already detached modules)."""
         self._attached.clear()
         self._failed = None
-        self._fixed_hooks = []
-        self._update_hooks = []
+        self._fixed_hooks = ()
+        self._update_hooks = ()
 
 
 __all__ = [

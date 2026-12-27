@@ -218,6 +218,8 @@ class RapierPhysicsBackend(PhysicsDevice):
         "_joint_types",
         "_next_joint_id",
         "_collector",
+        "_query_dirty",
+        "_capabilities",
     )
 
     def __init__(self) -> None:
@@ -235,14 +237,21 @@ class RapierPhysicsBackend(PhysicsDevice):
         self._next_joint_id = 0
         self._collector = _EventCollector()
         self._collector.attach(self._world)
-
-    # ------------------------------------------------------------------ lifecycle
-    def capabilities(self) -> PhysicsCapabilities:
-        return PhysicsCapabilities(
+        self._query_dirty = True
+        self._capabilities = PhysicsCapabilities(
             backend="Rapier",
             ccd=True,
             continuous_detection=True,
         )
+
+    # ------------------------------------------------------------------ lifecycle
+    def capabilities(self) -> PhysicsCapabilities:
+        return self._capabilities
+
+    def _ensure_query_pipeline(self) -> None:
+        if self._query_dirty:
+            self._world.update_query_pipeline()
+            self._query_dirty = False
 
     def set_gravity(self, x: float, y: float, z: float) -> None:
         self._world.gravity = _vec3(x, y, z)
@@ -257,8 +266,9 @@ class RapierPhysicsBackend(PhysicsDevice):
         # Set fixed timestep on the integration parameters.
         params = self._world.integration_parameters
         params.dt = dt
-        self._world.update_query_pipeline()
+        self._ensure_query_pipeline()
         self._world.step()
+        self._query_dirty = True
         self._collector.drain(self._collider_map, self._world)
 
     def shutdown(self) -> None:
@@ -298,6 +308,7 @@ class RapierPhysicsBackend(PhysicsDevice):
         self._bodies[bid] = rh
         self._body_map[bid] = record
         self._rapier_body_to_record[rh] = record
+        self._query_dirty = True
         return handle
 
     def destroy_body(self, handle: BodyHandle) -> None:
@@ -315,6 +326,7 @@ class RapierPhysicsBackend(PhysicsDevice):
         self._world.remove_body(rh)
         self._bodies.pop(bid, None)
         self._body_map.pop(bid, None)
+        self._query_dirty = True
 
     def set_body_transform(
         self,
@@ -334,6 +346,7 @@ class RapierPhysicsBackend(PhysicsDevice):
         else:
             body.position = _isometry(position, rotation)
             body.wake_up()
+        self._query_dirty = True
 
     def get_body_transform(
         self, handle: BodyHandle
@@ -651,6 +664,7 @@ class RapierPhysicsBackend(PhysicsDevice):
         self._colliders[cid] = ch
         self._collider_map[cid] = record
         self._rapier_collider_to_record[ch] = record
+        self._query_dirty = True
         return handle
 
     def destroy_collider(self, handle: ColliderHandle) -> None:
@@ -664,6 +678,7 @@ class RapierPhysicsBackend(PhysicsDevice):
         self._world.remove_collider(ch)
         self._colliders.pop(cid, None)
         self._collider_map.pop(cid, None)
+        self._query_dirty = True
 
     def set_collider_filter(self, handle: ColliderHandle, filter: CollisionFilter) -> None:
         ch = self._colliders.get(handle.index)
@@ -673,6 +688,7 @@ class RapierPhysicsBackend(PhysicsDevice):
         if collider is None:
             return
         collider.collision_groups = _rapier_filter(filter)
+        self._query_dirty = True
 
     def set_collider_sensor(self, handle: ColliderHandle, is_sensor: bool) -> None:
         ch = self._colliders.get(handle.index)
@@ -682,6 +698,7 @@ class RapierPhysicsBackend(PhysicsDevice):
         if collider is None:
             return
         collider.is_sensor = bool(is_sensor)
+        self._query_dirty = True
 
     def is_collider_valid(self, handle: ColliderHandle) -> bool:
         ch = self._colliders.get(handle.index)
@@ -711,7 +728,7 @@ class RapierPhysicsBackend(PhysicsDevice):
         o = _point3(*origin)
         ndx, ndy, ndz = self._normalize_direction(direction)
         d = _vec3(ndx, ndy, ndz)
-        self._world.update_query_pipeline()
+        self._ensure_query_pipeline()
         rapier_filter = self._build_query_filter(filter, query_filter)
         result = self._world.query_pipeline.cast_ray_and_get_normal(
             rp.Ray(o, d), max_distance, True, rapier_filter
@@ -749,7 +766,7 @@ class RapierPhysicsBackend(PhysicsDevice):
         o = _point3(*origin)
         ndx, ndy, ndz = self._normalize_direction(direction)
         d = _vec3(ndx, ndy, ndz)
-        self._world.update_query_pipeline()
+        self._ensure_query_pipeline()
         rapier_filter = self._build_query_filter(filter, query_filter)
         hits: list[RayHit] = []
 
@@ -794,7 +811,7 @@ class RapierPhysicsBackend(PhysicsDevice):
         ndx, ndy, ndz = self._normalize_direction(direction)
         if ndx == 0.0 and ndy == 0.0 and ndz == 0.0:
             return None
-        self._world.update_query_pipeline()
+        self._ensure_query_pipeline()
         rapier_filter = self._build_query_filter(filter, query_filter)
         options = rp.ShapeCastOptions(max_time_of_impact=float(max_distance))
         result = self._world.query_pipeline.cast_shape(
@@ -839,7 +856,7 @@ class RapierPhysicsBackend(PhysicsDevice):
         query_filter: Optional[QueryFilter] = None,
     ) -> list[OverlapResult]:
         p = _point3(*point)
-        self._world.update_query_pipeline()
+        self._ensure_query_pipeline()
         rapier_filter = self._build_query_filter(filter, query_filter)
         results: list[OverlapResult] = []
 
@@ -862,7 +879,7 @@ class RapierPhysicsBackend(PhysicsDevice):
     ) -> list[OverlapResult]:
         shape = _rapier_shape(description)
         pose = _isometry(position, rotation)
-        self._world.update_query_pipeline()
+        self._ensure_query_pipeline()
         rapier_filter = self._build_query_filter(filter, query_filter)
         results: list[OverlapResult] = []
 

@@ -227,6 +227,10 @@ class World:
                 yield (entity,)
 
     # ------------------------------------------------------------------ transform slot access (for physics sync)
+    def active_transform_entity_indices(self) -> list[int]:
+        """Return entity indices with transforms in dense slot order (no Entity allocs)."""
+        return self._transforms.active_entity_slots()
+
     def active_transform_entities(self) -> list[Entity]:
         """Return entities with transforms in dense slot order.
 

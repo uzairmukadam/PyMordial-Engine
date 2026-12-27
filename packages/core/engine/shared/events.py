@@ -32,11 +32,13 @@ class Event:
 class EventBus:
     """Type-safe publish-subscribe bus with immediate and queued delivery."""
 
-    __slots__ = ("_subscribers", "_queue", "_lock", "_insertion_counter")
+    __slots__ = ("_subscribers", "_queue", "_lock", "_insertion_counter", "_snapshots")
 
     def __init__(self) -> None:
         # event_type -> list of (priority, insertion_index, handler)
         self._subscribers: dict[type[Event], list[tuple[int, int, EventHandler[Any]]]] = {}
+        # event_type -> cached immutable handler tuple (invalidated on change)
+        self._snapshots: dict[type[Event], tuple[EventHandler[Any], ...]] = {}
         self._queue: deque[Event] = deque()
         self._lock = threading.Lock()
         self._insertion_counter = 0
@@ -56,6 +58,7 @@ class EventBus:
             self._insertion_counter += 1
             listeners.append((priority, self._insertion_counter, handler))
             listeners.sort(key=lambda item: (-item[0], item[1]))
+            self._snapshots.pop(event_type, None)
 
     def unsubscribe(self, event_type: type[Event], handler: EventHandler[Any]) -> bool:
         """Remove a previously registered listener. Returns True if removed."""
@@ -65,14 +68,22 @@ class EventBus:
                 return False
             initial = len(listeners)
             self._subscribers[event_type] = [item for item in listeners if item[2] is not handler]
+            self._snapshots.pop(event_type, None)
             return len(self._subscribers[event_type]) < initial
 
     def publish(self, event: T) -> None:
         """Immediately dispatch ``event`` synchronously to all registered listeners."""
-        listeners: list[tuple[int, int, EventHandler[Any]]]
-        with self._lock:
-            listeners = list(self._subscribers.get(type(event), []))
-        for _, _, handler in listeners:
+        event_type = type(event)
+        handlers = self._snapshots.get(event_type)
+        if handlers is None:
+            with self._lock:
+                handlers = self._snapshots.get(event_type)
+                if handlers is None:
+                    handlers = tuple(
+                        handler for _, _, handler in self._subscribers.get(event_type, ())
+                    )
+                    self._snapshots[event_type] = handlers
+        for handler in handlers:
             if event.handled:
                 break
             try:
@@ -99,6 +110,7 @@ class EventBus:
         """Remove all subscribers and queued events."""
         with self._lock:
             self._subscribers.clear()
+            self._snapshots.clear()
             self._queue.clear()
 
 
