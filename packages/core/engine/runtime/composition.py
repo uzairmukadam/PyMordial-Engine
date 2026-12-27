@@ -22,11 +22,31 @@ def set_default_device_factory(subsystem: str, factory: Callable[..., Any]) -> N
 def create_default_device(subsystem: str, **kwargs: Any) -> Any:
     factory = _factories.get(subsystem)
     if factory is None:
+        factory = _builtin_factory(subsystem)
+    if factory is None:
         raise RuntimeError(
             f"No default provider is configured for {subsystem}. "
             "Supply a device explicitly or use the standard PyMordial bootstrap."
         )
     return factory(**kwargs)
+
+
+def _builtin_factory(subsystem: str) -> Optional[Callable[..., Any]]:
+    """Return the built-in Core device factory for a subsystem, if any.
+
+    Core-owned backends are migrated here over the roadmap; graphics is the
+    first. External factories registered via ``set_default_device_factory``
+    still take precedence.
+    """
+    if subsystem == "graphics":
+        from engine.graphics.opengl import OpenGLBackend
+
+        return OpenGLBackend
+    if subsystem == "input":
+        from engine.input.pygame import PygameInputDevice
+
+        return PygameInputDevice
+    return None
 
 
 def clear_default_device_factories() -> None:

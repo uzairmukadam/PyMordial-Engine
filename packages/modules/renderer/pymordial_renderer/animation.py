@@ -1,19 +1,8 @@
-from __future__ import annotations
+"""Compatibility shim: renderer now lives in Core."""
 
-import numpy as np
+import importlib as _importlib
 
-
-def pose_to_skin_palette(pose, palette_size: int = 64) -> np.ndarray:
-    """Convert a renderer-neutral Pose to a GPU-ready bone palette."""
-    palette = np.zeros((palette_size, 16), dtype=np.float32)
-    palette[:, :16] = np.eye(4, dtype=np.float32).reshape(1, 16)
-    if pose is None:
-        return palette
-    global_pose = pose.evaluate()
-    bones = pose.skeleton.bones
-    for i, bone in enumerate(bones[:palette_size]):
-        transform = global_pose[bone.bone_id]
-        matrix = np.eye(4, dtype=np.float32)
-        matrix[:3, 3] = np.asarray(transform.translation, dtype=np.float32)
-        palette[i] = matrix.flatten()
-    return palette
+_mod = _importlib.import_module('engine.graphics.renderer.animation')
+globals().update({k: v for k, v in vars(_mod).items() if not k.startswith('__')})
+if hasattr(_mod, '__all__'):
+    __all__ = list(_mod.__all__)

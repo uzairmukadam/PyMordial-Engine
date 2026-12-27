@@ -37,6 +37,8 @@ class EngineLoop:
 
         # Optional generic frame-end hook for future stages (not graphics).
         self.on_frame_end: Optional[Callable[[float], None]] = None
+        # Deterministic render/present hook invoked once per frame after updates.
+        self.on_render: Optional[Callable[[float], None]] = None
 
     @property
     def fixed_tick_count(self) -> int:
@@ -120,6 +122,10 @@ class EngineLoop:
         # Audio: per-frame update.
         if self.app.audio is not None:
             self.app.audio.update(self.fixed_dt)
+
+        # Deterministic render/present phase.
+        if self.on_render is not None:
+            self.on_render(game_dt)
 
         # Generic frame-end hook.
         if self.on_frame_end is not None:

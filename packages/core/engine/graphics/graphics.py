@@ -22,8 +22,7 @@ from engine.graphics.device import (
     ScalingMode,
     WindowMode,
     WindowPresenter,
-    compute_render_size,
-    resolve_effective_scale,
+    resolve_render_size,
     resolve_vsync_mode,
 )
 from engine.graphics.handles import (
@@ -268,12 +267,11 @@ class Graphics:
                 drawable_size=(config.window_width, config.window_height),
             )
 
-        # Compute render size from drawable size + effective configured scale.
-        scale = resolve_effective_scale(config.scaling)
-        render_w, render_h = compute_render_size(
+        # Compute render size from drawable size + configured scaling.
+        render_w, render_h = resolve_render_size(
             metrics.drawable_size[0],
             metrics.drawable_size[1],
-            scale,
+            config.scaling,
         )
         next_generation = self._display_metrics.generation + 1
         active_vsync = (
@@ -332,8 +330,7 @@ class Graphics:
             return self._display_metrics
 
         config = self._display_config
-        scale = resolve_effective_scale(config.scaling)
-        render_w, render_h = compute_render_size(drawable_w, drawable_h, scale)
+        render_w, render_h = resolve_render_size(drawable_w, drawable_h, config.scaling)
         win_size = (
             (max(1, int(window_size[0])), max(1, int(window_size[1])))
             if window_size is not None
@@ -405,15 +402,50 @@ class Graphics:
         """Change internal render resolution scale while preserving window size."""
         cur = self._display_config.scaling or ScalingMode()
         s = max(0.25, min(4.0, float(scale)))
-        next_kind = kind if kind is not None else ("none" if abs(s - 1.0) < 1e-4 else "fractional")
+        if kind is not None:
+            next_kind = kind
+        elif str(cur.kind).lower() == "resolution":
+            next_kind = "resolution"
+        else:
+            next_kind = "none" if abs(s - 1.0) < 1e-4 else "fractional"
         next_scaling = ScalingMode(
             kind=next_kind,
             scale=s,
             upscale_filter=cur.upscale_filter if upscale_filter is None else upscale_filter,
             preserve_aspect=cur.preserve_aspect if preserve_aspect is None else bool(preserve_aspect),
+            reference_resolution=cur.reference_resolution,
         )
         return self.apply_display_config(
             self._display_config.with_updates(scaling=next_scaling)
+        )
+
+    def set_main_resolution(
+        self,
+        width: int,
+        height: int,
+        scale: Optional[float] = None,
+    ) -> DisplayMetrics:
+        """Set an independent internal 'main' resolution rendered at ``scale``.
+
+        The window/display resolution stays unchanged; rendering happens at
+        ``(width, height) * scale`` and is presented up/downscaled to the window.
+        """
+        cur = self._display_config.scaling or ScalingMode()
+        next_scaling = ScalingMode(
+            kind="resolution",
+            scale=cur.scale if scale is None else float(scale),
+            upscale_filter=cur.upscale_filter,
+            preserve_aspect=cur.preserve_aspect,
+            reference_resolution=(max(1, int(width)), max(1, int(height))),
+        )
+        return self.apply_display_config(
+            self._display_config.with_updates(scaling=next_scaling)
+        )
+
+    def set_output_refresh_rate(self, refresh_hz: float) -> DisplayMetrics:
+        """Request an output display refresh rate (0 = display default)."""
+        return self.apply_display_config(
+            self._display_config.with_updates(refresh_hz=max(0.0, float(refresh_hz)))
         )
 
     def set_window_mode(self, mode: WindowMode) -> DisplayMetrics:
@@ -476,8 +508,7 @@ class Graphics:
         self._width = width
         self._height = height
         config = self._display_config
-        scale = resolve_effective_scale(config.scaling)
-        render_w, render_h = compute_render_size(width, height, scale)
+        render_w, render_h = resolve_render_size(width, height, config.scaling)
         self._display_config = config.with_updates(
             window_width=width,
             window_height=height,

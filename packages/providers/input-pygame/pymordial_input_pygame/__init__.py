@@ -1,5 +1,6 @@
-"""Pygame Input provider."""
+"""Compatibility shim: the pygame input backend now lives in Core."""
 
-from pymordial_input_pygame.device import PygameInputDevice
+import importlib as _importlib
 
-__all__ = ["PygameInputDevice"]
+_mod = _importlib.import_module('engine.input.pygame.device')
+globals().update({k: v for k, v in vars(_mod).items() if not k.startswith('__')})

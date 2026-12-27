@@ -13,7 +13,6 @@ from engine.input.types import (
     GamepadAxis,
     GamepadButton,
     GamepadDeviceInfo,
-    InputDevice,
     Key,
     KeyEvent,
     MouseButton,

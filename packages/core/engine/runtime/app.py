@@ -134,6 +134,8 @@ class Application:
         """Initialize Graphics and wire CPU->GPU resource finalization."""
         if self.graphics is not None:
             return self.graphics
+        if presenter is None and not headless and device is None:
+            presenter = self._resolve_window_presenter(width, height)
         graphics = Graphics(
             width=width,
             height=height,
@@ -145,6 +147,24 @@ class Application:
         self.graphics = graphics
         self._gpu_cache = bind_gpu_finalization(self.resources, self.graphics)
         return self.graphics
+
+    def _resolve_window_presenter(self, width: int, height: int):
+        """Resolve a window presenter for non-headless graphics startup.
+
+        Reuses a window already created by a started input subsystem, otherwise
+        creates the Core pygame window.
+        """
+        if self.input is not None:
+            dev = getattr(self.input, "device", None)
+            pres = getattr(dev, "presenter", None) if dev is not None else None
+            if pres is not None:
+                return pres
+        try:
+            from engine.graphics.window.pygame_presenter import ensure_pygame_window
+
+            return ensure_pygame_window(width, height)
+        except Exception:
+            return None
 
     def start_physics(self, device=None) -> Physics:
         """Initialize the physics simulation world (optional; lazy)."""

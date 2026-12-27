@@ -15,7 +15,7 @@ def _create_physics_device(*, reference=False):
 
 
 def _create_input_device():
-    from pymordial_input_pygame import PygameInputDevice
+    from engine.input.pygame import PygameInputDevice
 
     return PygameInputDevice()
 
@@ -27,7 +27,7 @@ def _create_audio_device():
 
 
 def _create_graphics_device(*, width=1280, height=720, headless=False, presenter=None):
-    from pymordial_graphics_opengl import OpenGLBackend
+    from engine.graphics.opengl import OpenGLBackend
 
     return OpenGLBackend(width=width, height=height, headless=headless, presenter=presenter)
 

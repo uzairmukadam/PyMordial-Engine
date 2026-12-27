@@ -192,14 +192,16 @@ def test_unconfigured_core_subsystems_fail_explicitly():
     clear_default_device_factories()
     try:
         app = engine.Application(engine.AppConfig(name="cbm3"))
-        with pytest.raises(RuntimeError, match="No default provider"):
-            app.start_input()
+        # Graphics and Input are now Core built-ins: they resolve without a
+        # provider factory.
+        gfx = app.start_graphics(headless=True)
+        assert isinstance(gfx.device, GraphicsDevice)
+        app.start_input()
         with pytest.raises(RuntimeError, match="No default provider"):
             app.start_audio()
         with pytest.raises(RuntimeError, match="No default provider"):
             app.start_physics()
-        with pytest.raises(RuntimeError, match="No default provider"):
-            app.start_graphics(headless=True)
+        app.shutdown()
     finally:
         import pymordial
 

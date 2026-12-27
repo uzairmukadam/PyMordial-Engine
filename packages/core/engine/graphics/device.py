@@ -110,18 +110,37 @@ class WindowMode:
 
 @dataclass(frozen=True)
 class ScalingMode:
-    """How the render buffer relates to the drawable/window size."""
+    """How the render buffer relates to the drawable/window size.
 
-    kind: str = "none"  # "none", "fractional"
+    ``kind``:
+      - ``"none"``: render at the full drawable size.
+      - ``"fractional"``: render at ``drawable * scale``.
+      - ``"resolution"``: render at ``reference_resolution * scale`` — an
+        independent internal ("main") resolution that is then presented to the
+        window, decoupled from the window/display resolution.
+    """
+
+    kind: str = "none"  # "none", "fractional", "resolution"
     scale: float = 1.0
     upscale_filter: str = "linear"  # "linear" or "nearest"
     preserve_aspect: bool = False
+    reference_resolution: Optional[tuple[int, int]] = None
 
     def __post_init__(self) -> None:
         uf = str(self.upscale_filter or "linear").strip().lower()
         if uf not in _VALID_UPSCALE_FILTERS:
             uf = "linear"
         object.__setattr__(self, "upscale_filter", uf)
+        if self.reference_resolution is not None:
+            rw, rh = self.reference_resolution
+            if int(rw) <= 0 or int(rh) <= 0:
+                object.__setattr__(self, "reference_resolution", None)
+            else:
+                object.__setattr__(
+                    self,
+                    "reference_resolution",
+                    (int(rw), int(rh)),
+                )
 
 
 def resolve_effective_scale(scaling: Optional[ScalingMode]) -> float:
@@ -262,6 +281,7 @@ class DisplayConfig:
     color_space: ColorSpace = None  # type: ignore[assignment]
     vsync: bool = True
     max_refresh_hz: float = 0.0
+    refresh_hz: float = 0.0
     fps_limit: float = 0.0
     vsync_mode: str = ""
     display_index: int = 0
@@ -278,6 +298,8 @@ class DisplayConfig:
             object.__setattr__(self, "fps_limit", 0.0)
         if self.max_refresh_hz < 0.0:
             object.__setattr__(self, "max_refresh_hz", 0.0)
+        if self.refresh_hz < 0.0:
+            object.__setattr__(self, "refresh_hz", 0.0)
         if self.display_index < 0:
             object.__setattr__(self, "display_index", 0)
         if self.vsync_mode:
@@ -307,6 +329,7 @@ class DisplayConfig:
             "color_space": self.color_space,
             "vsync": self.vsync,
             "max_refresh_hz": self.max_refresh_hz,
+            "refresh_hz": self.refresh_hz,
             "fps_limit": self.fps_limit,
             "vsync_mode": self.vsync_mode,
             "display_index": self.display_index,
@@ -360,6 +383,27 @@ def compute_render_size(
         w = max(1, w)
         h = max(1, h)
     return (w, h)
+
+
+def resolve_render_size(
+    drawable_width: int,
+    drawable_height: int,
+    scaling: Optional[ScalingMode],
+    align: int = 1,
+) -> tuple[int, int]:
+    """Resolve the internal render-buffer size for a scaling configuration.
+
+    Handles ``"none"``, ``"fractional"`` (relative to the drawable) and
+    ``"resolution"`` (relative to a fixed reference/main resolution) modes.
+    """
+    if scaling is None:
+        return compute_render_size(drawable_width, drawable_height, 1.0, align)
+    kind = str(scaling.kind or "none").strip().lower()
+    scale = resolve_effective_scale(scaling)
+    if kind == "resolution" and scaling.reference_resolution is not None:
+        base_w, base_h = scaling.reference_resolution
+        return compute_render_size(int(base_w), int(base_h), scale, align)
+    return compute_render_size(drawable_width, drawable_height, scale, align)
 
 
 def compute_letterbox_viewport(
@@ -789,6 +833,7 @@ __all__ = [
     "FramePacer",
     "STANDARD_RESOLUTIONS",
     "compute_render_size",
+    "resolve_render_size",
     "compute_letterbox_viewport",
     "resolve_effective_scale",
     "resolve_vsync_mode",

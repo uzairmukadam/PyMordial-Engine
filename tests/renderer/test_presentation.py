@@ -1767,3 +1767,79 @@ def test_presentation_present_letterbox_and_filter():
     )
     assert dev.filter_linear is False
     assert dev.viewport == (240, 0, 1440, 1080)
+
+
+# --------------------------------------------------------------------------- #
+# Main-resolution scaling + output refresh configuration
+# --------------------------------------------------------------------------- #
+
+from engine.graphics.device import resolve_render_size
+
+
+def test_resolve_render_size_modes():
+    assert resolve_render_size(1920, 1080, ScalingMode(kind="none")) == (1920, 1080)
+    assert resolve_render_size(
+        1920, 1080, ScalingMode(kind="fractional", scale=0.5)
+    ) == (960, 540)
+    # Independent internal main resolution, decoupled from the drawable size.
+    main = ScalingMode(kind="resolution", scale=1.0, reference_resolution=(1280, 720))
+    assert resolve_render_size(3840, 2160, main) == (1280, 720)
+    main_scaled = ScalingMode(
+        kind="resolution", scale=0.75, reference_resolution=(1920, 1080)
+    )
+    assert resolve_render_size(3840, 2160, main_scaled) == (1440, 810)
+
+
+def test_scaling_mode_invalid_reference_resolution_is_dropped():
+    assert (
+        ScalingMode(kind="resolution", reference_resolution=(0, 720)).reference_resolution
+        is None
+    )
+    assert (
+        ScalingMode(kind="resolution", reference_resolution=None).reference_resolution
+        is None
+    )
+
+
+def test_display_config_refresh_hz_optional_and_normalized():
+    cfg = DisplayConfig(refresh_hz=144.0)
+    assert cfg.refresh_hz == 144.0
+    assert cfg.with_updates(refresh_hz=240.0).refresh_hz == 240.0
+    assert DisplayConfig(refresh_hz=-5.0).refresh_hz == 0.0
+
+
+def test_graphics_set_main_resolution(monkeypatch):
+    import engine
+
+    app = engine.Application(engine.AppConfig(name="main-resolution", headless=True))
+    gfx = app.start_graphics(width=1920, height=1080, headless=True)
+    gfx._presenter = _ApplyPresenter()
+    try:
+        metrics = gfx.set_main_resolution(1280, 720)
+        assert metrics.drawable_size == (1920, 1080)
+        assert metrics.render_size == (1280, 720)
+        assert gfx.render_width == 1280
+        assert gfx.render_height == 720
+
+        scaled = gfx.set_render_scale(0.75)
+        assert scaled.render_size == (960, 540)
+        assert gfx.display_config.scaling.reference_resolution == (1280, 720)
+    finally:
+        gfx.shutdown()
+        app.shutdown()
+
+
+def test_graphics_set_output_refresh_rate(monkeypatch):
+    import engine
+
+    app = engine.Application(engine.AppConfig(name="output-refresh", headless=True))
+    gfx = app.start_graphics(headless=True)
+    gfx._presenter = _ApplyPresenter()
+    _recording_device_resize(gfx, monkeypatch)
+    try:
+        gfx.set_output_refresh_rate(144.0)
+        assert gfx.display_config.refresh_hz == 144.0
+        assert gfx.display_metrics.render_size == gfx.display_metrics.drawable_size
+    finally:
+        gfx.shutdown()
+        app.shutdown()

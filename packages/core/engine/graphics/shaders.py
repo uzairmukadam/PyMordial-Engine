@@ -53,6 +53,16 @@ class ShaderIncludeError(Exception):
         return self.message
 
 
+def _insert_defines(source: str, defines) -> str:
+    """Insert ``#define`` lines after a leading ``#version`` directive."""
+    define_lines = "".join(f"#define {key} {value}\n" for key, value in defines)
+    lines = source.splitlines(keepends=True)
+    for idx, line in enumerate(lines):
+        if line.lstrip().startswith("#version"):
+            return "".join(lines[: idx + 1]) + define_lines + "".join(lines[idx + 1 :])
+    return define_lines + source
+
+
 class ShaderCompiler:
     """Compiles shader sources through a GraphicsDevice.
 
@@ -104,10 +114,10 @@ class ShaderCompiler:
         seen = seen | {shader.identity}
 
         source = shader.source
-        # Prepend defines
+        # Inject defines after any leading ``#version`` directive (GLSL requires
+        # the version line to be first).
         if shader.defines:
-            define_lines = "\n".join(f"#define {k} {v}" for k, v in shader.defines) + "\n"
-            source = define_lines + source
+            source = _insert_defines(source, shader.defines)
 
         # Expand #include "..." directives (relative to current shader path)
         lines = source.split("\n")
@@ -126,7 +136,7 @@ class ShaderCompiler:
         return "\n".join(out_lines)
 
     @staticmethod
-    def _parse_include(line: str) -> Optional[str]:
+    def _parse_include(line: str) -> Optional[str]:  # noqa: D401
         # #include "path"
         start = line.find('"')
         end = line.rfind('"')
@@ -140,14 +150,24 @@ class ShaderCompiler:
         include_path: str,
         seen: frozenset[ResourceKey],
     ) -> str:
+        # Explicit cross-scope includes use the ``scope:path`` form.
+        scope_type = current.type
+        include_ref = include_path
+        if ":" in include_path:
+            scope, _, rest = include_path.partition(":")
+            if scope and rest:
+                scope_type = scope
+                include_ref = rest
         # Resolve relative to current shader's virtual path directory.
-        parts = current.path.rsplit("/", 1)
-        directory = parts[0] if len(parts) > 1 else ""
-        resolved_path = f"{directory}/{include_path}" if directory else include_path
+        directory = ""
+        if not include_ref.startswith("/"):
+            parts = current.path.rsplit("/", 1)
+            directory = parts[0] if len(parts) > 1 else ""
+        resolved_path = f"{directory}/{include_ref}" if directory else include_ref
         # Reject path escapes
         if ".." in resolved_path.split("/"):
             raise ShaderIncludeError(f"Include escapes mount boundary: {include_path}")
-        key = ResourceKey(type=current.type, path=resolved_path)
+        key = ResourceKey(type=scope_type, path=resolved_path)
         if key in seen:
             raise ShaderIncludeError(f"Shader include cycle detected at {key}")
         # Try cache

@@ -146,7 +146,7 @@ class MouseButton(IntEnum):
     X2 = 5
 
 
-class InputDevice(IntEnum):
+class InputDeviceKind(IntEnum):
     """Input device categories."""
 
     KEYBOARD = 1
@@ -291,7 +291,7 @@ class InputState:
 __all__ = [
     "Key",
     "MouseButton",
-    "InputDevice",
+    "InputDeviceKind",
     "KeyEvent",
     "MouseButtonEvent",
     "MouseMotionEvent",
@@ -300,7 +300,6 @@ __all__ = [
     "MouseButtonState",
     "MouseState",
     "KeyboardState",
-    "InputDevice",
     "GamepadButton",
     "GamepadAxis",
     "GamepadDeviceInfo",
