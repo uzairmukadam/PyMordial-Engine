@@ -5,7 +5,9 @@
 Before broad source inspection, read:
 
 1. [README](README.md)
-2. The relevant package under `packages/core/engine/`
+2. [Agent Guide](docs/AGENT_GUIDE.md)
+3. The relevant guide under `docs/guides/` (or the API quick reference)
+4. The relevant package under `packages/core/engine/`
 
 Inspect only the source files needed for the current task. Stop after sufficient
 evidence is available.
