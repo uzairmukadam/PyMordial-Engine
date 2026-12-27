@@ -22,7 +22,9 @@ def set_default_device_factory(subsystem: str, factory: Callable[..., Any]) -> N
 def create_default_device(subsystem: str, **kwargs: Any) -> Any:
     factory = _factories.get(subsystem)
     if factory is None:
-        factory = _builtin_factory(subsystem)
+        factory = _builtin_factory(subsystem, **kwargs)
+        if factory is not None and "reference" in kwargs:
+            kwargs = {k: v for k, v in kwargs.items() if k != "reference"}
     if factory is None:
         raise RuntimeError(
             f"No default provider is configured for {subsystem}. "
@@ -31,12 +33,11 @@ def create_default_device(subsystem: str, **kwargs: Any) -> Any:
     return factory(**kwargs)
 
 
-def _builtin_factory(subsystem: str) -> Optional[Callable[..., Any]]:
+def _builtin_factory(subsystem: str, **kwargs: Any) -> Optional[Callable[..., Any]]:
     """Return the built-in Core device factory for a subsystem, if any.
 
-    Core-owned backends are migrated here over the roadmap; graphics is the
-    first. External factories registered via ``set_default_device_factory``
-    still take precedence.
+    External factories registered via ``set_default_device_factory`` still take
+    precedence over these built-ins.
     """
     if subsystem == "graphics":
         from engine.graphics.opengl import OpenGLBackend
@@ -46,6 +47,14 @@ def _builtin_factory(subsystem: str) -> Optional[Callable[..., Any]]:
         from engine.input.pygame import PygameInputDevice
 
         return PygameInputDevice
+    if subsystem == "physics":
+        if kwargs.get("reference"):
+            from engine.physics.reference import PurePhysicsBackend
+
+            return PurePhysicsBackend
+        from engine.physics.rapier import RapierPhysicsBackend
+
+        return RapierPhysicsBackend
     return None
 
 

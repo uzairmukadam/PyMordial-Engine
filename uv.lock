@@ -417,6 +417,7 @@ dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pygame-ce" },
+    { name = "rapier3d" },
     { name = "zstandard" },
 ]
 
@@ -425,6 +426,7 @@ requires-dist = [
     { name = "moderngl", specifier = ">=5.10.0" },
     { name = "numpy", specifier = ">=2.0.0" },
     { name = "pygame-ce", specifier = ">=2.5.0" },
+    { name = "rapier3d", specifier = ">=0.36.0" },
     { name = "zstandard", specifier = ">=0.22.0" },
 ]
 

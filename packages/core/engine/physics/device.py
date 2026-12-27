@@ -9,13 +9,16 @@ from __future__ import annotations
 
 from typing import Optional
 
-from engine.physics.handles import BodyHandle, ColliderHandle, NULL_HANDLE
+from engine.physics.handles import BodyHandle, ColliderHandle, JointHandle, NULL_HANDLE
 from engine.physics.types import (
     BodyDescription,
     BodyType,
     ColliderDescription,
     CollisionFilter,
+    JointDescription,
     PhysicsCapabilities,
+    QueryFilter,
+    ShapeCastHit,
 )
 
 
@@ -119,6 +122,14 @@ class PhysicsDevice:
     def is_body_valid(self, handle: BodyHandle) -> bool:
         raise NotImplementedError
 
+    def sleep_body(self, handle: BodyHandle) -> None:
+        """Put a body to sleep immediately."""
+        raise NotImplementedError
+
+    def set_body_additional_mass(self, handle: BodyHandle, mass: float) -> None:
+        """Set an additional mass override for a body."""
+        raise NotImplementedError
+
     # ------------------------------------------------------------------ colliders
     def create_collider(
         self, body: BodyHandle, description: ColliderDescription
@@ -139,6 +150,38 @@ class PhysicsDevice:
     def is_collider_valid(self, handle: ColliderHandle) -> bool:
         raise NotImplementedError
 
+    # ------------------------------------------------------------------ joints
+    def create_joint(self, description: JointDescription) -> JointHandle:
+        """Create a joint between two bodies and return its handle."""
+        raise NotImplementedError
+
+    def destroy_joint(self, handle: JointHandle) -> None:
+        raise NotImplementedError
+
+    def is_joint_valid(self, handle: JointHandle) -> bool:
+        raise NotImplementedError
+
+    def set_joint_limits(
+        self, handle: JointHandle, lower: Optional[float], upper: Optional[float]
+    ) -> None:
+        raise NotImplementedError
+
+    def set_joint_motor(
+        self,
+        handle: JointHandle,
+        velocity: Optional[float] = None,
+        max_force: Optional[float] = None,
+        position: Optional[float] = None,
+    ) -> None:
+        raise NotImplementedError
+
+    # ------------------------------------------------------------------ world config
+    def set_solver_iterations(self, iterations: int) -> None:
+        raise NotImplementedError
+
+    def get_solver_iterations(self) -> int:
+        raise NotImplementedError
+
     # ------------------------------------------------------------------ queries
     def raycast(
         self,
@@ -146,13 +189,39 @@ class PhysicsDevice:
         direction: tuple[float, float, float],
         max_distance: float = 1000.0,
         filter: Optional[CollisionFilter] = None,
+        query_filter: Optional[QueryFilter] = None,
     ) -> Optional[RayHit]:
+        raise NotImplementedError
+
+    def raycast_all(
+        self,
+        origin: tuple[float, float, float],
+        direction: tuple[float, float, float],
+        max_distance: float = 1000.0,
+        filter: Optional[CollisionFilter] = None,
+        query_filter: Optional[QueryFilter] = None,
+    ) -> list[RayHit]:
+        """Return all ray hits along the ray, sorted by distance."""
+        raise NotImplementedError
+
+    def shape_cast(
+        self,
+        description: ColliderDescription,
+        position: tuple[float, float, float],
+        rotation: tuple[float, float, float, float],
+        direction: tuple[float, float, float],
+        max_distance: float = 1000.0,
+        filter: Optional[CollisionFilter] = None,
+        query_filter: Optional[QueryFilter] = None,
+    ) -> Optional[ShapeCastHit]:
+        """Sweep a shape along ``direction`` and return the earliest hit."""
         raise NotImplementedError
 
     def overlap_point(
         self,
         point: tuple[float, float, float],
         filter: Optional[CollisionFilter] = None,
+        query_filter: Optional[QueryFilter] = None,
     ) -> list[OverlapResult]:
         raise NotImplementedError
 
@@ -162,6 +231,7 @@ class PhysicsDevice:
         position: tuple[float, float, float],
         rotation: tuple[float, float, float, float],
         filter: Optional[CollisionFilter] = None,
+        query_filter: Optional[QueryFilter] = None,
     ) -> list[OverlapResult]:
         raise NotImplementedError
 

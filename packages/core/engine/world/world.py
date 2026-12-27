@@ -21,7 +21,7 @@ from engine.ecs.world import World as EcsWorld
 from engine.physics.handles import BodyHandle, ColliderHandle, NULL_HANDLE
 from engine.physics.physics import Physics
 from engine.physics.types import BodyDescription, BodyType, ColliderDescription, ColliderShape
-from engine.physics.ecs_sync import PhysicsSync
+from engine.physics.ecs_sync import PhysicsBody, PhysicsSync
 
 
 class World:
@@ -115,6 +115,18 @@ class World:
         if collider is not None:
             collider_handle = self._physics.create_collider(body, collider)
         self._physics_bindings[entity.index] = (body, collider_handle)
+        try:
+            self._ecs.add_component(
+                entity,
+                PhysicsBody,
+                PhysicsBody(
+                    body=body,
+                    body_type=description.body_type,
+                    sync_enabled=True,
+                ),
+            )
+        except ValueError:
+            pass
         if self._physics_sync is not None:
             self._physics_sync.register(entity, body, description.body_type)
         return body

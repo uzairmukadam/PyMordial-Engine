@@ -1,5 +1,6 @@
-"""Rapier production Physics provider."""
+"""Compatibility shim: backend now lives in Core."""
 
-from pymordial_physics_rapier.device import RapierPhysicsBackend
+import importlib as _importlib
 
-__all__ = ["RapierPhysicsBackend"]
+_mod = _importlib.import_module('engine.physics.rapier.device')
+globals().update({k: v for k, v in vars(_mod).items() if not k.startswith('__')})

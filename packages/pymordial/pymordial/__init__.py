@@ -5,11 +5,11 @@ from engine.runtime.composition import set_default_device_factory
 
 def _create_physics_device(*, reference=False):
     if reference:
-        from pymordial_physics_reference import PurePhysicsBackend
+        from engine.physics.reference import PurePhysicsBackend
 
         return PurePhysicsBackend()
 
-    from pymordial_physics_rapier import RapierPhysicsBackend
+    from engine.physics.rapier import RapierPhysicsBackend
 
     return RapierPhysicsBackend()
 

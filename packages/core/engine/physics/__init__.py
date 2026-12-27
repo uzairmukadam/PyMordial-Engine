@@ -9,7 +9,7 @@ Application owns both and wires physics into the fixed-step lifecycle.
 
 from engine.physics.device import PhysicsDevice, PhysicsDeviceError
 from engine.physics.ecs_sync import PhysicsBody, PhysicsSync
-from engine.physics.handles import BodyHandle, ColliderHandle, NULL_HANDLE
+from engine.physics.handles import BodyHandle, ColliderHandle, JointHandle, NULL_HANDLE
 from engine.physics.physics import Physics
 from engine.physics.types import (
     BodyDescription,
@@ -19,9 +19,13 @@ from engine.physics.types import (
     CollisionFilter,
     CollisionLayer,
     CollisionEvent,
+    JointDescription,
+    JointType,
     OverlapResult,
+    QueryFilter,
     RayHit,
     SensorEvent,
+    ShapeCastHit,
     PhysicsCapabilities,
 )
 
@@ -34,6 +38,7 @@ __all__ = [
     # handles
     "BodyHandle",
     "ColliderHandle",
+    "JointHandle",
     "NULL_HANDLE",
     # types
     "BodyDescription",
@@ -43,7 +48,11 @@ __all__ = [
     "CollisionFilter",
     "CollisionLayer",
     "CollisionEvent",
+    "JointDescription",
+    "JointType",
     "OverlapResult",
+    "QueryFilter",
+    "ShapeCastHit",
     "SensorEvent",
     "PhysicsCapabilities",
     # ecs sync

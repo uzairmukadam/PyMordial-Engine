@@ -12,6 +12,7 @@ dependencies = [
     "zstandard>=0.22.0",
     "moderngl>=5.10.0",
     "pygame-ce>=2.5.0",
+    "rapier3d>=0.36.0",
 ]
 
 [tool.setuptools.packages.find]

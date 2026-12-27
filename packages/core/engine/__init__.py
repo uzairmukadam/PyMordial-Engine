@@ -69,7 +69,7 @@ from engine.graphics.culling import FrustumCuller
 from engine.graphics.shaders import ShaderSource, ShaderCompiler, ShaderIncludeError
 from engine.physics.device import PhysicsDevice, PhysicsDeviceError
 from engine.physics.ecs_sync import PhysicsBody, PhysicsSync
-from engine.physics.handles import BodyHandle, ColliderHandle, NULL_HANDLE
+from engine.physics.handles import BodyHandle, ColliderHandle, JointHandle, NULL_HANDLE
 from engine.physics.physics import Physics
 from engine.physics.types import (
     BodyDescription,
@@ -79,9 +79,13 @@ from engine.physics.types import (
     CollisionFilter,
     CollisionLayer,
     CollisionEvent,
+    JointDescription,
+    JointType,
     OverlapResult,
+    QueryFilter,
     RayHit,
     SensorEvent,
+    ShapeCastHit,
     PhysicsCapabilities,
 )
 from engine.input.input import Input
@@ -220,6 +224,7 @@ __all__ = [
     "PhysicsDeviceError",
     "BodyHandle",
     "ColliderHandle",
+    "JointHandle",
     "NULL_HANDLE",
     "BodyDescription",
     "BodyType",
@@ -228,9 +233,13 @@ __all__ = [
     "CollisionFilter",
     "CollisionLayer",
     "CollisionEvent",
+    "JointDescription",
+    "JointType",
     "OverlapResult",
+    "QueryFilter",
     "RayHit",
     "SensorEvent",
+    "ShapeCastHit",
     "PhysicsCapabilities",
     "PhysicsBody",
     "PhysicsSync",

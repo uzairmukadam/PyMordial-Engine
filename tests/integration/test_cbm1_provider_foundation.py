@@ -197,10 +197,10 @@ def test_unconfigured_core_subsystems_fail_explicitly():
         gfx = app.start_graphics(headless=True)
         assert isinstance(gfx.device, GraphicsDevice)
         app.start_input()
+        # Physics is now a Core built-in as well.
+        app.start_physics()
         with pytest.raises(RuntimeError, match="No default provider"):
             app.start_audio()
-        with pytest.raises(RuntimeError, match="No default provider"):
-            app.start_physics()
         app.shutdown()
     finally:
         import pymordial

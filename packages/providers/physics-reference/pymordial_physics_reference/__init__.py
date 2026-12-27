@@ -1,5 +1,6 @@
-"""Pure-Python reference Physics provider."""
+"""Compatibility shim: backend now lives in Core."""
 
-from pymordial_physics_reference.device import PurePhysicsBackend
+import importlib as _importlib
 
-__all__ = ["PurePhysicsBackend"]
+_mod = _importlib.import_module('engine.physics.reference.device')
+globals().update({k: v for k, v in vars(_mod).items() if not k.startswith('__')})

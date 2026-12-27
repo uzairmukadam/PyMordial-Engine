@@ -8,6 +8,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum, IntFlag
+from typing import Optional
+
+from engine.physics.handles import BodyHandle, ColliderHandle
 
 
 class BodyType(Enum):
@@ -69,6 +72,8 @@ class BodyDescription:
     angular_damping: float = 0.0
     can_sleep: bool = True
     is_sensor: bool = False
+    ccd_enabled: bool = True
+    additional_mass: Optional[float] = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +124,9 @@ class CollisionEvent:
     body_a: BodyHandle
     body_b: BodyHandle
     started: bool  # True = started, False = stopped
+    point: Optional[tuple[float, float, float]] = None
+    normal: Optional[tuple[float, float, float]] = None
+    distance: Optional[float] = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,6 +149,61 @@ class PhysicsCapabilities:
     continuous_detection: bool
 
 
+class JointType(Enum):
+    """Supported joint families."""
+
+    FIXED = "fixed"
+    REVOLUTE = "revolute"
+    PRISMATIC = "prismatic"
+    SPHERICAL = "spherical"
+    DISTANCE = "distance"
+
+
+@dataclass(frozen=True, slots=True)
+class JointDescription:
+    """Configuration for creating a joint between two bodies."""
+
+    joint_type: JointType = JointType.FIXED
+    body_a: BodyHandle = field(default_factory=BodyHandle)
+    body_b: BodyHandle = field(default_factory=BodyHandle)
+    anchor_a: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    anchor_b: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    axis: tuple[float, float, float] = (1.0, 0.0, 0.0)
+    limits: Optional[tuple[float, float]] = None
+    motor_velocity: float = 0.0
+    motor_max_force: float = 0.0
+    motor_position: Optional[float] = None
+    motor_stiffness: float = 0.0
+    motor_damping: float = 0.0
+    contacts_enabled: bool = True
+    distance: float = 1.0  # max length for DISTANCE (rope) joints
+
+
+@dataclass(frozen=True, slots=True)
+class QueryFilter:
+    """Backend-neutral query filtering options."""
+
+    collision_filter: Optional[CollisionFilter] = None
+    exclude_collider: Optional[ColliderHandle] = None
+    exclude_body: Optional[BodyHandle] = None
+    include_sensors: bool = True
+    exclude_dynamic: bool = False
+    exclude_fixed: bool = False
+    exclude_kinematic: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ShapeCastHit:
+    """Result of a shape-cast query."""
+
+    collider: ColliderHandle
+    body: BodyHandle
+    position: tuple[float, float, float]
+    normal: tuple[float, float, float]
+    distance: float
+    time_of_impact: float
+
+
 __all__ = [
     "BodyType",
     "ColliderShape",
@@ -153,4 +216,8 @@ __all__ = [
     "CollisionEvent",
     "SensorEvent",
     "PhysicsCapabilities",
+    "JointType",
+    "JointDescription",
+    "QueryFilter",
+    "ShapeCastHit",
 ]

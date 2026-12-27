@@ -60,6 +60,11 @@ class ColliderHandle(PhysicsHandle):
         super().__init__("collider", index, generation)
 
 
+class JointHandle(PhysicsHandle):
+    def __init__(self, index: int = -1, generation: int = 0) -> None:
+        super().__init__("joint", index, generation)
+
+
 NULL_HANDLE = PhysicsHandle(kind="null", index=-1, generation=0)
 
 
@@ -67,5 +72,6 @@ __all__ = [
     "PhysicsHandle",
     "BodyHandle",
     "ColliderHandle",
+    "JointHandle",
     "NULL_HANDLE",
 ]
