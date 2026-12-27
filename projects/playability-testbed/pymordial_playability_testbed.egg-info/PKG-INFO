@@ -1,0 +1,12 @@
+Metadata-Version: 2.4
+Name: pymordial-playability-testbed
+Version: 1.0.0
+Summary: First real PyMordial manual playability testbed
+Requires-Python: >=3.11
+Requires-Dist: pymordial>=1.0.0
+Requires-Dist: pymordial-module-gameplay>=1.0.0
+Requires-Dist: pymordial-module-level>=1.0.0
+Requires-Dist: pymordial-module-animation>=1.0.0
+Requires-Dist: pymordial-module-ui>=1.0.0
+Requires-Dist: pymordial-module-developer>=1.0.0
+Requires-Dist: pymordial-renderer>=1.0.0

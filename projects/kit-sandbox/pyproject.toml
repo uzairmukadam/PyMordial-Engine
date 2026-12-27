@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pymordial-kit-sandbox"
+version = "1.0.0"
+description = "Phase 1 flycam kit-sandbox verification project"
+requires-python = ">=3.11"
+dependencies = [
+    "pymordial>=1.0.0",
+    "pymordial-module-gameplay>=1.0.0",
+    "pymordial-module-level>=1.0.0",
+    "pymordial-renderer>=1.0.0",
+]
+
+[project.scripts]
+kit-sandbox = "kit_sandbox.__main__:main"
+
+[tool.uv.sources]
+pymordial = { workspace = true }
+pymordial-module-gameplay = { workspace = true }
+pymordial-module-level = { workspace = true }
+pymordial-renderer = { workspace = true }
+
+[tool.setuptools.packages.find]
+include = ["kit_sandbox*"]

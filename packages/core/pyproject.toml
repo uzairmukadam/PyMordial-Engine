@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pymordial-core"
+version = "1.0.0"
+description = "PyMordial minimal Core contracts and mechanisms"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=2.0.0",
+    "zstandard>=0.22.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["engine*"]

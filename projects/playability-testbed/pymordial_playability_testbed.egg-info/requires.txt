@@ -1,0 +1,7 @@
+pymordial>=1.0.0
+pymordial-module-gameplay>=1.0.0
+pymordial-module-level>=1.0.0
+pymordial-module-animation>=1.0.0
+pymordial-module-ui>=1.0.0
+pymordial-module-developer>=1.0.0
+pymordial-renderer>=1.0.0

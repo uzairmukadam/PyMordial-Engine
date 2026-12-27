@@ -1,0 +1,9 @@
+Metadata-Version: 2.4
+Name: pymordial-kit-sandbox
+Version: 1.0.0
+Summary: Phase 1 flycam kit-sandbox verification project
+Requires-Python: >=3.11
+Requires-Dist: pymordial>=1.0.0
+Requires-Dist: pymordial-module-gameplay>=1.0.0
+Requires-Dist: pymordial-module-level>=1.0.0
+Requires-Dist: pymordial-renderer>=1.0.0
