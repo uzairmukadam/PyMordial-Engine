@@ -328,6 +328,46 @@ class RapierPhysicsBackend(PhysicsDevice):
         self._body_map.pop(bid, None)
         self._query_dirty = True
 
+    def set_body_transforms(self, bodies, positions, rotations) -> None:
+        world_bodies = self._world.rigid_bodies
+        bodies_map = self._bodies
+        for i, handle in enumerate(bodies):
+            rh = bodies_map.get(handle.index)
+            if rh is None:
+                continue
+            body = world_bodies.get(rh)
+            if body is None:
+                continue
+            pos = positions[i]
+            rot = rotations[i]
+            position = (float(pos[0]), float(pos[1]), float(pos[2]))
+            rotation = (float(rot[0]), float(rot[1]), float(rot[2]), float(rot[3]))
+            if body.body_type == rp.RigidBodyType.KINEMATIC_POSITION_BASED:
+                body.set_next_kinematic_position(_isometry(position, rotation))
+            else:
+                body.position = _isometry(position, rotation)
+                body.wake_up()
+        self._query_dirty = True
+
+    def get_body_transforms(self, bodies):
+        world_bodies = self._world.rigid_bodies
+        bodies_map = self._bodies
+        positions = []
+        rotations = []
+        for handle in bodies:
+            rh = bodies_map.get(handle.index)
+            body = world_bodies.get(rh) if rh is not None else None
+            if body is None:
+                positions.append((0.0, 0.0, 0.0))
+                rotations.append((0.0, 0.0, 0.0, 1.0))
+                continue
+            pos = body.position.translation
+            rot = body.position.rotation
+            t = rot.to_tuple()
+            positions.append((float(pos.x), float(pos.y), float(pos.z)))
+            rotations.append((float(t[0]), float(t[1]), float(t[2]), float(t[3])))
+        return positions, rotations
+
     def set_body_transform(
         self,
         handle: BodyHandle,

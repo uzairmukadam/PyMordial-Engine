@@ -101,6 +101,12 @@ class Physics:
     def get_body_transform(self, handle: BodyHandle):
         return self._device.get_body_transform(handle)
 
+    def set_body_transforms(self, bodies, positions, rotations) -> None:
+        self._device.set_body_transforms(bodies, positions, rotations)
+
+    def get_body_transforms(self, bodies):
+        return self._device.get_body_transforms(bodies)
+
     def set_body_linear_velocity(self, handle: BodyHandle, velocity) -> None:
         self._device.set_body_linear_velocity(handle, tuple(velocity))
 

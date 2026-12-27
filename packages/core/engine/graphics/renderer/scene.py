@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from engine.ecs.transforms import trs_to_mat4
 from engine.graphics.renderer.materials import RendererMaterial
 
 
@@ -64,11 +65,15 @@ class RenderScene:
     instances: list[RenderInstance] = field(default_factory=list)
     lights: list[RenderLight] = field(default_factory=list)
     cameras: list[object] = field(default_factory=list)
+    _instance_cache: dict[int, RenderInstance] = field(
+        default_factory=dict, init=False, repr=False
+    )
 
     def clear(self) -> None:
         self.instances.clear()
         self.lights.clear()
         self.cameras.clear()
+        self._instance_cache.clear()
 
     def extract_from_ecs(self, ecs, registrations: dict) -> "RenderScene":
         """Bounded extraction: ECS is queried once; renderer objects are reused.
@@ -77,32 +82,49 @@ class RenderScene:
         clear_scene_lights() and must not be cleared by instance extraction.
         """
         self.instances.clear()
-        for entity, registration in tuple(registrations.items()):
+        cache = self._instance_cache
+        live_keys: list[int] = []
+        for entity, registration in registrations.items():
             if not ecs.is_alive(entity):
                 continue
             transform = ecs.get_transform(entity)
             if transform is None:
                 continue
-            model = np.eye(4, dtype=np.float32)
-            model[:3, 3] = transform.position
-            model[:3, :3] = np.eye(3, dtype=np.float32) * transform.scale
-            from engine.ecs.transforms import trs_to_mat4
             model = trs_to_mat4(transform.position, transform.rotation, transform.scale)
-            self.instances.append(RenderInstance(
-                entity=entity,
-                mesh=registration["mesh"],
-                material=registration["material"],
-                transform=model,
-                skinned=bool(registration.get("skinned", False)),
-                skin_palette=registration.get("skin_palette"),
-                cast_shadow=bool(registration.get("cast_shadow", True)),
-                receive_shadow=bool(registration.get("receive_shadow", True)),
-                bounds=registration.get("bounds"),
-            ))
+            key = entity.index
+            instance = cache.get(key)
+            if instance is None:
+                instance = RenderInstance(
+                    entity=entity,
+                    mesh=registration["mesh"],
+                    material=registration["material"],
+                    transform=model,
+                )
+                cache[key] = instance
+            else:
+                instance.entity = entity
+                instance.mesh = registration["mesh"]
+                instance.material = registration["material"]
+                instance.transform = model
+            instance.skinned = bool(registration.get("skinned", False))
+            instance.skin_palette = registration.get("skin_palette")
+            instance.cast_shadow = bool(registration.get("cast_shadow", True))
+            instance.receive_shadow = bool(registration.get("receive_shadow", True))
+            instance.bounds = registration.get("bounds")
+            self.instances.append(instance)
+            live_keys.append(key)
+        if len(cache) != len(live_keys):
+            live = set(live_keys)
+            for key in list(cache):
+                if key not in live:
+                    cache.pop(key, None)
         return self
 
     def create_view(self, camera: object, viewport: tuple[int, int]) -> RenderView:
         view = RenderView(camera=camera, viewport=viewport)
-        view.visible_instances = [i for i in self.instances if i.visible]
+        visible = view.visible_instances
+        for instance in self.instances:
+            if instance.visible:
+                visible.append(instance)
         view.lights = list(self.lights)
         return view

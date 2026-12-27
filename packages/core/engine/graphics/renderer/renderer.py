@@ -1189,6 +1189,10 @@ class FirstPartyRenderer:
         self._shadow_matrix = np.eye(4, dtype=np.float32)
         self.hiz = HiZPyramid(init_rw, init_rh)
         self.visibility = Visibility()
+        # Reusable per-frame scratch buffers (avoid reallocating each frame).
+        self._batch_cache: dict[tuple, list] = {}
+        self._casters: list = []
+        self._receivers: list = []
         self.geaa = GEAAConfig(GEAAQuality.MEDIUM if settings.geaa_quality != "off" else GEAAQuality.OFF)
         self.ssrt = SSRTTransport(self.graphics, self.hiz, settings.ssrt)
         self.ssrt_gi = SSRTGI(self.ssrt, settings.gi)
@@ -2178,11 +2182,21 @@ void main() {
         return self.scene.create_view(camera,(self.graphics.width,self.graphics.height))
 
     def _batch_instances(self, view: RenderView) -> dict[tuple, list]:
-        batches={}
+        batches = self._batch_cache
+        batches.clear()
         for instance in view.visible_instances:
-            key=(instance.mesh,instance.material.name,instance.material.shading_model.value,
-                 instance.material.alpha_mode.value,instance.skinned)
-            batches.setdefault(key,[]).append(instance)
+            key = (
+                instance.mesh,
+                instance.material.name,
+                instance.material.shading_model.value,
+                instance.material.alpha_mode.value,
+                instance.skinned,
+            )
+            bucket = batches.get(key)
+            if bucket is None:
+                batches[key] = [instance]
+            else:
+                bucket.append(instance)
         return batches
 
     def _world_bounds_points(self, inst) -> list[np.ndarray]:
@@ -2836,12 +2850,15 @@ void main() {
             # Shadow casters come from the full extracted scene, not the
             # camera-visible instance list, so off-screen geometry still casts.
             shadow_instances = self.scene.instances or view.visible_instances
-            casters = [
-                i for i in shadow_instances if getattr(i, "cast_shadow", False)
-            ]
-            receivers = [
-                i for i in shadow_instances if getattr(i, "receive_shadow", False)
-            ]
+            casters = self._casters
+            receivers = self._receivers
+            casters.clear()
+            receivers.clear()
+            for instance in shadow_instances:
+                if getattr(instance, "cast_shadow", False):
+                    casters.append(instance)
+                if getattr(instance, "receive_shadow", False):
+                    receivers.append(instance)
             for instance in casters:
                 self.shadow_manager.register_caster_update(
                     instance.entity,

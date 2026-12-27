@@ -78,6 +78,35 @@ class PhysicsDevice:
         """Return ((x,y,z), (x,y,z,w)) or None if invalid/stale."""
         raise NotImplementedError
 
+    def set_body_transforms(self, bodies, positions, rotations) -> None:
+        """Set transforms for multiple bodies in one batch call."""
+        for i, handle in enumerate(bodies):
+            pos = positions[i]
+            rot = rotations[i]
+            self.set_body_transform(
+                handle,
+                (float(pos[0]), float(pos[1]), float(pos[2])),
+                (float(rot[0]), float(rot[1]), float(rot[2]), float(rot[3])),
+            )
+
+    def get_body_transforms(self, bodies):
+        """Read transforms for multiple bodies.
+
+        Returns ``(positions, rotations)`` parallel sequences; missing/stale
+        bodies get identity values.
+        """
+        positions = []
+        rotations = []
+        for handle in bodies:
+            transform = self.get_body_transform(handle)
+            if transform is None:
+                positions.append((0.0, 0.0, 0.0))
+                rotations.append((0.0, 0.0, 0.0, 1.0))
+            else:
+                positions.append(transform[0])
+                rotations.append(transform[1])
+        return positions, rotations
+
     def set_body_linear_velocity(
         self, handle: BodyHandle, velocity: tuple[float, float, float]
     ) -> None:
