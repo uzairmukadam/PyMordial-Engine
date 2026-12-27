@@ -15,6 +15,12 @@ Modules are built on top of the `engine` package.
 | API cheat-sheet | [Core API Reference](reference/CORE_API.md) |
 | AI agents working on Core | [Agent Guide](AGENT_GUIDE.md) |
 
+## Modules (first-party)
+
+- [Input Actions](modules/INPUT_ACTIONS.md)
+- [Camera](modules/CAMERA.md)
+- [Level](modules/LEVEL.md)
+
 ## Mental model
 
 ```text

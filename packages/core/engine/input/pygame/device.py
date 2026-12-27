@@ -524,6 +524,14 @@ class PygameInputDevice(InputDevice):
             return
         pygame.event.set_grab(active)
         pygame.mouse.set_visible(not active)
+        # SDL relative mouse mode gives game-style capture (cursor hidden/locked,
+        # endless relative motion) where supported.
+        set_relative = getattr(pygame.mouse, "set_relative_mode", None)
+        if callable(set_relative):
+            try:
+                set_relative(bool(active))
+            except Exception:
+                pass
         if active:
             # Drain any pending relative delta so enabling capture does not jump.
             pygame.mouse.get_rel()

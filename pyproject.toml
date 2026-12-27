@@ -12,8 +12,19 @@ dev = [
 [tool.uv.workspace]
 members = [
     "packages/core",
+    "packages/modules/input-actions",
+    "packages/modules/camera",
+    "packages/modules/level",
+    "projects/core-demo",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
+pythonpath = [
+    "packages/core",
+    "packages/modules/input-actions",
+    "packages/modules/camera",
+    "packages/modules/level",
+    "projects/core-demo",
+]

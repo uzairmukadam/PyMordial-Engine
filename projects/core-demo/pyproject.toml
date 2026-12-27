@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pymordial-core-demo"
+version = "0.1.0"
+description = "Minimal Core + Input Actions + Camera + Level demo"
+requires-python = ">=3.11"
+dependencies = [
+    "pymordial-core",
+    "pymordial-module-input-actions",
+    "pymordial-module-camera",
+    "pymordial-module-level",
+]
+
+[tool.setuptools.packages.find]
+include = ["core_demo*"]

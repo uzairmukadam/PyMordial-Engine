@@ -136,6 +136,19 @@ class Application:
             return self.graphics
         if presenter is None and not headless and device is None:
             presenter = self._resolve_window_presenter(width, height)
+        if not headless and presenter is not None:
+            # Adopt the actual window size when a window already exists (e.g.
+            # started by the input backend at its default size), otherwise the
+            # GL viewport can be smaller than the window.
+            getter = getattr(presenter, "current_drawable_size", None)
+            if callable(getter):
+                try:
+                    size = getter()
+                    w, h = int(size[0]), int(size[1])
+                    if w > 0 and h > 0:
+                        width, height = w, h
+                except Exception:
+                    pass
         graphics = Graphics(
             width=width,
             height=height,

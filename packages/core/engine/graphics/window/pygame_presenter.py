@@ -207,6 +207,21 @@ class PygameWindowPresenter:
         if self._last_flags is None or not (self._last_flags & (_NOFRAME_FLAG | _FULLSCREEN_FLAG)):
             self._windowed_size = size
 
+    def current_drawable_size(self) -> tuple[int, int]:
+        """Return the current window/drawable pixel size (best effort)."""
+        surface = pygame.display.get_surface()
+        if surface is not None:
+            w, h = surface.get_size()
+            if w > 0 and h > 0:
+                return (int(w), int(h))
+        try:
+            w, h = pygame.display.get_window_size()
+            if w > 0 and h > 0:
+                return (int(w), int(h))
+        except Exception:
+            pass
+        return (1280, 720)
+
     def query_capabilities(self) -> dict:
         """Query display modes, resolutions, refresh rates, monitors, and DPI."""
         display_count = 1
