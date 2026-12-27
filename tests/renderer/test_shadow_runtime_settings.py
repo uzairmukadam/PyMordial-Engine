@@ -1,4 +1,4 @@
-"""Runtime S2 shadow configuration and safe GPU resource rebuild tests."""
+﻿"""Runtime S2 shadow configuration and safe GPU resource rebuild tests."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 import engine
-from pymordial_renderer import (
+from engine.graphics.renderer import (
     FirstPartyRenderer,
     RendererMaterial,
     RendererSettings,

@@ -1,4 +1,4 @@
-"""Focused shadow foundation and correctness tests.
+﻿"""Focused shadow foundation and correctness tests.
 
 Uses a deterministic headless scene (ground plane + separated casters + a
 directional light) and verifies actual shadowed versus illuminated regions via
@@ -10,7 +10,7 @@ from __future__ import annotations
 import numpy as np
 
 import engine
-from pymordial_renderer import (
+from engine.graphics.renderer import (
     FirstPartyRenderer,
     RendererMaterial,
     RendererSettings,

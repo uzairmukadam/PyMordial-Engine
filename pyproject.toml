@@ -12,20 +12,6 @@ dev = [
 [tool.uv.workspace]
 members = [
     "packages/core",
-    "packages/pymordial",
-    "packages/modules/gameplay",
-    "packages/modules/level",
-    "packages/modules/animation",
-    "packages/modules/ui",
-    "packages/modules/developer",
-    "packages/modules/renderer",
-    "projects/playability-testbed",
-    "projects/kit-sandbox",
-    "packages/providers/physics-rapier",
-    "packages/providers/physics-reference",
-    "packages/providers/input-pygame",
-    "packages/providers/audio-pygame",
-    "packages/providers/graphics-opengl",
 ]
 
 [tool.pytest.ini_options]

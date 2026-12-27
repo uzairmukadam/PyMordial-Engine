@@ -1,4 +1,4 @@
-import pytest
+﻿import pytest
 import subprocess
 import sys
 
@@ -7,7 +7,7 @@ from engine.audio.device import AudioDevice
 from engine.graphics.device import GraphicsDevice
 from engine.graphics.types import GraphicsCapabilities
 from engine.input.device import InputDevice
-from pymordial_physics_reference import PurePhysicsBackend
+from engine.physics.reference import PurePhysicsBackend
 
 
 def test_application_world_share_authoritative_ecs():
@@ -202,6 +202,4 @@ def test_unconfigured_core_subsystems_fail_explicitly():
         app.start_audio()
         app.shutdown()
     finally:
-        import pymordial
-
-        pymordial.install_standard_providers()
+        pass

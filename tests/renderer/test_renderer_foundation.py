@@ -1,7 +1,7 @@
-import numpy as np
+﻿import numpy as np
 
 import engine
-from pymordial_renderer import (
+from engine.graphics.renderer import (
     FirstPartyRenderer,
     RendererSettings,
     RendererMaterial,
@@ -13,8 +13,6 @@ from pymordial_renderer import (
     ShadowSystem,
     SurfaceData,
 )
-from pymordial_animation import Skeleton, SkeletonBone, BoneTransform, Pose
-from pymordial_renderer.animation import pose_to_skin_palette
 
 
 def test_surface_and_variant_contracts():
@@ -97,18 +95,6 @@ def test_registered_lights_survive_extraction():
     app.shutdown()
 
 
-def test_skin_palette_from_animation_pose():
-    skeleton = Skeleton((
-        SkeletonBone("root"),
-        SkeletonBone("child", "root"),
-    ))
-    pose = Pose(skeleton)
-    pose.set_local("child", BoneTransform(translation=(1.0, 2.0, 0.0)))
-    palette = pose_to_skin_palette(pose)
-    assert palette.shape == (64, 16)
-    assert np.any(palette[1, :] != np.eye(4, dtype=np.float32).reshape(-1))
-
-
 def test_shadow_system_cache_and_diagnostics():
     shadows = ShadowSystem(512)
     assert shadows.allocate_directional(("light", 1))
@@ -124,8 +110,8 @@ def test_deferred_lighting_uses_multiple_point_and_spot_lights():
     """The deferred lighting path is the sole direct-lighting route and
     supports arrays of point/spot lights (Forward+ replacement)."""
     import inspect
-    from pymordial_renderer import renderer as renderer_module
-    from pymordial_renderer.renderer import FirstPartyRenderer
+    from engine.graphics.renderer import renderer as renderer_module
+    from engine.graphics.renderer.renderer import FirstPartyRenderer
 
     frame_src = inspect.getsource(FirstPartyRenderer.render_frame)
     assert "render_deferred_lighting" in frame_src

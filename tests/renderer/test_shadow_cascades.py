@@ -1,4 +1,4 @@
-"""Deterministic S2 cascade / filtering / coverage tests.
+﻿"""Deterministic S2 cascade / filtering / coverage tests.
 
 All checks compare actual shadow depth/map and final rendered pixels via
 headless framebuffer readback, not only draw submissions.
@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 import engine
-from pymordial_renderer import (
+from engine.graphics.renderer import (
     DebugView,
     FirstPartyRenderer,
     RendererMaterial,

@@ -1,6 +1,7 @@
+﻿import engine
 import numpy as np
 
-from pymordial_renderer import (
+from engine.graphics.renderer import (
     SurfaceDataLayout,
     HiZPyramid,
     Bounds,
@@ -22,9 +23,8 @@ def test_surface_data_layout_is_compact_and_semantic():
 
 
 def test_surface_targets_allocate_all_semantic_resources():
-    import pymordial
-    from pymordial_renderer import SurfaceDataTargets
-    app = pymordial.Application(pymordial.AppConfig(name="surface-targets", headless=True))
+    from engine.graphics.renderer import SurfaceDataTargets
+    app = engine.Application(engine.AppConfig(name="surface-targets", headless=True))
     gfx = app.start_graphics(headless=True)
     targets = SurfaceDataTargets(gfx, 64, 64)
     assert targets.depth.index >= 0

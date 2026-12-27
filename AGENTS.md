@@ -5,9 +5,7 @@
 Before broad source inspection, read:
 
 1. [README](README.md)
-2. [Architecture overview](docs/architecture/ARCHITECTURE.md)
-3. The relevant subsystem architecture document
-4. The relevant API reference
+2. The relevant package under `packages/core/engine/`
 
 Inspect only the source files needed for the current task. Stop after sufficient
 evidence is available.
@@ -86,6 +84,6 @@ Before adding a dependency:
 
 ## Where to start
 
-Use [Feature placement](docs/guides/EXTENDING_PYMORDIAL.md) for placement
-questions and [Provider authoring](docs/guides/PROVIDER_AUTHORING.md) for
-backend implementation work.
+Use the `packages/core/engine/` package layout: subsystem contracts and built-in
+implementations live together under each subsystem (e.g. `graphics/`, `physics/`,
+`audio/`, `input/`, `resources/`, `world/`, `runtime/`, `ecs/`, `tasks/`).

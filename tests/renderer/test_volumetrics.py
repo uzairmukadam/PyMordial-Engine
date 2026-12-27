@@ -1,3 +1,4 @@
+﻿import engine
 """Focused tests for W3-4 volumetric media and GPU particles.
 
 Tests:
@@ -13,7 +14,7 @@ Tests:
 
 import numpy as np
 
-from pymordial_renderer import (
+from engine.graphics.renderer import (
     VolumeMaterial,
     VolumeDensitySource,
     VolumeSourceType,
@@ -246,7 +247,7 @@ def test_gpu_particle_system_emitter_lifecycle():
     ps._billboard_program = None
     ps._density_injection_program = None
     ps._initialized = False
-    ps.diagnostics = __import__("pymordial_renderer.particle_system", fromlist=["ParticleDiagnostics"]).ParticleDiagnostics(particle_capacity=1000)
+    ps.diagnostics = __import__("engine.graphics.renderer.particle_system", fromlist=["ParticleDiagnostics"]).ParticleDiagnostics(particle_capacity=1000)
 
     emitter = ParticleEmitter(
         emitter_id="smoke-1",
@@ -272,7 +273,7 @@ def test_particle_output_modes():
 
 def test_no_cpu_per_particle_loop_in_render_volumetric():
     import inspect
-    from pymordial_renderer.renderer import FirstPartyRenderer
+    from engine.graphics.renderer.renderer import FirstPartyRenderer
     source = inspect.getsource(FirstPartyRenderer.render_volumetric)
     assert "for instance in" not in source
     assert "for particle in" not in source
@@ -281,8 +282,7 @@ def test_no_cpu_per_particle_loop_in_render_volumetric():
 
 
 def test_capabilities_have_actual_api():
-    import pymordial
-    app = pymordial.Application(pymordial.AppConfig(name="caps-check", headless=True))
+    app = engine.Application(engine.AppConfig(name="caps-check", headless=True))
     gfx = app.start_graphics(headless=True)
     caps = gfx.capabilities
     device = gfx.device

@@ -1,3 +1,4 @@
+﻿import engine
 """Integration tests for W3-3B GPU SSRT implementation.
 
 Verifies:
@@ -14,7 +15,7 @@ Verifies:
 
 import numpy as np
 
-from pymordial_renderer import (
+from engine.graphics.renderer import (
     FirstPartyRenderer,
     RendererSettings,
     SSRTSettings,
@@ -37,7 +38,7 @@ from pymordial_renderer import (
 def test_no_cpu_production_proxy_in_render_ssrt():
     """Production render_ssrt must not loop visible instances with fake UV/depth/normal."""
     import inspect
-    from pymordial_renderer.renderer import FirstPartyRenderer
+    from engine.graphics.renderer.renderer import FirstPartyRenderer
     source = inspect.getsource(FirstPartyRenderer.render_ssrt)
     # The CPU proxy pattern must not exist in production.
     assert "uv = (0.5, 0.5)" not in source
@@ -51,7 +52,7 @@ def test_no_cpu_production_proxy_in_render_ssrt():
 def test_hi_z_consumed_not_produced_by_ssrt():
     """SSRT consumes W3-2 Hi-Z; does not produce a duplicate hierarchy."""
     import inspect
-    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
+    from engine.graphics.renderer.ssrt_passes import SSRTGpuPasses
     source = inspect.getsource(SSRTGpuPasses)
     # SSRT should reference hiz as input (bind_texture of hiz_tex)
     assert "u_HiZ" in source or "HiZ" in source
@@ -63,7 +64,7 @@ def test_hi_z_consumed_not_produced_by_ssrt():
 def test_gi_ao_share_diffuse_transport():
     """GI and AO use the same SSRTDiffuseResult / ssrt_diffuse_transport."""
     import inspect
-    from pymordial_renderer.ssrt_shaders import SSRT_DIFFUSE
+    from engine.graphics.renderer.ssrt_shaders import SSRT_DIFFUSE
     source = SSRT_DIFFUSE
     # One shared diffuse transport function
     assert "ssrt_diffuse_transport" in source
@@ -76,7 +77,7 @@ def test_gi_ao_share_diffuse_transport():
 def test_ssr_has_real_shader_declarations():
     """SSR must have real GPU shader/pass declarations."""
     import inspect
-    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
+    from engine.graphics.renderer.ssrt_passes import SSRTGpuPasses
     source = inspect.getsource(SSRTGpuPasses)
     assert "render_specular_pass" in source
     assert "u_ConfidenceThreshold" in source
@@ -90,7 +91,7 @@ def test_refraction_pass_binds_material_params():
     (ior, thickness, absorption_color, absorption_distance, roughness) instead
     of hardcoded shader locals, without touching RendererMaterial."""
     import inspect
-    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
+    from engine.graphics.renderer.ssrt_passes import SSRTGpuPasses
     source = inspect.getsource(SSRTGpuPasses)
     assert "u_Ior" in source
     assert "u_Thickness" in source
@@ -135,7 +136,7 @@ def test_refraction_thickness_affects_result():
 
 def test_material_classification():
     """Material alpha modes classify into correct queues."""
-    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
+    from engine.graphics.renderer.ssrt_passes import SSRTGpuPasses
     class FakeInstance:
         def __init__(self, alpha_mode, transmission=0.0):
             self.material = FakeMaterial(alpha_mode, transmission)
@@ -164,7 +165,7 @@ def test_material_classification():
 
 def test_transparent_sorting_deterministic():
     """Transparent queue sorting is deterministic and back-to-front."""
-    from pymordial_renderer.ssrt_passes import RenderQueue
+    from engine.graphics.renderer.ssrt_passes import RenderQueue
     import numpy as np
 
     class FakeInstance:
@@ -192,8 +193,7 @@ def test_transparent_sorting_deterministic():
 
 def test_capabilities_have_actual_api():
     """Advertised W3-3 capabilities correspond to actual Graphics API."""
-    import pymordial
-    app = pymordial.Application(pymordial.AppConfig(name="caps-check", headless=True))
+    app = engine.Application(engine.AppConfig(name="caps-check", headless=True))
     gfx = app.start_graphics(headless=True)
     caps = gfx.capabilities
     device = gfx.device
@@ -237,7 +237,7 @@ def test_disabled_effects_clear_safe_defaults():
     """Disabled SSRT sub-effects clear outputs to safe defaults instead of
     leaving stale/zero data that would corrupt composition."""
     import inspect
-    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
+    from engine.graphics.renderer.ssrt_passes import SSRTGpuPasses
     source = inspect.getsource(SSRTGpuPasses)
     assert "_clear_target" in source
     # GI disabled -> zero radiance (composition falls back to environment)
@@ -252,7 +252,7 @@ def test_disabled_effects_clear_safe_defaults():
 def test_opaque_composition_binds_environment_fallback():
     """u_Environment must always bind a valid texture (fallback when None)."""
     import inspect
-    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
+    from engine.graphics.renderer.ssrt_passes import SSRTGpuPasses
     source = inspect.getsource(SSRTGpuPasses)
     assert "_environment_fallback" in source
     assert "environment_tex if environment_tex is not None else self._environment_fallback" in source
@@ -262,11 +262,10 @@ def test_opaque_composition_binds_environment_fallback():
 
 def test_ssrt_gpu_default_targets_match_full_resolution():
     """SSRT effect targets default to full active render resolution."""
-    import pymordial
-    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
+    from engine.graphics.renderer.ssrt_passes import SSRTGpuPasses
 
-    app = pymordial.Application(
-        pymordial.AppConfig(name="ssrt-full-res", headless=True)
+    app = engine.Application(
+        engine.AppConfig(name="ssrt-full-res", headless=True)
     )
     gfx = app.start_graphics(headless=True)
     try:
@@ -297,10 +296,9 @@ def test_ssrt_gpu_resize_respects_resolution_scale():
     """SSRTGpuPasses.resize recreates effect targets at render * scale and
     opaque_hdr at full active resolution; Hi-Z pyramid is resynced by the
     renderer via resize_targets()."""
-    import pymordial
-    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
+    from engine.graphics.renderer.ssrt_passes import SSRTGpuPasses
 
-    app = pymordial.Application(pymordial.AppConfig(name="ssrt-resize", headless=True))
+    app = engine.Application(engine.AppConfig(name="ssrt-resize", headless=True))
     gfx = app.start_graphics(headless=True)
     try:
         settings = RendererSettings()
@@ -338,10 +336,9 @@ def test_ssrt_inverse_screen_size_matches_target_dims():
     (ssrt scale for effect targets, full size for opaque_hdr), never from
     stale drawable dimensions, so fullscreen quads cover each target exactly
     and effect textures are sampled over their full [0, 1] extent."""
-    import pymordial
-    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
+    from engine.graphics.renderer.ssrt_passes import SSRTGpuPasses
 
-    app = pymordial.Application(pymordial.AppConfig(name="ssrt-inv-screen", headless=True))
+    app = engine.Application(engine.AppConfig(name="ssrt-inv-screen", headless=True))
     gfx = app.start_graphics(headless=True)
     try:
         settings = RendererSettings()
@@ -355,7 +352,7 @@ def test_ssrt_inverse_screen_size_matches_target_dims():
         assert passes._inv_ssrt_size == (1.0 / sw, 1.0 / sh)
         assert passes._inv_full_size == (1.0 / dw, 1.0 / dh)
 
-        # Resize: sizes track the new render dimensions × scale.
+        # Resize: sizes track the new render dimensions Ã— scale.
         passes.resize(200, 150)
         sw2 = max(1, int(200 * settings.ssrt.resolution_scale))
         sh2 = max(1, int(150 * settings.ssrt.resolution_scale))
@@ -390,7 +387,7 @@ def _make_transport():
 
 def test_gi_output_resource_exists():
     """GI produces a transient IndirectDiffuseRadiance resource."""
-    from pymordial_renderer.ssrt_passes import SSRTGpuResources
+    from engine.graphics.renderer.ssrt_passes import SSRTGpuResources
     res = SSRTGpuResources()
     assert res.indirect_diffuse is None  # not allocated until initialize
     # The resource field exists as a concept
@@ -404,7 +401,7 @@ def test_gi_output_resource_exists():
 def test_no_material_mutation_from_lighting():
     """RendererMaterial must not be mutated to store dynamic lighting."""
     import inspect
-    from pymordial_renderer.renderer import FirstPartyRenderer
+    from engine.graphics.renderer.renderer import FirstPartyRenderer
     source = inspect.getsource(FirstPartyRenderer.render_ssrt)
     assert "material.emissive" not in source
     assert "material.ao" not in source
@@ -429,8 +426,7 @@ def test_ssrt_transport_is_shared():
 def _render_ao_visibility(*, with_occluder: bool) -> np.ndarray:
     """Render a flat ground plane with AO-only SSRT and return visibility."""
     import engine
-    import pymordial
-    from pymordial_renderer import RenderLight, VolumetricSettings
+    from engine.graphics.renderer import RenderLight, VolumetricSettings
 
     app = engine.Application(
         engine.AppConfig(name="ssrt-ao-regression", headless=True)
@@ -531,7 +527,7 @@ def test_gi_default_sample_count_is_eight():
 
 def test_ssrt_noise_mode_static_and_random():
     """SSRT sampling noise has two modes: static (default) and random."""
-    from pymordial_renderer import SSRTSettings
+    from engine.graphics.renderer import SSRTSettings
 
     s = SSRTSettings()
     assert s.noise_mode == "static"
@@ -548,8 +544,8 @@ def test_ssrt_noise_mode_static_and_random():
 def test_ssrt_frame_offset_uniform_plumbed():
     """Per-frame noise seed is passed to all SSRT passes as u_FrameOffset."""
     import inspect
-    from pymordial_renderer.ssrt_shaders import SSRT_COMMON
-    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
+    from engine.graphics.renderer.ssrt_shaders import SSRT_COMMON
+    from engine.graphics.renderer.ssrt_passes import SSRTGpuPasses
 
     assert "uniform float u_FrameOffset;" in SSRT_COMMON
     src = inspect.getsource(SSRTGpuPasses)
@@ -560,8 +556,8 @@ def test_ssrt_frame_offset_uniform_plumbed():
 def test_refraction_uses_transmission_gbuffer():
     """Transmissive surfaces have a dedicated G-buffer; refraction reads it."""
     import inspect
-    from pymordial_renderer.renderer import FirstPartyRenderer
-    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
+    from engine.graphics.renderer.renderer import FirstPartyRenderer
+    from engine.graphics.renderer.ssrt_passes import SSRTGpuPasses
 
     passes_src = inspect.getsource(SSRTGpuPasses)
     assert "u_TransDepth" in passes_src
@@ -576,8 +572,8 @@ def test_refraction_per_material_attributes_and_thick_model():
     """Refraction reads per-material ior/thickness/roughness from the
     transmission G-buffer and uses a two-interface (entry+exit) model."""
     import inspect
-    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
-    from pymordial_renderer.ssrt_shaders import SSRT_REFRACTION
+    from engine.graphics.renderer.ssrt_passes import SSRTGpuPasses
+    from engine.graphics.renderer.ssrt_shaders import SSRT_REFRACTION
 
     passes_src = inspect.getsource(SSRTGpuPasses)
     assert "u_TransMaterial" in passes_src
@@ -594,8 +590,7 @@ def test_refraction_per_material_attributes_and_thick_model():
 def _render_refraction_scene():
     """Render a scene with a transmissive box; return refraction target."""
     import engine
-    import pymordial
-    from pymordial_renderer import RenderLight, VolumetricSettings
+    from engine.graphics.renderer import RenderLight, VolumetricSettings
 
     app = engine.Application(engine.AppConfig(name="ssrt-refract", headless=True))
     try:
@@ -676,7 +671,7 @@ def test_ssrt_hemisphere_sampling_is_two_dimensional():
     fract(i * 0.618), collapsing every sample onto a 1-D spiral. That produced
     a fixed dotted/dashed pattern over the screen.
     """
-    from pymordial_renderer.ssrt_shaders import SSRT_DIFFUSE
+    from engine.graphics.renderer.ssrt_shaders import SSRT_DIFFUSE
 
     assert "0.7548776662466927" in SSRT_DIFFUSE
     assert "0.5698402909980532" in SSRT_DIFFUSE
@@ -686,8 +681,8 @@ def test_ssrt_hemisphere_sampling_is_two_dimensional():
 def test_ssrt_combined_diffuse_pass_uses_mrt():
     """GI and AO share one diffuse ray set via a combined MRT pass."""
     import inspect
-    from pymordial_renderer.ssrt_passes import SSRTGpuPasses
-    from pymordial_renderer.renderer import FirstPartyRenderer
+    from engine.graphics.renderer.ssrt_passes import SSRTGpuPasses
+    from engine.graphics.renderer.renderer import FirstPartyRenderer
 
     passes_src = inspect.getsource(SSRTGpuPasses)
     assert "render_diffuse_combined_pass" in passes_src
@@ -705,8 +700,7 @@ def test_ssrt_combined_diffuse_pass_uses_mrt():
 def _render_ssrt_gi_ao() -> tuple[np.ndarray, np.ndarray]:
     """Render a simple occluder scene with GI+AO enabled; return (GI, vis)."""
     import engine
-    import pymordial
-    from pymordial_renderer import RenderLight, VolumetricSettings
+    from engine.graphics.renderer import RenderLight, VolumetricSettings
 
     app = engine.Application(engine.AppConfig(name="ssrt-combined", headless=True))
     try:
@@ -798,7 +792,7 @@ def test_ssrt_hiz_reject_uses_linear_depth():
     window depth. Window depth is non-linear, so a fixed window-space epsilon
     spans many world units at typical near/far ranges and the hierarchy would
     almost never skip (degrading to a naive max-step march)."""
-    from pymordial_renderer.ssrt_shaders import SSRT_TRAVERSAL
+    from engine.graphics.renderer.ssrt_shaders import SSRT_TRAVERSAL
 
     assert "mip_linear" in SSRT_TRAVERSAL
     assert "ray_linear < mip_linear - " in SSRT_TRAVERSAL

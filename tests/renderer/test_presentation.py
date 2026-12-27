@@ -1,4 +1,4 @@
-"""Focused tests for W3-5 final composition, presentation, debugging, and UI.
+﻿"""Focused tests for W3-5 final composition, presentation, debugging, and UI.
 
 Tests:
 - Presentation modes (constant color, procedural gradient, HDR input)
@@ -9,7 +9,7 @@ Tests:
 - Presentation pipeline bypass behavior
 """
 
-from pymordial_renderer import (
+from engine.graphics.renderer import (
     PresentationMode,
     PresentationSettings,
     PresentationPipeline,
@@ -357,7 +357,7 @@ def test_presenter_protocol_is_callable():
 
 def test_end_frame_delegates_to_presenter_once():
     """OpenGLBackend.end_frame invokes the configured presenter exactly once."""
-    from pymordial_graphics_opengl import OpenGLBackend
+    from engine.graphics.opengl import OpenGLBackend
 
     presenter = _RecordingPresenter()
     backend = OpenGLBackend(width=64, height=64, headless=True, presenter=presenter)
@@ -372,7 +372,7 @@ def test_end_frame_delegates_to_presenter_once():
 
 def test_end_frame_headless_no_presenter():
     """Headless end_frame does not require a presenter."""
-    from pymordial_graphics_opengl import OpenGLBackend
+    from engine.graphics.opengl import OpenGLBackend
 
     backend = OpenGLBackend(width=64, height=64, headless=True, presenter=None)
     try:
@@ -383,7 +383,7 @@ def test_end_frame_headless_no_presenter():
 
 def test_end_frame_missing_presenter_raises():
     """Visible end_frame without a presenter raises a clear error."""
-    from pymordial_graphics_opengl import OpenGLBackend
+    from engine.graphics.opengl import OpenGLBackend
 
     backend = OpenGLBackend(width=64, height=64, headless=True, presenter=None)
     try:
@@ -399,7 +399,7 @@ def test_end_frame_missing_presenter_raises():
 
 def test_end_frame_presentation_error_propagates():
     """Presentation failures are not silently swallowed."""
-    from pymordial_graphics_opengl import OpenGLBackend
+    from engine.graphics.opengl import OpenGLBackend
 
     presenter = _RecordingPresenter()
     presenter.fail = True
@@ -428,7 +428,7 @@ def test_tone_mapping_writes_to_distinct_destination(monkeypatch):
     begins a pass targeting _hdr_target for tone mapping.
     """
     import engine
-    from pymordial_renderer import (
+    from engine.graphics.renderer import (
         FirstPartyRenderer,
         RendererSettings,
         RendererMaterial,
@@ -492,7 +492,7 @@ def test_tone_mapping_writes_to_distinct_destination(monkeypatch):
 def test_ui_render_does_not_clear_default_framebuffer(monkeypatch):
     """_render_ui must not call begin_pass(None, clear=True) on the default framebuffer."""
     import engine
-    from pymordial_renderer import (
+    from engine.graphics.renderer import (
         FirstPartyRenderer,
         RendererSettings,
         RendererMaterial,
@@ -726,7 +726,7 @@ def test_apply_display_config_renders_smaller(monkeypatch):
 # W3-5: resize_targets coordinated rebuild and presentation scaling hooks
 # --------------------------------------------------------------------------- #
 
-from pymordial_renderer import (
+from engine.graphics.renderer import (
     FirstPartyRenderer,
     RendererSettings,
     PresentationPipeline,
@@ -888,7 +888,7 @@ class _FakeGraphics:
 
 def test_presentation_present_inv_screen_size_no_scale():
     """Without render_scale, u_InvScreenSize uses gfx dimensions."""
-    from pymordial_renderer import PresentationPipeline
+    from engine.graphics.renderer import PresentationPipeline
 
     gfx = _FakeGraphics()
     pp = PresentationPipeline.__new__(PresentationPipeline)
@@ -916,7 +916,7 @@ def test_presentation_present_inv_screen_size_no_scale():
 
 def test_presentation_present_inv_screen_size_with_scale():
     """render_scale adjusts u_InvScreenSize to render-buffer dimensions."""
-    from pymordial_renderer import PresentationPipeline
+    from engine.graphics.renderer import PresentationPipeline
 
     gfx = _FakeGraphics()
     pp = PresentationPipeline.__new__(PresentationPipeline)
@@ -946,7 +946,7 @@ def test_presentation_present_inv_screen_size_with_scale():
 
 def test_presentation_present_color_space_guard():
     """Pre-encoded srgb color space skips tone mapping and gamma."""
-    from pymordial_renderer import PresentationPipeline
+    from engine.graphics.renderer import PresentationPipeline
 
     gfx = _FakeGraphics()
     pp = PresentationPipeline.__new__(PresentationPipeline)
@@ -1001,11 +1001,11 @@ from unittest.mock import MagicMock, patch
 
 def test_presenter_resize_window_ignores_non_positive():
     """resize_window ignores non-positive dimensions."""
-    from pymordial_input_pygame.device import PygameWindowPresenter
+    from engine.graphics.window.pygame_presenter import PygameWindowPresenter
 
     presenter = PygameWindowPresenter()
     with patch(
-        "pymordial_input_pygame.device.pygame.display.set_mode"
+        "engine.graphics.window.pygame_presenter.pygame.display.set_mode"
     ) as mock_set_mode:
         presenter.resize_window(0, 720)
         presenter.resize_window(1280, 0)
@@ -1017,11 +1017,11 @@ def test_presenter_resize_window_calls_set_mode():
     """resize_window calls set_mode with DOUBLEBUF | OPENGL | RESIZABLE."""
     import pygame
 
-    from pymordial_input_pygame.device import PygameWindowPresenter
+    from engine.graphics.window.pygame_presenter import PygameWindowPresenter
 
     presenter = PygameWindowPresenter()
     with patch(
-        "pymordial_input_pygame.device.pygame.display.set_mode"
+        "engine.graphics.window.pygame_presenter.pygame.display.set_mode"
     ) as mock_set_mode:
         presenter.resize_window(1920, 1080)
         mock_set_mode.assert_called_once_with(
@@ -1033,7 +1033,7 @@ def test_presenter_resize_window_calls_set_mode():
 def test_presenter_apply_display_config_returns_metrics():
     """apply_display_config returns populated DisplayMetrics."""
     from engine.graphics.device import DisplayConfig, DisplayMetrics
-    from pymordial_input_pygame.device import PygameWindowPresenter
+    from engine.graphics.window.pygame_presenter import PygameWindowPresenter
 
     presenter = PygameWindowPresenter()
     config = DisplayConfig(window_width=1920, window_height=1080, vsync=True)
@@ -1042,15 +1042,15 @@ def test_presenter_apply_display_config_returns_metrics():
     mock_surface.get_size.return_value = (1920, 1080)
 
     with patch(
-        "pymordial_input_pygame.device.pygame.display.set_mode"
+        "engine.graphics.window.pygame_presenter.pygame.display.set_mode"
     ), patch(
-        "pymordial_input_pygame.device.pygame.display.set_swap_interval",
+        "engine.graphics.window.pygame_presenter.pygame.display.set_swap_interval",
         create=True,
     ), patch(
-        "pymordial_input_pygame.device.pygame.display.get_surface",
+        "engine.graphics.window.pygame_presenter.pygame.display.get_surface",
         return_value=mock_surface,
     ), patch(
-        "pymordial_input_pygame.device.pygame.display.get_current_refresh_rate",
+        "engine.graphics.window.pygame_presenter.pygame.display.get_current_refresh_rate",
         return_value=60,
     ):
         metrics = presenter.apply_display_config(config)
@@ -1065,25 +1065,25 @@ def test_presenter_apply_display_config_returns_metrics():
 def test_presenter_apply_display_config_prefers_sdl_window_size():
     """Resize metrics use SDL window size when cached GL surface is stale."""
     from engine.graphics.device import DisplayConfig, ScalingMode
-    from pymordial_input_pygame.device import PygameWindowPresenter
+    from engine.graphics.window.pygame_presenter import PygameWindowPresenter
 
     presenter = PygameWindowPresenter()
     mock_surface = MagicMock()
     mock_surface.get_size.return_value = (1280, 720)  # stale cached size
 
     with patch(
-        "pymordial_input_pygame.device.pygame.display.set_mode"
+        "engine.graphics.window.pygame_presenter.pygame.display.set_mode"
     ), patch(
-        "pymordial_input_pygame.device.pygame.display.set_swap_interval",
+        "engine.graphics.window.pygame_presenter.pygame.display.set_swap_interval",
         create=True,
     ), patch(
-        "pymordial_input_pygame.device.pygame.display.get_surface",
+        "engine.graphics.window.pygame_presenter.pygame.display.get_surface",
         return_value=mock_surface,
     ), patch(
-        "pymordial_input_pygame.device.pygame.display.get_window_size",
+        "engine.graphics.window.pygame_presenter.pygame.display.get_window_size",
         return_value=(800, 600),
     ), patch(
-        "pymordial_input_pygame.device.pygame.display.get_current_refresh_rate",
+        "engine.graphics.window.pygame_presenter.pygame.display.get_current_refresh_rate",
         return_value=60,
     ):
         metrics = presenter.apply_display_config(
@@ -1102,7 +1102,7 @@ def test_presenter_apply_display_config_prefers_sdl_window_size():
 def test_presenter_apply_display_config_monotonic_generation():
     """apply_display_config increments generation monotonically."""
     from engine.graphics.device import DisplayConfig
-    from pymordial_input_pygame.device import PygameWindowPresenter
+    from engine.graphics.window.pygame_presenter import PygameWindowPresenter
 
     presenter = PygameWindowPresenter()
 
@@ -1110,15 +1110,15 @@ def test_presenter_apply_display_config_monotonic_generation():
     mock_surface.get_size.return_value = (1280, 720)
 
     with patch(
-        "pymordial_input_pygame.device.pygame.display.set_mode"
+        "engine.graphics.window.pygame_presenter.pygame.display.set_mode"
     ), patch(
-        "pymordial_input_pygame.device.pygame.display.set_swap_interval",
+        "engine.graphics.window.pygame_presenter.pygame.display.set_swap_interval",
         create=True,
     ), patch(
-        "pymordial_input_pygame.device.pygame.display.get_surface",
+        "engine.graphics.window.pygame_presenter.pygame.display.get_surface",
         return_value=mock_surface,
     ), patch(
-        "pymordial_input_pygame.device.pygame.display.get_current_refresh_rate",
+        "engine.graphics.window.pygame_presenter.pygame.display.get_current_refresh_rate",
         return_value=60,
     ):
         m1 = presenter.apply_display_config(
@@ -1138,7 +1138,7 @@ def test_presenter_apply_display_config_monotonic_generation():
 
 def test_input_device_pending_resize_drain():
     """pending_resize and drain_pending_resize work without pygame."""
-    from pymordial_input_pygame.device import PygameInputDevice
+    from engine.input.pygame.device import PygameInputDevice
 
     device = PygameInputDevice.__new__(PygameInputDevice)
     device._pending_resize = None
@@ -1159,7 +1159,7 @@ def test_input_device_pending_resize_drain():
 
 def test_bitmap_font_atlas_layout_and_alpha():
     """Atlas upload data has expected dimensions, white cell, and glyph alpha."""
-    from pymordial_renderer.overlay import (
+    from engine.graphics.renderer.overlay import (
         ATLAS_HEIGHT,
         ATLAS_WIDTH,
         CELL_SIZE,
@@ -1206,7 +1206,7 @@ def test_bitmap_font_atlas_layout_and_alpha():
 
 def test_overlay_ortho_projection_maps_pixels_to_ndc():
     """Orthographic projection maps top-left pixel space to NDC."""
-    from pymordial_renderer import ortho_projection
+    from engine.graphics.renderer import ortho_projection
 
     m = ortho_projection(800, 600)
     assert m.shape == (4, 4)
@@ -1222,7 +1222,7 @@ def test_overlay_ortho_projection_maps_pixels_to_ndc():
 
 def test_overlay_geometry_batches_quads_with_clipping():
     """Overlay geometry batches panel + glyph quads and clips to bounds."""
-    from pymordial_renderer import (
+    from engine.graphics.renderer import (
         OverlayPanel,
         OverlayRenderer,
         OverlaySubmission,
@@ -1271,221 +1271,8 @@ def test_overlay_geometry_batches_quads_with_clipping():
     assert max(small_vertices[1::8]) <= 60.0
 
 
-def _make_overlay_renderer(dev_enabled=True):
-    import engine
-    from pymordial_developer import DeveloperModule
-    from pymordial_renderer import FirstPartyRenderer, RendererSettings
-
-    app = engine.Application(engine.AppConfig(name="overlay-test", headless=True))
-    gfx = app.start_graphics(headless=True)
-    ecs = engine.World()
-    module = DeveloperModule(dev_enabled=dev_enabled)
-    renderer = FirstPartyRenderer(
-        gfx,
-        ecs,
-        RendererSettings(),
-        overlay_provider=module if dev_enabled else module,
-    )
-    renderer.initialize()
-    return app, gfx, renderer, module
-
-
-def test_renderer_overlay_draw_invocation_viewport_scissor_and_atlas(monkeypatch):
-    """Renderer submits dev overlay, draws with framebuffer viewport/scissor,
-    creates the font atlas, and restores graphics state afterwards."""
-    app, gfx, renderer, module = _make_overlay_renderer(dev_enabled=True)
-    try:
-        module.cycle_overlay()  # basic
-        calls = []
-        real_render = renderer.overlay_renderer.render_submission
-
-        def spy(submission, width, height, *, scissor=None):
-            calls.append((submission, width, height, scissor))
-            return real_render(submission, width, height, scissor=scissor)
-
-        monkeypatch.setattr(renderer.overlay_renderer, "render_submission", spy)
-
-        before_viewport = tuple(gfx.device._ctx.viewport)
-        before_blend = gfx.device._blend_enabled
-        before_depth = gfx.device._depth_enabled
-        before_cull = gfx.device._cull_enabled
-
-        renderer._render_dev_overlay()
-
-        assert len(calls) == 1
-        submission, width, height, scissor = calls[0]
-        assert width == gfx.framebuffer_width == 1280
-        assert height == gfx.framebuffer_height == 720
-        assert scissor == (0, 0, 1280, 720)
-        assert submission.mode == "basic"
-        assert "DEV OVERLAY" in submission.panels[0].title
-        assert renderer.last_overlay_submission is not None
-        assert renderer.overlay_renderer.last_draw_calls == 1
-        assert renderer.overlay_renderer.last_quad_count > 5
-        assert renderer.overlay_renderer.last_viewport == (0, 0, 1280, 720)
-        assert renderer.overlay_renderer.last_scissor == (0, 0, 1280, 720)
-        assert renderer.overlay_renderer.atlas_texture is not None
-        assert renderer.overlay_renderer.program is not None
-        assert renderer.overlay_renderer.mesh is not None
-        assert len(renderer.overlay_renderer.atlas_rgba) > 0
-        assert renderer.diagnostics.draw_submissions >= 1
-
-        # State restored after overlay pass.
-        assert tuple(gfx.device._ctx.viewport) == before_viewport
-        assert gfx.device._scissor_active is False
-        assert gfx.device._blend_enabled == before_blend
-        assert gfx.device._depth_enabled == before_depth
-        assert gfx.device._cull_enabled == before_cull
-
-        # Detailed mode adds extra status lines.
-        module.cycle_overlay()
-        calls.clear()
-        renderer._render_dev_overlay()
-        assert calls and calls[0][0].mode == "detailed"
-        detailed_lines = "\n".join(calls[0][0].panels[0].lines)
-        assert "SCALE:" in detailed_lines
-        assert "VSYNC:" in detailed_lines
-
-        # F2 and F3 panels also flow through the same draw path.
-        module.cycle_overlay()  # off
-        module.toggle_graphics_panel()
-        calls.clear()
-        renderer._render_dev_overlay()
-        assert "GRAPHICS" in calls[0][0].panels[0].title
-        module.toggle_graphics_panel()
-        module.toggle_module_panel()
-        calls.clear()
-        renderer._render_dev_overlay()
-        assert "MODULE" in calls[0][0].panels[0].title
-
-        # Turning every panel off clears per-frame draw stats.
-        module.toggle_module_panel()
-        renderer._render_dev_overlay()
-        assert renderer.last_overlay_submission is None
-        assert renderer.overlay_renderer.last_draw_calls == 0
-        assert renderer.overlay_renderer.last_quad_count == 0
-        assert renderer.overlay_renderer.last_viewport is None
-        assert renderer.overlay_renderer.last_scissor is None
-    finally:
-        renderer.shutdown()
-        app.shutdown()
-
-
-def test_renderer_overlay_release_mode_produces_no_data_or_draws():
-    """Dev-disabled/off overlay submits no data and issues no overlay draw."""
-    app, gfx, renderer, module = _make_overlay_renderer(dev_enabled=False)
-    try:
-        module._overlay_mode = "detailed"  # even if forced, gate stays off
-        renderer._render_dev_overlay()
-        assert renderer.last_overlay_submission is None
-        assert renderer.overlay_renderer._initialized is False
-        assert renderer.overlay_renderer.last_draw_calls == 0
-        assert renderer.overlay_renderer.atlas_texture is None
-    finally:
-        renderer.shutdown()
-        app.shutdown()
-
-    app, gfx, renderer, module = _make_overlay_renderer(dev_enabled=True)
-    try:
-        renderer._render_dev_overlay()  # all panels off
-        assert renderer.last_overlay_submission is None
-        assert renderer.overlay_renderer._initialized is False
-        assert renderer.overlay_renderer.last_draw_calls == 0
-    finally:
-        renderer.shutdown()
-        app.shutdown()
-
-
-def test_overlay_draw_order_after_presentation_before_end_frame(monkeypatch):
-    """Overlay draws after presentation.present() and before end_frame()."""
-    import engine
-
-    app, gfx, renderer, module = _make_overlay_renderer(dev_enabled=True)
-    try:
-        module.cycle_overlay()
-        camera = engine.PerspectiveCamera(
-            position=np.array([0.0, 3.0, 8.0], dtype=np.float32),
-            target=np.array([0.0, 0.0, 0.0], dtype=np.float32),
-        )
-        view = renderer.create_view(camera)
-        order = []
-
-        real_present = renderer.presentation.present
-
-        def present_spy(*args, **kwargs):
-            order.append("present")
-            return real_present(*args, **kwargs)
-
-        real_dev_overlay = renderer._render_dev_overlay
-
-        def dev_overlay_spy():
-            order.append("overlay")
-            return real_dev_overlay()
-
-        def end_frame_spy():
-            order.append("end_frame")
-
-        monkeypatch.setattr(renderer.presentation, "present", present_spy)
-        monkeypatch.setattr(renderer, "_render_dev_overlay", dev_overlay_spy)
-        monkeypatch.setattr(gfx, "end_frame", end_frame_spy)
-
-        renderer.render_frame(view)
-
-        assert order == ["present", "overlay", "end_frame"]
-        assert renderer.overlay_renderer.last_draw_calls == 1
-    finally:
-        renderer.shutdown()
-        app.shutdown()
-
-
-def test_overlay_projection_and_snapshot_update_on_resize():
-    """Display resize updates dimensions used by overlay projection/clipping."""
-    from engine.graphics.device import ColorSpace, ScalingMode
-
-    app, gfx, renderer, module = _make_overlay_renderer(dev_enabled=True)
-    try:
-        module.cycle_overlay()
-        module.cycle_overlay()  # detailed
-        renderer._render_dev_overlay()
-        assert renderer.overlay_renderer.last_viewport == (0, 0, 1280, 720)
-
-        config = DisplayConfig(
-            window_width=800,
-            window_height=600,
-            scaling=ScalingMode(kind="fractional", scale=0.75),
-            vsync=False,
-            color_space=ColorSpace(name="linear"),
-        )
-        metrics = gfx.apply_display_config(config)
-        assert gfx.display_width == 800
-        assert gfx.display_height == 600
-        assert gfx.framebuffer_width == 800
-        assert gfx.framebuffer_height == 600
-        assert gfx.render_width == 600
-        assert gfx.render_height == 450
-        assert metrics.render_size == (600, 450)
-
-        renderer._render_dev_overlay()
-        assert renderer.overlay_renderer.last_viewport == (0, 0, 800, 600)
-        assert renderer.overlay_renderer.last_scissor == (0, 0, 800, 600)
-        submission = renderer.last_overlay_submission
-        assert submission is not None
-        lines = "\n".join(submission.panels[0].lines)
-        assert "DISPLAY: 800X600" in lines
-        assert "FRAMEBUFFER: 800X600" in lines
-        assert "RENDER: 600X450" in lines
-        assert "SCALE: 0.75X" in lines
-        assert "VSYNC: OFF" in lines
-        assert "COLOR SPACE: LINEAR" in lines
-    finally:
-        renderer.shutdown()
-        app.shutdown()
-
-
 def test_resize_display_config_preserves_render_settings():
-    """Draining VIDEORESIZE preserves render_scale/vsync/color_space."""
-    from playability_testbed.game import resize_display_config
-
+    """Updating only window dimensions preserves render_scale/vsync/color_space."""
     current = DisplayConfig(
         window_width=1280,
         window_height=720,
@@ -1495,7 +1282,7 @@ def test_resize_display_config_preserves_render_settings():
         vsync=False,
         max_refresh_hz=144.0,
     )
-    resized = resize_display_config(current, 1024, 768)
+    resized = current.with_updates(window_width=1024, window_height=768)
     assert resized.window_width == 1024
     assert resized.window_height == 768
     assert resized.scaling == current.scaling
@@ -1654,7 +1441,7 @@ def test_graphics_sync_drawable_size_and_setters(monkeypatch):
 def test_presenter_window_modes_adaptive_vsync_and_skip_redundant_set_mode():
     """PygameWindowPresenter handles modes, adaptive fallback, and skips set_mode."""
     import pygame
-    from pymordial_input_pygame.device import PygameWindowPresenter
+    from engine.graphics.window.pygame_presenter import PygameWindowPresenter
 
     presenter = PygameWindowPresenter()
     mock_surface = MagicMock()
@@ -1666,20 +1453,20 @@ def test_presenter_window_modes_adaptive_vsync_and_skip_redundant_set_mode():
         return 0
 
     with patch(
-        "pymordial_input_pygame.device.pygame.display.set_mode"
+        "engine.graphics.window.pygame_presenter.pygame.display.set_mode"
     ) as mock_set_mode, patch(
-        "pymordial_input_pygame.device.pygame.display.set_swap_interval",
+        "engine.graphics.window.pygame_presenter.pygame.display.set_swap_interval",
         side_effect=fake_swap,
         create=True,
     ), patch(
-        "pymordial_input_pygame.device.pygame.display.get_surface",
+        "engine.graphics.window.pygame_presenter.pygame.display.get_surface",
         return_value=mock_surface,
     ), patch(
-        "pymordial_input_pygame.device.pygame.display.get_desktop_sizes",
+        "engine.graphics.window.pygame_presenter.pygame.display.get_desktop_sizes",
         return_value=[(2560, 1440)],
         create=True,
     ), patch(
-        "pymordial_input_pygame.device.pygame.display.get_current_refresh_rate",
+        "engine.graphics.window.pygame_presenter.pygame.display.get_current_refresh_rate",
         return_value=144,
     ):
         # 1. Windowed adaptive vsync falls back to standard "on"
@@ -1728,7 +1515,7 @@ def test_presenter_window_modes_adaptive_vsync_and_skip_redundant_set_mode():
 
 def test_presentation_present_letterbox_and_filter():
     """present() applies letterbox viewport and texture filter when requested."""
-    from pymordial_renderer import PresentationPipeline
+    from engine.graphics.renderer import PresentationPipeline
 
     class _ViewportDevice(_RecordingDevice):
         def __init__(self) -> None:

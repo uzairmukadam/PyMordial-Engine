@@ -1,10 +1,10 @@
-"""Focused tests for W3-3 SSRT transport and effects."""
+﻿"""Focused tests for W3-3 SSRT transport and effects."""
 
 import numpy as np
 
 from engine.graphics.cameras import PerspectiveCamera
 
-from pymordial_renderer import (
+from engine.graphics.renderer import (
     SSRTHit,
     SSRTTraceParams,
     SSRTTransport,
@@ -22,8 +22,8 @@ from pymordial_renderer import (
     view_to_world_position,
     world_to_uv,
 )
-from pymordial_renderer.renderer import PBR_VERTEX, SKINNED_VERTEX
-from pymordial_renderer.ssrt_shaders import SSRT_SPECULAR
+from engine.graphics.renderer.renderer import PBR_VERTEX, SKINNED_VERTEX
+from engine.graphics.renderer.ssrt_shaders import SSRT_SPECULAR
 
 
 def _make_transport():

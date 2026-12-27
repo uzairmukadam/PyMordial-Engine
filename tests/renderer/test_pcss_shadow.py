@@ -1,4 +1,4 @@
-"""Focused PCSS correctness, quality and regression tests.
+﻿"""Focused PCSS correctness, quality and regression tests.
 
 All visibility assertions read back the actual rendered framebuffer in the
 shadow-coverage debug view (``shadowFactor = mix(0.25, 1.0, visibility)``);
@@ -10,7 +10,7 @@ from __future__ import annotations
 import numpy as np
 
 import engine
-from pymordial_renderer import (
+from engine.graphics.renderer import (
     DebugView,
     FirstPartyRenderer,
     RendererMaterial,
