@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pymordial-module-gameplay"
+version = "1.0.0"
+description = "PyMordial first-party gameplay modules"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=2.0.0",
+    "pymordial-core>=1.0.0",
+]
+
+[tool.uv.sources]
+pymordial-core = { workspace = true }
+
+[tool.setuptools.packages.find]
+include = ["pymordial_gameplay*"]
