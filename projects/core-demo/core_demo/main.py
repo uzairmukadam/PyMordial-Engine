@@ -272,7 +272,7 @@ def build_demo(*, headless: bool = False, width: int = 960, height: int = 540):
     level.activate(app)
 
     level.add_box(app, (0.0, -0.5, 0.0), (10.0, 0.5, 10.0), name="ground")
-    level.add_box(app, (2.5, 0.5, 0.0), (0.5, 0.5, 0.5), name="box_a")
+    spin_box = level.add_box(app, (2.5, 0.5, 0.0), (0.5, 0.5, 0.5), name="box_a")
     level.add_box(app, (-2.0, 0.75, -1.5), (0.75, 0.75, 0.75), name="box_b")
     target = level.add_box(
         app,
@@ -356,7 +356,40 @@ def build_demo(*, headless: bool = False, width: int = 960, height: int = 540):
     rig.set_actions(actions)
     camera_module.add_rig(rig)
 
-    def _draw(_dt: float) -> None:
+    # Opt-in custom debug options (F3 menu) contributed by the demo project.
+    demo_debug = {"spin": False, "angle": 0.0}
+
+    class _DemoDebugOptions:
+        def register_debug_options(self, options) -> None:
+            options.add_toggle(
+                "DEMO",
+                "SPIN BOX",
+                lambda: demo_debug["spin"],
+                lambda value: demo_debug.__setitem__("spin", bool(value)),
+            )
+            options.add_action(
+                "DEMO",
+                "RESET SPIN",
+                lambda: demo_debug.update(spin=False, angle=0.0),
+            )
+            options.add_info(
+                "DEMO",
+                "SPIN ANGLE",
+                lambda: f"{math.degrees(demo_debug['angle']):.0f} DEG",
+            )
+
+    app.register_debug_options(_DemoDebugOptions())
+
+    def _draw(dt: float) -> None:
+        if demo_debug["spin"]:
+            demo_debug["angle"] = (demo_debug["angle"] + dt * 1.5) % math.tau
+            half = demo_debug["angle"] * 0.5
+            app.ecs.set_trs(
+                spin_box,
+                (2.5, 0.5, 0.0),
+                (0.0, math.sin(half), 0.0, math.cos(half)),
+                (0.5, 0.5, 0.5),
+            )
         renderer.extract_scene()
         view = renderer.create_view(camera)
         renderer.render_frame(view)

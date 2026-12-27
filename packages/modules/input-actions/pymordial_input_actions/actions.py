@@ -385,6 +385,12 @@ class ActionSet:
             return (value, 0.0)
         return (0.0, 0.0)
 
+    def clear(self) -> None:
+        """Reset all sampled action state to neutral (e.g. while a menu is open)."""
+        self._digital.clear()
+        self._axis_1d.clear()
+        self._axis_2d.clear()
+
     def pressed(self, name: str) -> bool:
         return self._digital.get(name, DigitalState(False, False, False)).pressed
 
@@ -416,8 +422,19 @@ class InputActionsModule(Module):
             raise RuntimeError("InputActionsModule requires app.start_input()")
         self._input = app.input
 
+    @staticmethod
+    def _debug_menu_open(app) -> bool:
+        debug = getattr(app, "debug_menu", None)
+        return bool(debug is not None and getattr(debug, "is_open", False))
+
     def on_fixed_update(self, app, dt: float) -> None:
+        if self._debug_menu_open(app):
+            self.actions.clear()
+            return
         self.actions.update(self._input, dt)
 
     def on_update(self, app, dt: float) -> None:
+        if self._debug_menu_open(app):
+            self.actions.clear()
+            return
         self.actions.update(self._input, dt)

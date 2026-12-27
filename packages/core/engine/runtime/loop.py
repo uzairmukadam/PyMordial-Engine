@@ -74,6 +74,11 @@ class EngineLoop:
             for event in self.app.input.poll_events():
                 self.app.input.process_event(event)
 
+        # Debug menus (opt-in): handle hotkeys/navigation and mouse capture.
+        debug_menu = getattr(self.app, "debug_menu", None)
+        if debug_menu is not None:
+            debug_menu.update(self.app, real_dt)
+
         sub_ticks = 0
         # Fixed updates: as many fixed_dt steps as fit in the accumulator.
         while self._accumulator >= self.fixed_dt:

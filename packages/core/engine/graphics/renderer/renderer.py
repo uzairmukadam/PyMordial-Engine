@@ -1129,8 +1129,19 @@ class FirstPartyRenderer:
         self.graphics = graphics
         self.ecs = ecs
         self.settings = settings if settings is not None else RendererSettings()
+        if overlay_provider is None:
+            # Core debug menus attach to Graphics when enabled (opt-in), so
+            # the built-in renderer picks them up automatically.
+            overlay_provider = getattr(graphics, "debug_menu", None)
         self.overlay_provider = overlay_provider
         self.overlay_context_provider = overlay_context_provider
+        if self.overlay_provider is not None:
+            binder = getattr(self.overlay_provider, "bind_renderer", None)
+            if callable(binder):
+                try:
+                    binder(self)
+                except Exception:
+                    pass
         self.overlay_renderer = None
         self.last_overlay_submission = None
         self._overlay_last_time: float | None = None
@@ -2835,6 +2846,7 @@ void main() {
         directional = next((l for l in view.lights if l.kind == "directional"), None)
         shadow_enabled = (
             directional is not None
+            and bool(getattr(self.settings.shadow, "enabled", True))
             and bool(getattr(directional, "cast_shadow", False))
             and self._shadow_target is not None
             and self._shadow_target.depth_texture is not None
@@ -2948,7 +2960,6 @@ void main() {
             self.graphics.device.end_pass()
         self.render_ssrt(view, vp, camera_position)
         self.render_volumetric(view, vp, camera_position)
-        self.render_triangle_debug(view, vp)
 
         # Final HDR composition + presentation (W3-5).
         self.render_final_composition(view, vp, camera_position)
@@ -3033,6 +3044,13 @@ void main() {
             )
             self.debug_views.render(debug_view, resources, dvs, output_target=self._hdr_target)
             self.diagnostics.draw_submissions += 1
+
+        # Triangle debug visualization: drawn into the HDR target before
+        # presentation (depth/cull disabled so every triangle and backface is
+        # visible). Previously this ran before presentation without binding a
+        # target and was overwritten by the presented frame.
+        if settings.triangle_debug != TriangleDebugMode.NONE:
+            self.render_triangle_debug(view, vp)
 
         # Presentation mode.
         config = self.graphics.display_config
@@ -3199,7 +3217,18 @@ void main() {
             color = getattr(panel, "color", None)
             if color is None:
                 color = (0.35, 0.85, 1.0, 1.0)
-            panels.append(OverlayPanel(title=title, lines=lines, color=tuple(color)))
+            try:
+                highlight = int(getattr(panel, "highlight", -1))
+            except Exception:
+                highlight = -1
+            panels.append(
+                OverlayPanel(
+                    title=title,
+                    lines=lines,
+                    color=tuple(color),
+                    highlight=highlight,
+                )
+            )
         if not panels:
             if self.overlay_renderer is not None:
                 self.overlay_renderer.reset_stats()
@@ -3339,25 +3368,75 @@ void main() {
             return
         if self.triangle_viz is None:
             return
+        if self._hdr_target is None:
+            return
+        device = self.graphics.device
 
         cam_pos = getattr(view.camera, "position", np.array([0, 0, 5], dtype=np.float32))
+        depth_enabled = mode != TriangleDebugMode.XRAY
+        wireframe = mode == TriangleDebugMode.WIREFRAME
         draw_id = 0
-        for instance in view.visible_instances:
-            index_count = self.graphics.device.mesh_index_count(instance.mesh)
-            if index_count <= 0:
-                continue
-            program_name = mode.value
-            self.triangle_viz.render_triangles(
-                mesh=instance.mesh,
-                program_name=program_name,
-                model_matrix=instance.transform,
-                view_projection_matrix=vp,
-                camera_position=cam_pos,
-                index_count=index_count,
-                instance_count=1,
-                edge_thickness=self.settings.presentation.triangle_edge_thickness,
-                draw_id=draw_id,
-            )
-            draw_id += 1
-            self.diagnostics.draw_submissions += 1
-            self.diagnostics.triangle_count += index_count // 3
+        device.begin_pass(self._hdr_target, clear=False)
+        try:
+            # Fresh depth buffer so front/back ordering is deterministic each
+            # frame. The HDR target's depth attachment is not used by the
+            # deferred scene passes, so clearing it keeps the scene colour.
+            if depth_enabled and hasattr(device, "clear_depth"):
+                device.clear_depth(1.0)
+            if hasattr(device, "set_depth_state"):
+                device.set_depth_state(depth_enabled, depth_enabled)
+            if hasattr(device, "set_cull_state"):
+                device.set_cull_state(False)
+            if hasattr(device, "set_wireframe"):
+                device.set_wireframe(wireframe)
+            for instance in view.visible_instances:
+                index_count = device.mesh_index_count(instance.mesh)
+                if index_count <= 0:
+                    continue
+                self.triangle_viz.render_triangles(
+                    mesh=instance.mesh,
+                    program_name=mode.value,
+                    model_matrix=instance.transform,
+                    view_projection_matrix=vp,
+                    camera_position=cam_pos,
+                    index_count=index_count,
+                    instance_count=1,
+                    edge_thickness=self.settings.presentation.triangle_edge_thickness,
+                    draw_id=draw_id,
+                )
+                draw_id += 1
+                self.diagnostics.draw_submissions += 1
+                self.diagnostics.triangle_count += index_count // 3
+
+            if mode == TriangleDebugMode.ID_COLORS_WITH_EDGES:
+                # Second pass: real triangle-boundary lines in wireframe mode
+                # drawn over the filled ID-colour pass.
+                if hasattr(device, "set_depth_state"):
+                    device.set_depth_state(False, False)
+                if hasattr(device, "set_wireframe"):
+                    device.set_wireframe(True)
+                for instance in view.visible_instances:
+                    index_count = device.mesh_index_count(instance.mesh)
+                    if index_count <= 0:
+                        continue
+                    self.triangle_viz.render_triangles(
+                        mesh=instance.mesh,
+                        program_name="edges",
+                        model_matrix=instance.transform,
+                        view_projection_matrix=vp,
+                        camera_position=cam_pos,
+                        index_count=index_count,
+                        instance_count=1,
+                        edge_thickness=self.settings.presentation.triangle_edge_thickness,
+                        draw_id=draw_id,
+                    )
+                    draw_id += 1
+                    self.diagnostics.draw_submissions += 1
+        finally:
+            if hasattr(device, "set_wireframe"):
+                device.set_wireframe(False)
+            if hasattr(device, "set_cull_state"):
+                device.set_cull_state(True)
+            if hasattr(device, "set_depth_state"):
+                device.set_depth_state(True, True)
+            device.end_pass()

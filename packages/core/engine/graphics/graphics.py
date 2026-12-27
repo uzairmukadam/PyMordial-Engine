@@ -112,6 +112,8 @@ class Graphics:
         )
         self.resources = ResourceManager(vfs=VFS(), tasks=TaskSystem())
         self.vfs = self.resources.vfs
+        # Optional Core debug menu attached by Application when enabled.
+        self.debug_menu = None
 
     # ------------------------------------------------------------------ lifecycle
     @property

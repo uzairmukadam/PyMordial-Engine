@@ -526,6 +526,23 @@ class GraphicsDevice:
         """
         return {}
 
+    def memory_stats(self) -> dict[str, int]:
+        """Return tracked GPU resource memory statistics where available.
+
+        Keys: ``total_bytes``, ``texture_bytes``, ``buffer_bytes``,
+        ``mesh_bytes``, ``texture_count``, ``buffer_count``, ``mesh_count``.
+        Backends without tracking return zeroes.
+        """
+        return {
+            "total_bytes": 0,
+            "texture_bytes": 0,
+            "buffer_bytes": 0,
+            "mesh_bytes": 0,
+            "texture_count": 0,
+            "buffer_count": 0,
+            "mesh_count": 0,
+        }
+
     def begin_frame(self) -> None:
         """Begin a frame (backend may prepare frame state)."""
         raise NotImplementedError
@@ -738,6 +755,18 @@ class GraphicsDevice:
         raise NotImplementedError
 
     # ------------------------------------------------------------------ state
+    def set_cull_state(self, enabled: bool) -> None:
+        """Enable or disable face culling for subsequent draws."""
+        raise NotImplementedError
+
+    def set_wireframe(self, enabled: bool) -> None:
+        """Enable or disable polygon wireframe rasterization."""
+        raise NotImplementedError
+
+    def clear_depth(self, value: float = 1.0) -> None:
+        """Clear only the depth buffer of the currently bound target."""
+        raise NotImplementedError
+
     def begin_overlay_pass(
         self,
         width: int,

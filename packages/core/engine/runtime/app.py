@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+from engine.debug import DebugMenuSystem, debug_menu_enabled_from_env
 from engine.shared.config import CVar, ConfigRegistry
 from engine.shared.diagnostics import Diagnostics
 from engine.shared.events import EventBus
@@ -44,6 +45,7 @@ class AppConfig:
         max_frames: int | None = None,
         headless: bool = False,
         debug: bool = False,
+        debug_menu: bool = False,
     ) -> None:
         if fixed_hz <= 0.0 or fixed_hz > 1000.0:
             raise ValueError("fixed_hz must be in (0, 1000]")
@@ -58,6 +60,7 @@ class AppConfig:
         self.max_frames = max_frames
         self.headless = headless
         self.debug = debug
+        self.debug_menu = debug_menu
 
 
 class Application:
@@ -87,10 +90,22 @@ class Application:
         self.input: Optional[Input] = None
         self.audio: Optional[Audio] = None
 
+        # Opt-in developer debug menus (F1/F2/F3). Only allocated when enabled
+        # via AppConfig or the PYMORDIAL_DEBUG_MENU / PYMORDIAL_DEBUG env var.
+        debug_menu_on = (
+            bool(self.config.debug_menu)
+            or bool(self.config.debug)
+            or debug_menu_enabled_from_env()
+        )
+        self.debug_menu: Optional[DebugMenuSystem] = (
+            DebugMenuSystem() if debug_menu_on else None
+        )
+
         # Register kernel configuration variables.
         self.config_registry.register(CVar("engine.fixed_hz", self.config.fixed_hz, "Fixed simulation frequency in Hz"))
         self.config_registry.register(CVar("engine.max_delta_time", self.config.max_delta_time, "Maximum frame delta clamp in seconds"))
         self.config_registry.register(CVar("engine.debug", self.config.debug, "Debug/development flag"))
+        self.config_registry.register(CVar("engine.debug_menu", debug_menu_on, "Developer debug menus enabled"))
 
         # Register built-in CPU resource format loaders.
         register_builtin_loaders(self.resources)
@@ -159,7 +174,36 @@ class Application:
         graphics.start()
         self.graphics = graphics
         self._gpu_cache = bind_gpu_finalization(self.resources, self.graphics)
+        if self.debug_menu is not None:
+            self.debug_menu.bind_graphics(self.graphics)
+            self.graphics.debug_menu = self.debug_menu
         return self.graphics
+
+    # ------------------------------------------------------------------ debug tools
+    def enable_debug_menu(self) -> DebugMenuSystem:
+        """Enable the developer debug menus at runtime (opt-in)."""
+        if self.debug_menu is None:
+            self.debug_menu = DebugMenuSystem()
+            if self.graphics is not None:
+                self.debug_menu.bind_graphics(self.graphics)
+                self.graphics.debug_menu = self.debug_menu
+        return self.debug_menu
+
+    def disable_debug_menu(self) -> None:
+        """Turn off and release the debug menus."""
+        if self.debug_menu is not None:
+            self.debug_menu.close()
+            self.debug_menu.enabled = False
+
+    def register_debug_options(self, contributor) -> None:
+        """Register a module/game contributor of custom F3 debug options.
+
+        The contributor is a callable accepting a ``DebugOptions`` registry or
+        an object exposing ``register_debug_options(options)``. No-op when the
+        debug menus are disabled.
+        """
+        if self.debug_menu is not None:
+            self.debug_menu.register_contributor(contributor)
 
     def _resolve_window_presenter(self, width: int, height: int):
         """Resolve a window presenter for non-headless graphics startup.
@@ -223,6 +267,11 @@ class Application:
         self.logger.info("engine", f"Starting {self.config.name}")
         self.tasks.start()
         self.modules.attach_all(self)
+        if self.debug_menu is not None:
+            self.debug_menu.bind_graphics(self.graphics)
+            if self.graphics is not None:
+                self.graphics.debug_menu = self.debug_menu
+            self.debug_menu.refresh_modules(self)
 
     def step(self, frame_time: float | None = None) -> int:
         """Execute a single engine frame. Returns the number of fixed ticks."""

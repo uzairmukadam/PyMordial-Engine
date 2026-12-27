@@ -12,6 +12,7 @@ Modules are built on top of the `engine` package.
 | Structure a game project | [Game Project Guide](guides/GAME_PROJECT_GUIDE.md) |
 | Resources, assets, async | [Resources & Async](guides/RESOURCES_AND_ASYNC.md) |
 | Graphics, scenes, world | [Graphics & World](guides/GRAPHICS_AND_WORLD.md) |
+| F1/F2/F3 debug tools | [Debug Tools](guides/DEBUG_TOOLS.md) |
 | API cheat-sheet | [Core API Reference](reference/CORE_API.md) |
 | AI agents working on Core | [Agent Guide](AGENT_GUIDE.md) |
 

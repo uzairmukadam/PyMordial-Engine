@@ -133,6 +133,19 @@ from engine.world.streaming import (
     StaticChunkSource,
     WorldStreamer,
 )
+from engine.debug import (
+    ENV_DEBUG,
+    ENV_DEBUG_MENU,
+    ActionOption,
+    ChoiceOption,
+    DebugMenuSystem,
+    DebugOption,
+    DebugOptions,
+    InfoOption,
+    NumberOption,
+    ToggleOption,
+    debug_menu_enabled_from_env,
+)
 from engine.audio.audio import Audio
 from engine.audio.device import AudioDevice, AudioDeviceError
 from engine.audio.spatial import compute_left_right_gains, compute_spatial_gain_pan
@@ -312,6 +325,18 @@ __all__ = [
     "StaticChunkSource",
     "WorldStreamer",
     "SingleWorldStreamer",
+    # debug
+    "ENV_DEBUG",
+    "ENV_DEBUG_MENU",
+    "debug_menu_enabled_from_env",
+    "DebugMenuSystem",
+    "DebugOptions",
+    "DebugOption",
+    "ToggleOption",
+    "ChoiceOption",
+    "NumberOption",
+    "ActionOption",
+    "InfoOption",
     # audio
     "Audio",
     "AudioDevice",

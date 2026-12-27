@@ -160,6 +160,18 @@ class TriangleVisualization:
             ShaderStage.FRAGMENT: gfx.create_shader(ShaderStage.FRAGMENT, backface_frag, "tri_bf.frag"),
         }, name="tri_backface_highlight")
 
+        # Edge overlay shader used by ID_COLORS_WITH_EDGES when drawn in
+        # wireframe polygon mode.
+        edge_only_frag = (
+            "#version 450 core\n"
+            "layout(location=0) out vec4 out_Color;\n"
+            "void main() { out_Color = vec4(0.03, 0.03, 0.03, 1.0); }\n"
+        )
+        self._programs["edges"] = gfx.create_program({
+            ShaderStage.VERTEX: gfx.create_shader(ShaderStage.VERTEX, debug_vert, "tri_edges.vert"),
+            ShaderStage.FRAGMENT: gfx.create_shader(ShaderStage.FRAGMENT, edge_only_frag, "tri_edges.frag"),
+        }, name="tri_edges")
+
     def render_triangles(
         self,
         mesh,
@@ -177,17 +189,20 @@ class TriangleVisualization:
         Uses the real mesh submission path - no fake geometry, no source mesh
         mutation.
         """
-        prog = self._programs.get(program_name)
+        # XRAY shares the ID-color shader; the renderer disables depth testing
+        # for the whole triangle-debug pass, so all triangles are visible.
+        lookup_name = "id_colors" if program_name == "xray" else program_name
+        prog = self._programs.get(lookup_name)
         if prog is None:
             return
-        gfx = self.graphics.device
-        gfx.device.set_uniform(prog, "u_Model", model_matrix)
-        gfx.device.set_uniform(prog, "u_ViewProjection", view_projection_matrix)
-        gfx.device.set_uniform(prog, "u_CameraPosition", tuple(float(v) for v in camera_position))
-        gfx.device.set_uniform(prog, "u_DrawID", draw_id)
+        device = self.graphics.device
+        device.set_uniform(prog, "u_Model", model_matrix)
+        device.set_uniform(prog, "u_ViewProjection", view_projection_matrix)
+        device.set_uniform(prog, "u_CameraPosition", tuple(float(v) for v in camera_position))
+        device.set_uniform(prog, "u_DrawID", draw_id)
         if program_name == "id_colors_with_edges":
-            gfx.device.set_uniform(prog, "u_EdgeThickness", edge_thickness)
-        gfx.device.draw_indexed(mesh, prog, index_count=index_count, instance_count=instance_count)
+            device.set_uniform(prog, "u_EdgeThickness", edge_thickness)
+        device.draw_indexed(mesh, prog, index_count=index_count, instance_count=instance_count)
 
     def shutdown(self) -> None:
         self._initialized = False

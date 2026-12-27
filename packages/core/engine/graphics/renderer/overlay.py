@@ -35,11 +35,16 @@ from engine import (
 
 @dataclass(frozen=True, slots=True)
 class OverlayPanel:
-    """A titled block of text lines rendered by the overlay."""
+    """A titled block of text lines rendered by the overlay.
+
+    ``highlight`` selects a 0-based line index to draw with a selection bar
+    behind the text (used by the interactive debug menus). ``-1`` disables it.
+    """
 
     title: str
     lines: tuple[str, ...] = ()
     color: tuple[float, float, float, float] = (0.35, 0.85, 1.0, 1.0)
+    highlight: int = -1
 
     def __post_init__(self) -> None:
         if not isinstance(self.lines, tuple):
@@ -261,6 +266,8 @@ _RED = (0.0, 0.0, 0.0, 1.0)
 _PANEL_BG = (0.04, 0.055, 0.08, 0.84)
 _PANEL_BORDER = (0.28, 0.34, 0.42, 0.95)
 _TEXT_COLOR = (0.90, 0.94, 0.98, 1.0)
+_SELECT_BG = (0.20, 0.42, 0.68, 0.70)
+_SELECT_TEXT = (1.0, 1.0, 1.0, 1.0)
 
 
 def _append_quad(
@@ -543,9 +550,29 @@ void main() {
                     FONT_SCALE, vw, vh, self.atlas_width, self.atlas_height,
                 )
             text_y += LINE_HEIGHT
-            for line in tuple(getattr(panel, "lines", ()) or ()):
+            try:
+                highlight = int(getattr(panel, "highlight", -1))
+            except Exception:
+                highlight = -1
+            for line_index, line in enumerate(tuple(getattr(panel, "lines", ()) or ())):
+                selected = line_index == highlight
+                if selected:
+                    _append_rect(
+                        vertices,
+                        indices,
+                        px + 2,
+                        text_y - 2,
+                        max(1.0, pw - 4),
+                        LINE_HEIGHT,
+                        _SELECT_BG,
+                        vw,
+                        vh,
+                        self.atlas_width,
+                        self.atlas_height,
+                    )
                 _append_text(
-                    vertices, indices, text_x, text_y, str(line), _TEXT_COLOR,
+                    vertices, indices, text_x, text_y, str(line),
+                    _SELECT_TEXT if selected else _TEXT_COLOR,
                     FONT_SCALE, vw, vh, self.atlas_width, self.atlas_height,
                 )
                 text_y += LINE_HEIGHT

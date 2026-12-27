@@ -360,6 +360,65 @@ class OpenGLBackend(GraphicsDevice):
         self._depth_enabled = True
         self._cull_enabled = True
 
+    def memory_stats(self) -> dict[str, int]:
+        """Return tracked GPU allocation sizes from the backend resource tables."""
+        dtype_bytes = {
+            "f1": 1, "f2": 2, "f4": 4,
+            "u1": 1, "u2": 2, "u4": 4,
+            "i1": 1, "i2": 2, "i4": 4,
+        }
+        texture_bytes = 0
+        texture_count = 0
+        for obj in list(self._textures._objects):
+            if obj is None:
+                continue
+            texture_count += 1
+            try:
+                components = int(getattr(obj, "components", 0) or 0)
+                width = int(getattr(obj, "width", 0) or 0)
+                height = int(getattr(obj, "height", 0) or 0)
+                depth = getattr(obj, "depth", False)
+                depth = int(depth) if isinstance(depth, int) else 1
+                if isinstance(getattr(obj, "depth", False), bool):
+                    depth = 1
+                bpp = dtype_bytes.get(str(getattr(obj, "dtype", "f1")), 1)
+                texture_bytes += components * width * height * depth * bpp
+            except Exception:
+                continue
+        buffer_bytes = 0
+        buffer_count = 0
+        for obj in list(self._buffers._objects):
+            if obj is None:
+                continue
+            buffer_count += 1
+            try:
+                buffer_bytes += int(getattr(obj, "size", 0) or 0)
+            except Exception:
+                continue
+        mesh_bytes = 0
+        mesh_count = 0
+        for entry in list(self._meshes._objects):
+            if entry is None:
+                continue
+            mesh_count += 1
+            try:
+                vbo = entry[0]
+                ibo = entry[1] if len(entry) > 1 else None
+                mesh_bytes += int(getattr(vbo, "size", 0) or 0)
+                if ibo is not None:
+                    mesh_bytes += int(getattr(ibo, "size", 0) or 0)
+            except Exception:
+                continue
+        return {
+            "total_bytes": texture_bytes + buffer_bytes + mesh_bytes,
+            "texture_bytes": texture_bytes,
+            "buffer_bytes": buffer_bytes,
+            "mesh_bytes": mesh_bytes,
+            "texture_count": texture_count,
+            "buffer_count": buffer_count,
+            "mesh_count": mesh_count,
+        }
+
     def end_frame(self) -> None:
         if self._headless:
             return
@@ -400,6 +459,37 @@ class OpenGLBackend(GraphicsDevice):
         self._depth_enabled = enabled
         self._ctx.depth_mask = write
         self._depth_write = write
+
+    def set_cull_state(self, enabled: bool) -> None:
+        """Enable or disable face culling (debug visualization support)."""
+        if enabled:
+            self._ctx.enable(moderngl.CULL_FACE)
+        else:
+            self._ctx.disable(moderngl.CULL_FACE)
+        self._cull_enabled = bool(enabled)
+
+    def set_wireframe(self, enabled: bool) -> None:
+        """Toggle polygon wireframe rasterization (debug visualization)."""
+        try:
+            self._ctx.wireframe = bool(enabled)
+        except Exception:
+            pass
+
+    def clear_depth(self, value: float = 1.0) -> None:
+        """Clear only the depth buffer of the currently bound target."""
+        try:
+            self._ctx.color_mask = (False, False, False, False)
+        except Exception:
+            pass
+        try:
+            self._ctx.clear(0.0, 0.0, 0.0, 0.0, depth=float(value))
+        except Exception:
+            pass
+        finally:
+            try:
+                self._ctx.color_mask = (True, True, True, True)
+            except Exception:
+                pass
 
     def shutdown(self) -> None:
         self._release_mrt_framebuffers()
