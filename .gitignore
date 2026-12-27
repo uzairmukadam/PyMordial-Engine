@@ -1,6 +1,7 @@
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
+*.pyd
 *$py.class
 
 # C extensions
@@ -149,6 +150,8 @@ activemq-data/
 
 # Environments
 .env
+.env.*
+!.env.example
 .envrc
 .venv
 env/
@@ -230,6 +233,10 @@ Thumbs.db
 *.swo
 *.sublime-workspace
 *.sublime-project
+*.tmp
+*.bak
+*.orig
+*.rej
 *.pyc
 
 # IDE project state (uncomment to ignore per-team preference)
@@ -252,3 +259,12 @@ projects/*
 
 # Backup
 backup/
+
+# Never track generated caches/packaging artifacts, even inside un-ignored projects
+__pycache__/
+*.py[codz]
+*.pyd
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
