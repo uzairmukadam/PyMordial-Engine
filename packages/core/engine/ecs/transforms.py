@@ -195,6 +195,61 @@ class TransformStorage:
             scale=self._scales[slot].copy(),
         )
 
+    def write_matrix(self, entity: Entity, out: np.ndarray) -> bool:
+        """Write the entity's local TRS matrix into ``out`` (4x4) without copies.
+
+        Returns False if the entity has no transform.
+        """
+        slot = self._index_to_slot.get(entity.index)
+        if slot is None:
+            return False
+        pos = self._positions[slot]
+        rot = self._rotations[slot]
+        scl = self._scales[slot]
+        x = float(rot[0])
+        y = float(rot[1])
+        z = float(rot[2])
+        w = float(rot[3])
+        n = (x * x + y * y + z * z + w * w) ** 0.5
+        if n < 1e-8:
+            n = 1.0
+        x /= n
+        y /= n
+        z /= n
+        w /= n
+        x2 = x + x
+        y2 = y + y
+        z2 = z + z
+        xx = x * x2
+        xy = x * y2
+        xz = x * z2
+        yy = y * y2
+        yz = y * z2
+        zz = z * z2
+        wx = w * x2
+        wy = w * y2
+        wz = w * z2
+        sx = float(scl[0])
+        sy = float(scl[1])
+        sz = float(scl[2])
+        out[0, 0] = (1.0 - (yy + zz)) * sx
+        out[0, 1] = (xy - wz) * sy
+        out[0, 2] = (xz + wy) * sz
+        out[0, 3] = float(pos[0])
+        out[1, 0] = (xy + wz) * sx
+        out[1, 1] = (1.0 - (xx + zz)) * sy
+        out[1, 2] = (yz - wx) * sz
+        out[1, 3] = float(pos[1])
+        out[2, 0] = (xz - wy) * sx
+        out[2, 1] = (yz + wx) * sy
+        out[2, 2] = (1.0 - (xx + yy)) * sz
+        out[2, 3] = float(pos[2])
+        out[3, 0] = 0.0
+        out[3, 1] = 0.0
+        out[3, 2] = 0.0
+        out[3, 3] = 1.0
+        return True
+
     def set_position(self, entity: Entity, position) -> None:
         slot = self._require(entity)
         self._positions[slot] = np.asarray(position, dtype=np.float32)

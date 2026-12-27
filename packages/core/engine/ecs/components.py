@@ -94,6 +94,11 @@ class ComponentStorage(Generic[T]):
         for slot in range(len(self._values)):
             yield Entity(index=self._slots[slot], generation=self._generations[slot]), self._values[slot]
 
+    def raw_items(self) -> Iterator[tuple[int, int, T]]:
+        """Yield (index, generation, value) triples without creating Entity objects."""
+        for slot in range(len(self._values)):
+            yield self._slots[slot], self._generations[slot], self._values[slot]
+
     def entities(self) -> list[Entity]:
         return [Entity(index=self._slots[s], generation=self._generations[s]) for s in range(len(self._values))]
 

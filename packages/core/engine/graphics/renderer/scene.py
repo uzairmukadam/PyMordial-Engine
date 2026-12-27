@@ -4,7 +4,6 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from engine.ecs.transforms import trs_to_mat4
 from engine.graphics.renderer.materials import RendererMaterial
 
 
@@ -85,12 +84,8 @@ class RenderScene:
         cache = self._instance_cache
         live_keys: list[int] = []
         for entity, registration in registrations.items():
-            if not ecs.is_alive(entity):
+            if not ecs.is_alive(entity) or not ecs.has_transform(entity):
                 continue
-            transform = ecs.get_transform(entity)
-            if transform is None:
-                continue
-            model = trs_to_mat4(transform.position, transform.rotation, transform.scale)
             key = entity.index
             instance = cache.get(key)
             if instance is None:
@@ -98,14 +93,14 @@ class RenderScene:
                     entity=entity,
                     mesh=registration["mesh"],
                     material=registration["material"],
-                    transform=model,
+                    transform=np.eye(4, dtype=np.float32),
                 )
                 cache[key] = instance
             else:
                 instance.entity = entity
                 instance.mesh = registration["mesh"]
                 instance.material = registration["material"]
-                instance.transform = model
+            ecs.write_transform_matrix(entity, instance.transform)
             instance.skinned = bool(registration.get("skinned", False))
             instance.skin_palette = registration.get("skin_palette")
             instance.cast_shadow = bool(registration.get("cast_shadow", True))

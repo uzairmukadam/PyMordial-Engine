@@ -479,8 +479,6 @@ class PygameAudioDevice(AudioDevice):
             elif voice.channel is None or not voice.channel.get_busy():
                 finished.append(vid)
                 continue
-            if voice.position is not None:
-                self._apply_voice_volume(voice)
         for vid in finished:
             self._voices.pop(vid, None)
             if self._music_voice_id == vid:

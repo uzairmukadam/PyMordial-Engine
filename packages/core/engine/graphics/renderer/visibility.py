@@ -49,19 +49,83 @@ class Visibility:
             return False
         return True
 
-    def visible_instances(self, instances: list[object]) -> list[object]:
+    def visible_instances(self, instances: list[object], view_projection=None) -> list[object]:
         self.diagnostics.submitted = len(instances)
-        visible = []
-        for instance in instances:
+        self.diagnostics.frustum_culled = 0
+        if view_projection is None:
+            visible = []
+            for instance in instances:
+                bounds = getattr(instance, "bounds", None)
+                if bounds is None:
+                    visible.append(instance)
+                    continue
+                if isinstance(bounds, Bounds):
+                    if self.frustum_visible(bounds):
+                        visible.append(instance)
+                    else:
+                        self.diagnostics.frustum_culled += 1
+                else:
+                    visible.append(instance)
+            return visible
+
+        # Vectorized AABB vs frustum-plane test for all bounded instances.
+        vp = np.asarray(view_projection, dtype=np.float32).reshape(4, 4)
+        planes = np.stack(
+            [
+                vp[3] + vp[0],
+                vp[3] - vp[0],
+                vp[3] + vp[1],
+                vp[3] - vp[1],
+                vp[3] + vp[2],
+                vp[3] - vp[2],
+            ]
+        )
+        lengths = np.sqrt(np.sum(planes[:, :3] ** 2, axis=1))
+        lengths[lengths < 1e-9] = 1.0
+        planes = planes / lengths[:, None]
+
+        bounded_orig: list[int] = []
+        aabbs: list[tuple[float, float, float, float, float, float]] = []
+        for idx, instance in enumerate(instances):
             bounds = getattr(instance, "bounds", None)
             if bounds is None:
-                visible.append(instance)
                 continue
             if isinstance(bounds, Bounds):
-                if self.frustum_visible(bounds):
-                    visible.append(instance)
-                else:
-                    self.diagnostics.frustum_culled += 1
+                c = bounds.center
+                h = bounds.half_extents
+                aabbs.append((c[0], c[1], c[2], h[0], h[1], h[2]))
+            elif hasattr(bounds, "__len__") and len(bounds) == 6:
+                try:
+                    aabbs.append(
+                        (
+                            float(bounds[0]),
+                            float(bounds[1]),
+                            float(bounds[2]),
+                            float(bounds[3]),
+                            float(bounds[4]),
+                            float(bounds[5]),
+                        )
+                    )
+                except (TypeError, ValueError):
+                    continue
+            else:
+                continue
+            bounded_orig.append(idx)
+
+        if not aabbs:
+            return list(instances)
+
+        arr = np.asarray(aabbs, dtype=np.float32)
+        centers = arr[:, :3]
+        extents = arr[:, 3:6]
+        d = centers @ planes[:, :3].T + planes[:, 3]
+        r = extents @ np.abs(planes[:, :3]).T
+        mask = np.all(d >= -r, axis=1)
+        culled = {bounded_orig[i] for i in range(len(bounded_orig)) if not bool(mask[i])}
+        visible = []
+        for idx, instance in enumerate(instances):
+            if idx in culled:
+                self.diagnostics.frustum_culled += 1
             else:
                 visible.append(instance)
         return visible

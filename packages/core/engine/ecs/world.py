@@ -30,6 +30,15 @@ class World:
         self._transforms = TransformStorage()
         self._parent: dict[int, Entity] = {}
         self._children: dict[int, list[Entity]] = {}
+        self._entity_cache: dict[int, Entity] = {}
+
+    def _cached_entity(self, index: int, generation: int) -> Entity:
+        entity = self._entity_cache.get(index)
+        if entity is not None and entity.generation == generation:
+            return entity
+        entity = Entity(index=index, generation=generation)
+        self._entity_cache[index] = entity
+        return entity
 
     # ------------------------------------------------------------------ entities
     def create_entity(self) -> Entity:
@@ -120,7 +129,10 @@ class World:
         return self._allocator.active_count
 
     def active_entities(self) -> list[Entity]:
-        return self._allocator.active_entities()
+        return [
+            self._cached_entity(index, self._allocator.generation(index))
+            for index in self._allocator.active_indices()
+        ]
 
     def clear(self) -> None:
         for storage in self._storages.values():
@@ -128,6 +140,7 @@ class World:
         self._transforms.clear()
         self._parent.clear()
         self._children.clear()
+        self._entity_cache.clear()
         self._allocator.clear()
 
     # ------------------------------------------------------------------ components
@@ -173,6 +186,10 @@ class World:
 
     def get_transform(self, entity: Entity):
         return self._transforms.get(entity)
+
+    def write_transform_matrix(self, entity: Entity, out) -> bool:
+        """Write the entity's local transform matrix into ``out`` (no copies)."""
+        return self._transforms.write_matrix(entity, out)
 
     def set_position(self, entity: Entity, position) -> None:
         self._transforms.set_position(entity, position)
@@ -222,7 +239,8 @@ class World:
             storages.append(storage)
         base = min(storages, key=len)
         needed = [s for s in storages if s is not base]
-        for entity, _value in base.items():
+        for index, generation, _value in base.raw_items():
+            entity = self._cached_entity(index, generation)
             if all(s.has(entity) for s in needed):
                 yield (entity,)
 
@@ -237,7 +255,7 @@ class World:
         Slot i corresponds to row i of positions_view()/rotations_view().
         """
         return [
-            Entity(index=index, generation=self._allocator.generation(index))
+            self._cached_entity(index, self._allocator.generation(index))
             for index in self._transforms.active_entity_slots()
         ]
 

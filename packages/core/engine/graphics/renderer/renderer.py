@@ -2812,7 +2812,9 @@ void main() {
             or metrics.generation != self._resize_generation
         ):
             self.resize_targets(dw, dh, generation=metrics.generation)
-        visible_instances = self.visibility.visible_instances(view.visible_instances)
+        visible_instances = self.visibility.visible_instances(
+            view.visible_instances, view.camera.view_projection_matrix()
+        )
         view.visible_instances = visible_instances
         self.diagnostics.visible_instances = len(visible_instances)
         self.diagnostics.submitted_instances = len(view.visible_instances)
@@ -2824,7 +2826,9 @@ void main() {
         self.diagnostics.batches=len(batches)
         self.diagnostics.active_lights=len(view.lights)
         vp=view.camera.view_projection_matrix()
-        camera_position=getattr(view.camera,"position",np.array([0,0,5],dtype=np.float32))
+        camera_position = getattr(view.camera, "position", None)
+        if camera_position is None:
+            camera_position = np.array([0.0, 0.0, 5.0], dtype=np.float32)
         camera_forward=self._camera_basis(view.camera)[1]
 
         # Directional shadow pass.

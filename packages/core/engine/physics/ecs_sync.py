@@ -84,7 +84,8 @@ class PhysicsSync:
         """
         device = self._device
         bodies = self._entity_bodies
-        count = 0
+        body_list = []
+        rows: list[int] = []
         for slot, entity_index in enumerate(entity_indices):
             entry = bodies.get(entity_index)
             if entry is None:
@@ -94,15 +95,13 @@ class PhysicsSync:
                 continue
             if body_type is not BodyType.STATIC and body_type is not BodyType.KINEMATIC:
                 continue
-            pos = positions[slot]
-            rot = rotations[slot]
-            device.set_body_transform(
-                body,
-                (float(pos[0]), float(pos[1]), float(pos[2])),
-                (float(rot[0]), float(rot[1]), float(rot[2]), float(rot[3])),
-            )
-            count += 1
-        return count
+            body_list.append(body)
+            rows.append(slot)
+        if not body_list:
+            return 0
+        row_arr = np.fromiter(rows, dtype=np.intp, count=len(rows))
+        device.set_body_transforms(body_list, positions[row_arr], rotations[row_arr])
+        return len(body_list)
 
     def sync_to_ecs_fast(
         self,
@@ -113,7 +112,8 @@ class PhysicsSync:
         """Fast Physics->ECS sync for dynamic bodies (scalar writes)."""
         device = self._device
         bodies = self._entity_bodies
-        count = 0
+        body_list = []
+        rows: list[int] = []
         for slot, entity_index in enumerate(entity_indices):
             entry = bodies.get(entity_index)
             if entry is None:
@@ -121,19 +121,15 @@ class PhysicsSync:
             body, body_type = entry
             if body.is_null or body_type is not BodyType.DYNAMIC:
                 continue
-            transform = device.get_body_transform(body)
-            if transform is None:
-                continue
-            pos, rot = transform
-            positions[slot, 0] = pos[0]
-            positions[slot, 1] = pos[1]
-            positions[slot, 2] = pos[2]
-            rotations[slot, 0] = rot[0]
-            rotations[slot, 1] = rot[1]
-            rotations[slot, 2] = rot[2]
-            rotations[slot, 3] = rot[3]
-            count += 1
-        return count
+            body_list.append(body)
+            rows.append(slot)
+        if not body_list:
+            return 0
+        pos_list, rot_list = device.get_body_transforms(body_list)
+        row_arr = np.fromiter(rows, dtype=np.intp, count=len(rows))
+        positions[row_arr] = np.asarray(pos_list, dtype=np.float32)
+        rotations[row_arr] = np.asarray(rot_list, dtype=np.float32)
+        return len(body_list)
 
     # ------------------------------------------------------------------ batch sync
     def sync_to_physics(

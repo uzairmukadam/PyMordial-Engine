@@ -51,6 +51,9 @@ from engine.tasks.system import TaskSystem
 from engine.runtime.composition import create_default_device
 
 
+_DEFAULT_CPU_MESH_LAYOUT: Optional[VertexLayout] = None
+
+
 class Graphics:
     """High-level graphics service.
 
@@ -617,18 +620,21 @@ class Graphics:
     @staticmethod
     def _cpu_mesh_layout(cpu_mesh: CpuMesh) -> VertexLayout:
         # Default Core CPU mesh layout: position float3, normal float3, uv float2
-        attrs = [
-            ("position", VertexFormat.FLOAT3, 0),
-            ("normal", VertexFormat.FLOAT3, 12),
-            ("uv0", VertexFormat.FLOAT2, 24),
-        ]
-        return VertexLayout(
-            attributes=tuple(
-                VertexAttribute(name=name, format=fmt, slot=i, offset=off)
-                for i, (name, fmt, off) in enumerate(attrs)
-            ),
-            stride=32,
-        )
+        global _DEFAULT_CPU_MESH_LAYOUT
+        if _DEFAULT_CPU_MESH_LAYOUT is None:
+            attrs = [
+                ("position", VertexFormat.FLOAT3, 0),
+                ("normal", VertexFormat.FLOAT3, 12),
+                ("uv0", VertexFormat.FLOAT2, 24),
+            ]
+            _DEFAULT_CPU_MESH_LAYOUT = VertexLayout(
+                attributes=tuple(
+                    VertexAttribute(name=name, format=fmt, slot=i, offset=off)
+                    for i, (name, fmt, off) in enumerate(attrs)
+                ),
+                stride=32,
+            )
+        return _DEFAULT_CPU_MESH_LAYOUT
 
 
 __all__ = ["Graphics"]

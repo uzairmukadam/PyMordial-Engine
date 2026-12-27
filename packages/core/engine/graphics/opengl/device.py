@@ -241,6 +241,8 @@ class OpenGLBackend(GraphicsDevice):
         "_scissor_active",
         "_overlay_state_stack",
         "_pass_stack",
+        "_pass_state_pool",
+        "_uniform_members_cache",
         "_subset_vao_cache",
         "_mrt_fbos",
     )
@@ -324,6 +326,8 @@ class OpenGLBackend(GraphicsDevice):
         # begin_pass()/end_pass() so each offscreen pass can size the viewport
         # to its target without leaking state into the next pass or overlay.
         self._pass_stack: list[dict] = []
+        self._pass_state_pool: list[dict] = []
+        self._uniform_members_cache: dict[int, object] = {}
         # VAOs built for programs that bind only a subset of the interleaved
         # vertex attributes (e.g. the position-only shadow shader). Keyed by
         # (program, mesh) so each is built once per mesh lifetime.
@@ -543,6 +547,7 @@ class OpenGLBackend(GraphicsDevice):
 
     def destroy_shader(self, handle: ShaderHandle) -> None:
         self._shaders.destroy_at(handle.index)
+        self._uniform_members_cache.clear()
 
     # ------------------------------------------------------------------ render targets
     def create_render_target(
@@ -1023,18 +1028,16 @@ class OpenGLBackend(GraphicsDevice):
                 fbo = self._mrt_framebuffer(render_target, extra_targets)
         # Save state so end_pass() can restore it (viewport, depth, blend,
         # scissor) without leaking into the next pass or an overlay pass.
-        self._pass_stack.append(
-            {
-                "viewport": tuple(self._ctx.viewport),
-                "depth_enabled": self._depth_enabled,
-                "depth_write": self._depth_write,
-                "blend_enabled": self._blend_enabled,
-                "blend_src": self._blend_src,
-                "blend_dst": self._blend_dst,
-                "scissor_active": self._scissor_active,
-                "scissor": self._ctx.scissor if self._scissor_active else None,
-            }
-        )
+        state = self._pass_state_pool.pop() if self._pass_state_pool else {}
+        state["viewport"] = tuple(self._ctx.viewport)
+        state["depth_enabled"] = self._depth_enabled
+        state["depth_write"] = self._depth_write
+        state["blend_enabled"] = self._blend_enabled
+        state["blend_src"] = self._blend_src
+        state["blend_dst"] = self._blend_dst
+        state["scissor_active"] = self._scissor_active
+        state["scissor"] = self._ctx.scissor if self._scissor_active else None
+        self._pass_stack.append(state)
         self._use_framebuffer(fbo if fbo is not None else self._ctx.screen)
         self._ctx.viewport = (0, 0, target_w, target_h)
         # Non-overlay passes draw to the entire target: drop any leftover
@@ -1073,6 +1076,7 @@ class OpenGLBackend(GraphicsDevice):
         else:
             self._ctx.scissor = None
             self._scissor_active = False
+        self._pass_state_pool.append(saved)
 
     def draw(
         self,
@@ -1221,8 +1225,14 @@ class OpenGLBackend(GraphicsDevice):
             raise GraphicsDeviceError(f"Invalid or stale shader handle: {program}")
         if isinstance(value, np.ndarray) and value.ndim == 2:
             value = np.ascontiguousarray(value.T, dtype=np.float32).reshape(-1)
-        members=getattr(prog,"_members",None)
-        if members is not None and name not in members:
+        cache = self._uniform_members_cache
+        key = id(prog)
+        members = cache.get(key)
+        if members is None:
+            raw = getattr(prog, "_members", None)
+            members = frozenset(raw) if raw is not None else False
+            cache[key] = members
+        if members is not False and name not in members:
             return
         prog[name] = value
 

@@ -20,6 +20,10 @@ from engine.resources.vfs import VFS
 from engine.tasks.system import TaskSystem, TaskState
 
 
+def _normalize_key(key: ResourceKey) -> ResourceKey:
+    return key if isinstance(key, ResourceKey) else ResourceKey(key.type, key.path)
+
+
 class _Entry:
     """Internal bookkeeping for one resource key."""
 
@@ -88,7 +92,7 @@ class ResourceManager:
         Used for runtime-generated/in-memory resources. Duplicate policy: the
         last registration wins for the key.
         """
-        key = ResourceKey(key.type, key.path)
+        key = _normalize_key(key)
         with self._lock:
             self._cache[key] = value
             if key in self._entries:
@@ -121,7 +125,7 @@ class ResourceManager:
         same handle and deduplicate the underlying load work.
         """
         self._ensure_started()
-        key = ResourceKey(key.type, key.path)  # normalize/validate
+        key = _normalize_key(key)  # normalize/validate
         with self._lock:
             entry = self._entries.get(key)
             if entry is not None:
@@ -209,18 +213,18 @@ class ResourceManager:
     # ------------------------------------------------------------------ queries
     def get(self, key: ResourceKey) -> Any:
         """Return the resident value for ``key``, or None if not ready."""
-        key = ResourceKey(key.type, key.path)
+        key = _normalize_key(key)
         with self._lock:
             return self._cache.get(key)
 
     def is_ready(self, key: ResourceKey) -> bool:
-        key = ResourceKey(key.type, key.path)
+        key = _normalize_key(key)
         with self._lock:
             return key in self._cache
 
     def handle_for(self, key: ResourceKey) -> Optional[ResourceHandle]:
         """Return the current handle for ``key`` if tracked, else None."""
-        key = ResourceKey(key.type, key.path)
+        key = _normalize_key(key)
         with self._lock:
             entry = self._entries.get(key)
             return entry.handle if entry is not None else None
@@ -233,7 +237,7 @@ class ResourceManager:
         calling thread until complete.
         """
         self._ensure_started()
-        key = ResourceKey(key.type, key.path)
+        key = _normalize_key(key)
         with self._lock:
             if key in self._cache:
                 return self._cache[key]
@@ -261,7 +265,7 @@ class ResourceManager:
         When the last reference is released: pending work is cancelled, resident
         resources are cleaned up, and the key is removed from tracking.
         """
-        key = ResourceKey(key.type, key.path)
+        key = _normalize_key(key)
         with self._lock:
             entry = self._entries.get(key)
             if entry is None:
@@ -290,7 +294,7 @@ class ResourceManager:
 
     def unload(self, key: ResourceKey) -> None:
         """Unload a resident resource regardless of reference count."""
-        key = ResourceKey(key.type, key.path)
+        key = _normalize_key(key)
         with self._lock:
             entry = self._entries.get(key)
             value = self._cache.pop(key, None)

@@ -103,6 +103,10 @@ class EntityAllocator:
             for i in range(self._active_count)
         ]
 
+    def active_indices(self) -> list[int]:
+        """Return live entity indices in dense iteration order."""
+        return self._dense[: self._active_count]
+
     def clear(self) -> None:
         """Free all entities."""
         for i in range(self._active_count):

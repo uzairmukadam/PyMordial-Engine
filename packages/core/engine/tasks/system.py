@@ -289,6 +289,19 @@ class TaskSystem:
         """
         if threading.current_thread().ident != self._main_thread_id:
             raise RuntimeError("finalize_main_thread must be called on the main thread")
+        if max_time_s is None and max_callbacks is None:
+            # Fast path: drain the whole queue in one lock acquisition.
+            with self._finalizers_lock:
+                if not self._finalizers:
+                    return 0
+                batch = list(self._finalizers)
+                self._finalizers.clear()
+            for callback in batch:
+                try:
+                    callback()
+                except Exception:
+                    pass
+            return len(batch)
         count = 0
         start = time.perf_counter()
         while True:
