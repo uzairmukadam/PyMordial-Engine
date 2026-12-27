@@ -8,9 +8,15 @@ Projects.
 """
 
 from engine.runtime.app import AppConfig, Application
+from engine.runtime.loading import LoadingPhase, LoadingState
 from engine.runtime.loop import EngineLoop
 from engine.runtime.manifest import MODULE_API_VERSION, ModuleManifest, build_manifest, validate_manifest
 from engine.runtime.module import Module
+from engine.runtime.native import (
+    NATIVE_MODULE_ABI_VERSION,
+    NativeModuleBridge,
+    load_module_entry,
+)
 from engine.runtime.modules import ModuleHost, ModuleRegistry
 from engine.shared.config import CVar, ConfigRegistry
 from engine.shared.diagnostics import Diagnostics
@@ -108,6 +114,25 @@ from engine.input.types import (
     KeyboardState,
 )
 from engine.world.world import World as GameWorld
+from engine.world.scene import (
+    Prefab,
+    Scene,
+    SceneNode,
+    SpawnPoint,
+    deserialize_prefab,
+    deserialize_scene,
+    instantiate_scene,
+    serialize_prefab,
+    serialize_scene,
+)
+from engine.world.spatial_index import SpatialIndex
+from engine.world.streaming import (
+    ChunkSource,
+    ChunkStatus,
+    SingleWorldStreamer,
+    StaticChunkSource,
+    WorldStreamer,
+)
 from engine.audio.audio import Audio
 from engine.audio.device import AudioDevice, AudioDeviceError
 from engine.audio.spatial import compute_left_right_gains, compute_spatial_gain_pan
@@ -131,10 +156,15 @@ __all__ = [
     "AppConfig",
     "Application",
     "EngineLoop",
+    "LoadingPhase",
+    "LoadingState",
     # module
     "Module",
     "ModuleHost",
     "ModuleRegistry",
+    "NATIVE_MODULE_ABI_VERSION",
+    "NativeModuleBridge",
+    "load_module_entry",
     # manifest
     "MODULE_API_VERSION",
     "ModuleManifest",
@@ -267,6 +297,21 @@ __all__ = [
     "GamepadState",
     # world
     "GameWorld",
+    "SpawnPoint",
+    "SceneNode",
+    "Prefab",
+    "Scene",
+    "serialize_scene",
+    "deserialize_scene",
+    "serialize_prefab",
+    "deserialize_prefab",
+    "instantiate_scene",
+    "SpatialIndex",
+    "ChunkSource",
+    "ChunkStatus",
+    "StaticChunkSource",
+    "WorldStreamer",
+    "SingleWorldStreamer",
     # audio
     "Audio",
     "AudioDevice",

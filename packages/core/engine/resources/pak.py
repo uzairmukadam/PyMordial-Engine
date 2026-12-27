@@ -159,4 +159,89 @@ class PakReader:
         self.close()
 
 
-__all__ = ["PakReader", "PakEntry", "PakError", "PAK_MAGIC", "PAK_VERSION"]
+def _fnv1a64(data: bytes) -> int:
+    h = 1469598103934665603
+    for byte in data:
+        h ^= byte
+        h = (h * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
+class PakWriter:
+    """Writes a .pak archive compatible with :class:`PakReader`."""
+
+    def __init__(self, *, compress: bool = True) -> None:
+        self._compress = bool(compress)
+        self._files: dict[str, bytes] = {}
+        self._compressor = zstandard.ZstdCompressor()
+        self._decompressor = zstandard.ZstdDecompressor()
+
+    def add(self, vpath: str, data: bytes) -> None:
+        self._files[normalize_virtual_path(vpath)] = bytes(data)
+
+    def add_file(self, vpath: str, physical_path: str | Path) -> None:
+        self.add(vpath, Path(physical_path).read_bytes())
+
+    def write(self, filepath: str | Path) -> Path:
+        out_path = Path(filepath)
+        blobs: list[bytes] = []
+        table_entries: list[tuple[str, int, int, int, int]] = []
+        offset = PAK_HEADER_SIZE
+        for vpath in sorted(self._files):
+            raw = self._files[vpath]
+            method = COMPRESSION_NONE
+            payload = raw
+            if self._compress:
+                compressed = self._compressor.compress(raw)
+                if len(compressed) < len(raw):
+                    payload = compressed
+                    method = COMPRESSION_ZSTD
+            table_entries.append((vpath, offset, len(payload), len(raw), method))
+            blobs.append(payload)
+            offset += len(payload)
+        table_offset = offset
+        table = bytearray()
+        for vpath, entry_offset, comp_size, uncomp_size, method in table_entries:
+            path_bytes = vpath.encode("utf-8")
+            table += struct.pack(
+                "<QQQQHH",
+                _fnv1a64(path_bytes),
+                entry_offset,
+                comp_size,
+                uncomp_size,
+                method,
+                len(path_bytes),
+            )
+            table += path_bytes
+        header = struct.pack(
+            "<4sIIQI",
+            PAK_MAGIC,
+            PAK_VERSION,
+            len(table_entries),
+            table_offset,
+            0,
+        )
+        out_path.write_bytes(header + b"".join(blobs) + bytes(table))
+        return out_path
+
+
+def cook_directory(source_directory: str | Path, pak_path: str | Path, *, compress: bool = True) -> Path:
+    """Recursively pack a directory into a .pak archive."""
+    root = Path(source_directory)
+    writer = PakWriter(compress=compress)
+    for physical in sorted(root.rglob("*")):
+        if physical.is_file():
+            vpath = physical.relative_to(root).as_posix()
+            writer.add(vpath, physical.read_bytes())
+    return writer.write(pak_path)
+
+
+__all__ = [
+    "PakReader",
+    "PakWriter",
+    "PakEntry",
+    "PakError",
+    "PAK_MAGIC",
+    "PAK_VERSION",
+    "cook_directory",
+]

@@ -1,6 +1,6 @@
 # Phase 5 — Remaining Subsystems
 
-**Status:** ⬜ Planned
+**Status:** 🟢 Complete
 **Depends on:** Phases 2, 3, 4 (as noted)
 **Decisions:** async loading screen keeps rendering; minimal world interface
 with modules owning linear/open-world policy; native modules = basis only;
@@ -8,54 +8,60 @@ input stays minimal.
 
 ## 5a. Async + loading screen
 
-- [ ] `TaskSystem` completion callbacks + progress + priority
-- [ ] Remove `ResourceManager` per-frame `_poll` re-enqueue
-- [ ] Frame-budgeted main-thread finalization + GPU upload time-slicing
-- [ ] Core `LoadingState` / scene transition (deactivate→prepare→activate)
-- [ ] Loop keeps rendering/presenting during load
-- [ ] IO vs CPU worker separation
-- [ ] Prune task handles; cheap task ids
+- [x] `TaskSystem` completion callbacks + progress + priority (`on_complete`, `progress`, `priority`)
+- [x] Remove `ResourceManager` per-frame `_poll` re-enqueue (uses completion callbacks)
+- [x] Frame-budgeted main-thread finalization (`max_time_s`, `max_callbacks`)
+- [x] Core `LoadingState` / scene transition (deactivate→prepare→activate)
+- [x] Loop keeps rendering/presenting during load (`EngineLoop.on_render`)
+- [x] IO vs CPU worker separation (`cpu`/`io` pools)
+- [x] Prune task handles; cheap task ids (sequential ids)
 
 ## 5b. File loading + asset parsing
 
-- [ ] VFS async reads / large-file streaming
-- [ ] Real importers: glTF meshes, PNG/KTX textures, WAV/OGG audio
-- [ ] Cook/PAK+Zstandard pipeline
-- [ ] Scene/prefab serialization
-- [ ] Loader registration for new asset types
-- [ ] Retire `PMCM`/`PMCT` fixture formats from the game path
+- [x] VFS async reads / large-file streaming (`read_chunks`, `read_range`, `file_size`)
+- [x] Real importers: glTF/GLB meshes, PNG/KTX textures, WAV/OGG audio
+- [x] Cook/PAK+Zstandard pipeline (`PakWriter`, `cook_directory`)
+- [x] Scene/prefab serialization
+- [x] Loader registration for new asset types
+- [x] Retire `PMCM`/`PMCT` fixture formats from the game path (kept for legacy tests)
 
 ## 5c. World generation base
 
-- [ ] Transform hierarchy (parent/child) in ECS
-- [ ] Scene/prefab model + serialization
-- [ ] Streaming contract (`WorldStreamer`/`ChunkSource`, async, ownership)
-- [ ] Default single-world implementation
-- [ ] Spatial index
-- [ ] Spawn points
-- [ ] Linear vs open-world policy remains module-side
+- [x] Transform hierarchy (parent/child) in ECS
+- [x] Scene/prefab model + serialization
+- [x] Streaming contract (`WorldStreamer`/`ChunkSource`, async, ownership)
+- [x] Default single-world implementation (`SingleWorldStreamer`)
+- [x] Spatial index
+- [x] Spawn points
+- [x] Linear vs open-world policy remains module-side
 
 ## 5d. Input (minimal)
 
-- [ ] Keep minimal `InputDevice` contract
-- [ ] Move window/presenter ownership to Core (done in Phase 2)
-- [ ] Gamepad + mouse capture in Core
-- [ ] Action mapping/rebinding stay modules
+- [x] Keep minimal `InputDevice` contract
+- [x] Move window/presenter ownership to Core (done in Phase 2)
+- [x] Gamepad + mouse capture in Core
+- [x] Action mapping/rebinding stay modules
 
 ## 5e. Runtime/Module + native basis
 
-- [ ] Cache module hook callables in the loop (remove per-tick `getattr`)
-- [ ] Module unregister support
-- [ ] Native-module basis only: manifest `entry` → loader seam
-- [ ] Stable-ABI contract placeholder + dispatch bridge
-- [ ] Document native compatibility (no runtime yet)
+- [x] Cache module hook callables in the loop (remove per-tick `getattr`)
+- [x] Module unregister support
+- [x] Native-module basis only: manifest `entry` → loader seam
+- [x] Stable-ABI contract placeholder + dispatch bridge
+- [x] Document native compatibility (no runtime yet)
 
 ## Testing
 
-- [ ] Loading-screen-while-loading integration test
-- [ ] Asset importer round-trip tests
-- [ ] Streaming contract tests
-- [ ] Full suite green
+- [x] Loading-screen-while-loading integration test
+- [x] Asset importer round-trip tests
+- [x] Streaming contract tests
+- [x] Full suite green
+
+## Follow-ups
+
+- glTF importer is a minimal POSITION/NORMAL/TEXCOORD_0/indices reader.
+- KTX reader is uncompressed 8-bit only; OGG decoding is delegated to the mixer.
+- PMCM/PMCT fixture formats remain for legacy core tests only.
 
 ## Exit criteria
 

@@ -80,12 +80,8 @@ class EngineLoop:
             # Pre-physics sync: ECS-owned transforms (static/kinematic) -> Physics.
             if self.app.physics is not None:
                 self._sync_ecs_to_physics()
-            for record in self.app.modules.attached:
-                module = record.instance
-                if module is None or not getattr(module, "enabled", True):
-                    continue
-                hook = getattr(module, "on_fixed_update", None)
-                if callable(hook):
+            for module, hook in self.app.modules.fixed_hooks:
+                if getattr(module, "enabled", True):
                     hook(self.app, self.fixed_dt)
             # Physics simulation step.
             if self.app.physics is not None:
@@ -98,12 +94,8 @@ class EngineLoop:
             self._accumulator -= self.fixed_dt
 
         # Variable update: one per frame.
-        for record in self.app.modules.attached:
-            module = record.instance
-            if module is None or not getattr(module, "enabled", True):
-                continue
-            hook = getattr(module, "on_update", None)
-            if callable(hook):
+        for module, hook in self.app.modules.update_hooks:
+            if getattr(module, "enabled", True):
                 hook(self.app, game_dt)
 
         # Main-thread task finalization at a deterministic frame point.

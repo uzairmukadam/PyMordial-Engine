@@ -11,10 +11,12 @@ from __future__ import annotations
 
 from typing import Generic, Iterator, TypeVar
 
+import numpy as np
+
 from engine.ecs.allocator import EntityAllocator
 from engine.ecs.components import ComponentStorage
 from engine.ecs.entity import Entity
-from engine.ecs.transforms import TransformStorage
+from engine.ecs.transforms import TransformStorage, trs_to_mat4
 
 T = TypeVar("T")
 
@@ -26,6 +28,8 @@ class World:
         self._allocator = EntityAllocator(initial_capacity=initial_capacity)
         self._storages: dict[type, ComponentStorage] = {}
         self._transforms = TransformStorage()
+        self._parent: dict[int, Entity] = {}
+        self._children: dict[int, list[Entity]] = {}
 
     # ------------------------------------------------------------------ entities
     def create_entity(self) -> Entity:
@@ -34,11 +38,79 @@ class World:
     def destroy_entity(self, entity: Entity) -> bool:
         if not self._allocator.is_alive(entity):
             return False
+        self._detach_hierarchy(entity)
         # Remove all components for this entity.
         for storage in self._storages.values():
             storage.remove(entity)
         self._transforms.remove(entity)
         return self._allocator.free(entity)
+
+    def _detach_hierarchy(self, entity: Entity) -> None:
+        index = entity.index
+        parent = self._parent.pop(index, None)
+        if parent is not None:
+            siblings = self._children.get(parent.index)
+            if siblings:
+                self._children[parent.index] = [c for c in siblings if c.index != index]
+                if not self._children[parent.index]:
+                    self._children.pop(parent.index, None)
+        for child in self._children.pop(index, []):
+            self._parent.pop(child.index, None)
+
+    def set_parent(self, child: Entity, parent: Entity | None) -> None:
+        """Attach ``child`` under ``parent`` (or detach with ``None``)."""
+        if not self.is_alive(child):
+            raise ValueError(f"Non-alive child entity: {child}")
+        if parent is not None:
+            if not self.is_alive(parent):
+                raise ValueError(f"Non-alive parent entity: {parent}")
+            if parent.index == child.index:
+                raise ValueError("An entity cannot be its own parent")
+            cursor: Entity | None = parent
+            while cursor is not None:
+                if cursor.index == child.index:
+                    raise ValueError("Reparenting would create a hierarchy cycle")
+                cursor = self._parent.get(cursor.index)
+        old_parent = self._parent.get(child.index)
+        if old_parent is not None:
+            siblings = [c for c in self._children.get(old_parent.index, []) if c.index != child.index]
+            if siblings:
+                self._children[old_parent.index] = siblings
+            else:
+                self._children.pop(old_parent.index, None)
+        if parent is None:
+            self._parent.pop(child.index, None)
+        else:
+            self._parent[child.index] = parent
+            self._children.setdefault(parent.index, []).append(child)
+
+    def get_parent(self, entity: Entity) -> Entity | None:
+        return self._parent.get(entity.index)
+
+    def children_of(self, entity: Entity) -> tuple[Entity, ...]:
+        return tuple(self._children.get(entity.index, ()))
+
+    def root_entities(self) -> list[Entity]:
+        return [entity for entity in self.active_entities() if entity.index not in self._parent]
+
+    def world_matrix(self, entity: Entity) -> np.ndarray:
+        """Return the entity's world-space transform matrix (parent chain applied)."""
+        local = self._transforms.get(entity)
+        if local is None:
+            matrix = np.eye(4, dtype=np.float32)
+        else:
+            matrix = np.asarray(
+                trs_to_mat4(local.position, local.rotation, local.scale),
+                dtype=np.float32,
+            )
+        parent = self._parent.get(entity.index)
+        if parent is None:
+            return matrix
+        return np.matmul(self.world_matrix(parent), matrix)
+
+    def world_position(self, entity: Entity) -> tuple[float, float, float]:
+        matrix = self.world_matrix(entity)
+        return (float(matrix[0, 3]), float(matrix[1, 3]), float(matrix[2, 3]))
 
     def is_alive(self, entity: Entity) -> bool:
         return self._allocator.is_alive(entity)
@@ -54,6 +126,8 @@ class World:
         for storage in self._storages.values():
             storage.clear()
         self._transforms.clear()
+        self._parent.clear()
+        self._children.clear()
         self._allocator.clear()
 
     # ------------------------------------------------------------------ components

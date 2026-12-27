@@ -91,6 +91,10 @@ class ModuleRegistry:
     def get(self, module_id: str) -> ModuleRecord | None:
         return self._records.get(module_id)
 
+    def unregister(self, module_id: str) -> bool:
+        """Remove a registered module. Returns True if it was present."""
+        return self._records.pop(module_id, None) is not None
+
     def __len__(self) -> int:
         return len(self._records)
 
@@ -164,16 +168,61 @@ class ModuleRegistry:
 class ModuleHost:
     """Attaches modules in dependency order and guarantees clean rollback."""
 
-    __slots__ = ("registry", "_attached", "_failed")
+    __slots__ = ("registry", "_attached", "_failed", "_fixed_hooks", "_update_hooks")
 
     def __init__(self, registry: ModuleRegistry | None = None) -> None:
         self.registry = registry if registry is not None else ModuleRegistry()
         self._attached: list[ModuleRecord] = []
         self._failed: str | None = None
+        self._fixed_hooks: list[tuple[Any, Any]] = []
+        self._update_hooks: list[tuple[Any, Any]] = []
 
     @property
     def attached(self) -> tuple[ModuleRecord, ...]:
         return tuple(self._attached)
+
+    def _rebuild_hooks(self) -> None:
+        self._fixed_hooks = []
+        self._update_hooks = []
+        for record in self._attached:
+            instance = record.instance
+            if instance is None:
+                continue
+            fixed = getattr(instance, "on_fixed_update", None)
+            if callable(fixed):
+                self._fixed_hooks.append((instance, fixed))
+            update = getattr(instance, "on_update", None)
+            if callable(update):
+                self._update_hooks.append((instance, update))
+
+    @property
+    def fixed_hooks(self) -> tuple[tuple[Any, Any], ...]:
+        """Cached (instance, on_fixed_update callable) pairs for the loop."""
+        return tuple(self._fixed_hooks)
+
+    @property
+    def update_hooks(self) -> tuple[tuple[Any, Any], ...]:
+        """Cached (instance, on_update callable) pairs for the loop."""
+        return tuple(self._update_hooks)
+
+    def detach_module(self, module_id: str, app: Any) -> bool:
+        """Detach a single attached module (reverse-safe) and rebuild hooks."""
+        for index, record in enumerate(self._attached):
+            if record.module_id != module_id:
+                continue
+            instance = record.instance
+            if instance is not None:
+                hook = getattr(instance, "on_detach", None)
+                if callable(hook):
+                    try:
+                        hook(app)
+                    except Exception:
+                        pass
+            self._attached.pop(index)
+            record.instance = None
+            self._rebuild_hooks()
+            return True
+        return False
 
     def get(self, module_id: str) -> Any:
         """Return an attached module instance, or None if unavailable."""
@@ -209,6 +258,7 @@ class ModuleHost:
             self._attached.append(record)
             instances.append(instance)
 
+        self._rebuild_hooks()
         return instances
 
     def _attach_one(self, record: ModuleRecord, instance: Any, app: Any) -> None:
@@ -231,6 +281,8 @@ class ModuleHost:
                     pass
         self._attached.clear()
         self._failed = None
+        self._fixed_hooks = []
+        self._update_hooks = []
 
     def _rollback(self, app: Any) -> None:
         for record in reversed(self._attached):
@@ -245,11 +297,15 @@ class ModuleHost:
                     pass
         self._attached.clear()
         self._failed = None
+        self._fixed_hooks = []
+        self._update_hooks = []
 
     def forget(self) -> None:
         """Drop host bookkeeping without detaching (app already detached modules)."""
         self._attached.clear()
         self._failed = None
+        self._fixed_hooks = []
+        self._update_hooks = []
 
 
 __all__ = [

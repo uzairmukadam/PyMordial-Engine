@@ -77,6 +77,35 @@ class VFS:
             raise FileNotFoundError(f"VFS could not resolve '{virtual_path}' in any mounted directory")
         return target.read_bytes()
 
+    def read_chunks(self, virtual_path: str, chunk_size: int = 65536):
+        """Yield file bytes in chunks (streaming reads for large assets)."""
+        target = self._resolve(virtual_path)
+        if target is None:
+            raise FileNotFoundError(f"VFS could not resolve '{virtual_path}' in any mounted directory")
+        size = max(1, int(chunk_size))
+        with open(target, "rb") as handle:
+            while True:
+                chunk = handle.read(size)
+                if not chunk:
+                    break
+                yield chunk
+
+    def read_range(self, virtual_path: str, offset: int, length: int) -> bytes:
+        """Read a byte range from a mounted virtual file."""
+        target = self._resolve(virtual_path)
+        if target is None:
+            raise FileNotFoundError(f"VFS could not resolve '{virtual_path}' in any mounted directory")
+        with open(target, "rb") as handle:
+            handle.seek(max(0, int(offset)))
+            return handle.read(max(0, int(length)))
+
+    def file_size(self, virtual_path: str) -> int:
+        """Return the size in bytes of a mounted virtual file."""
+        target = self._resolve(virtual_path)
+        if target is None:
+            raise FileNotFoundError(f"VFS could not resolve '{virtual_path}' in any mounted directory")
+        return target.stat().st_size
+
     def open_stream(self, virtual_path: str) -> BinaryIO:
         """Return a binary stream for a mounted virtual file."""
         import io

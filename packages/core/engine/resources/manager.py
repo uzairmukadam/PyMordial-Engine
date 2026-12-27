@@ -153,12 +153,8 @@ class ResourceManager:
             # Enqueued on the main thread after the worker finishes decoding.
             self._finalize_on_main(key, value, loader)
 
-        task_handle = self._tasks.submit(_work)
-        entry.task_handle = task_handle
-        # When the background task completes, enqueue main-thread finalization.
-        # We poll task state on the main thread because TaskSystem does not yet
-        # expose completion callbacks; this is a lightweight per-request check.
-        def _poll() -> None:
+        def _on_task_complete(task_handle) -> None:
+            # Runs on the main thread during the finalization phase.
             if self._entries.get(key) is not entry:
                 return  # stale check from a previous generation
             state = task_handle.state
@@ -168,16 +164,16 @@ class ResourceManager:
                 except BaseException as exc:  # noqa: BLE001
                     self._fail(key, entry, exc)
                     return
-                self._tasks.finalize_on_main(lambda: self._finalize_on_main(key, value, loader))
+                self._finalize_on_main(key, value, loader)
             elif state is TaskState.FAILED:
                 self._fail(key, entry, task_handle.exception or RuntimeError("task failed"))
             elif state is TaskState.CANCELLED:
                 self._cancel(key, entry)
-            else:
-                # Still running; re-enqueue to poll next frame.
-                self._tasks.finalize_on_main(_poll)
 
-        self._tasks.finalize_on_main(_poll)
+        task_handle = self._tasks.submit(
+            _work, on_complete=_on_task_complete, pool="io"
+        )
+        entry.task_handle = task_handle
         return handle
 
     def _fail(self, key: ResourceKey, entry: _Entry, error: BaseException) -> None:

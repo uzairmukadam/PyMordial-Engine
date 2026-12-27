@@ -22,7 +22,16 @@ class TaskState(Enum):
 class TaskHandle:
     """A handle to a background task, safe to query from any thread."""
 
-    __slots__ = ("_task_id", "_state", "_result", "_exception", "_cancelled", "_lock", "_completed")
+    __slots__ = (
+        "_task_id",
+        "_state",
+        "_result",
+        "_exception",
+        "_cancelled",
+        "_lock",
+        "_completed",
+        "_progress",
+    )
 
     def __init__(self, task_id: str) -> None:
         self._task_id = task_id
@@ -32,6 +41,20 @@ class TaskHandle:
         self._cancelled = False
         self._lock = threading.Lock()
         self._completed = threading.Event()
+        self._progress: float = 0.0
+
+    @property
+    def progress(self) -> float:
+        """Optional cooperative progress in [0, 1] reported by the task body."""
+        return self._progress
+
+    def set_progress(self, value: float) -> None:
+        """Report task progress in [0, 1] (thread-safe, last write wins)."""
+        try:
+            v = float(value)
+        except (TypeError, ValueError):
+            return
+        self._progress = 0.0 if v < 0.0 else 1.0 if v > 1.0 else v
 
     @property
     def id(self) -> str:

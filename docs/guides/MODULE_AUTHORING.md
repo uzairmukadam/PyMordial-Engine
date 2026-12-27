@@ -87,8 +87,16 @@ frame.
   reflection.
 - Avoid per-frame temporary allocations in `on_update`/`on_fixed_update`.
 
-## Future native Module compatibility
+## Native Module compatibility (basis only)
 
-Native (non-Python) Modules are a future direction. The manifest `entry` field
-and `api_version` are reserved for that compatibility story; they carry no
-runtime behavior.
+Native (non-Python) Modules are a future direction. Core provides the seam but
+no native runtime yet:
+
+- `ModuleManifest.entry` — Python entries (`module.path:Attribute`) resolve via
+  `engine.load_module_entry(...)`. Native library entries currently raise
+  `NotImplementedError` and are reserved for a future loader.
+- `engine.NATIVE_MODULE_ABI_VERSION` and `engine.runtime.native.NativeModuleABI`
+  — reserved stable-ABI contract placeholder.
+- `engine.NativeModuleBridge` — dispatch bridge adapting hook callables to the
+  Module lifecycle so a future native loader can wrap exported hooks.
+- `api_version` — manifest-level compatibility gate (validated by the registry).
