@@ -11,6 +11,7 @@
 
 Designed to bridge the gap between high-level Python productivity and AAA-grade visual fidelity, PyMordial combines an expressive component and module lifecycle with a zero-allocation, contiguous data-oriented execution core.
 
+<<<<<<< Updated upstream
 > [!NOTE]
 > **Alpha Status**: PyMordial Engine is currently in active **Alpha (v0.1.0 Alpha)**. Its core subsystemsâ€”including the ModernGL 4.5 deferred rendering pipeline, Rapier3D physics integration, responsive 2D UI canvas scaler, audio engine, asset cooker, and debug suiteâ€”are covered by automated unit, integration, and regression tests.
 
@@ -133,6 +134,30 @@ PyMordial-Engine/
 - **Python**: 3.11 or higher
 - **GPU**: OpenGL 4.5 Core Profile capable (NVIDIA GeForce GTX 900+, AMD Radeon R7 300+, or Intel Iris Xe)
 - **OS**: Windows 10/11, Linux (X11/Wayland), or macOS (via OpenGL 4.1 Core fallback)
+=======
+```text
+Project / Game
+      |
+      v
+Modules (optional)
+      |
+      v
+Core  (engine systems + built-in backends)
+```
+
+- **Core** — lifecycle authority, ECS, fixed/variable loop, Resources, Tasks,
+  built-in Graphics/Physics/Audio/Input backends, and world/asset/async
+  infrastructure.
+- **Modules** — optional reusable game-facing capabilities and policy.
+- **Project/Game** — game-specific logic, content and behavior.
+
+The standard entry point is `pymordial`, which re-exports Core. The source is
+organized as workspace packages:
+
+- `packages/core/engine/` — Core (engine systems + built-in backends)
+- `packages/pymordial/pymordial/` — standard entry point re-exporting Core
+- `packages/providers/*/` — legacy provider packages being folded into Core
+>>>>>>> Stashed changes
 
 ### 1. Setup Virtual Environment
 
