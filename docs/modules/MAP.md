@@ -1,0 +1,224 @@
+# Map
+
+Package: `pymordial-module-map` → import `pymordial_map`.
+
+Data-driven, chunked map streaming built on Core's `WorldStreamer`, async task
+system, ECS/world ownership and `Scene`/`SceneNode` JSON format.
+
+> **Status: Phase 3** — map schema, manifest loader, async chunk load/unload,
+> ECS activation and ownership, manual APIs, streaming policies
+> (`ManualPolicy`, `RadiusPolicy`, `LinearPolicy`), anchors, hysteresis,
+> active/concurrency budgets, and triggers/conditions. LOD, persistence and
+> debug UI are planned for later phases.
+
+## Public API
+
+- `ChunkDefinition` — chunk id, 6-float bounds, inline nodes or scene `source`
+  file, dependencies, tags, priority
+- `MapDefinition` — map id, chunks, metadata; `load_chunk_scene(chunk_id)`
+- `load_map_definition(path)`, `serialize_map_definition`, `deserialize_map_definition`
+- `MapComponentRegistry` — maps node `components` keys to main-thread binder
+  callbacks `(app, entity, value, node)`
+- `MapStreamer` — async streaming runtime (wraps Core `WorldStreamer`),
+  applies a `StreamingPolicy` in `update(dt)`, persists per-chunk delta state
+
+  - `chunk_state(chunk_id)` — persistent dict restored to `MapChunk.state` on
+    reload (doors, pickups, puzzles)
+  - `clear_state(chunk_id=None)`
+  - `preload(chunk_ids)`, `wait_for_pending()`
+  - `debug_snapshot()` / `MapModule.debug_snapshot()` for debug UI
+- `MapModule` (`pymordial.map`) — manages streamers and exposes manual
+  `load_chunk` / `unload_chunk`
+- `MapAnchor` — world position source (`static`, `from_entity`, callable)
+- `StreamingPolicy` / `StreamingDecision` — policy contract
+- `ManualPolicy` — no automatic streaming (default)
+- `RadiusPolicy` — load/unload radii with hysteresis, `max_active` budget
+- `LinearPolicy` — ordered chunk window (`behind`/`ahead`) following an anchor
+  or a manual current index
+- `MapTrigger` — box volume that loads/unloads chunks when anchors enter/exit,
+  with optional condition, one-shot mode and enter/exit callbacks
+- `MapKit` — reusable prefab library; chunk nodes can reference `prefab`
+  instances with optional transforms and `repeat`, expanded on the worker
+  thread before ECS activation
+- `chunk_state(chunk_id)` / `clear_state()` — persisted delta state restored
+  across unload/reload
+- `debug_snapshot()` — chunk/trigger status snapshot for diagnostics
+- `depends_on` chunk dependencies — loaded before dependents and unloaded with
+  them; `register_debug_options` adds F3 map status rows
+
+## Manifest format
+
+`manifest.json`:
+
+```json
+{
+  "map_id": "palace",
+  "metadata": {"region": "desert"},
+  "chunks": [
+    {
+      "id": "gate",
+      "bounds": [0, 0, 0, 16, 8, 16],
+      "source": "chunks/gate.json",
+      "depends_on": [],
+      "tags": ["interior"],
+      "priority": 1
+    },
+    {
+      "id": "courtyard",
+      "bounds": [0, 0, 16, 16, 8, 32],
+      "nodes": [
+        {"name": "floor", "position": [8, 0, 24], "scale": [8, 1, 8]}
+      ]
+    }
+  ]
+}
+```
+
+Chunk `source` files use Core Scene JSON (`engine.serialize_scene` /
+`deserialize_scene`). `nodes` can be used for small inline chunks.
+
+## Example
+
+```python
+from pymordial_map import MapComponentRegistry, MapModule
+
+map_module = MapModule()
+app.add_module_instance(map_module)
+
+definition = MapModule.load_definition("maps/palace/manifest.json")
+
+binders = MapComponentRegistry()
+binders.register("box_collider", my_box_binder)
+binders.register("render_mesh", my_render_binder)
+
+streamer = map_module.create_streamer(
+    app,
+    definition,
+    component_binder=binders,
+    on_chunk_loaded=lambda chunk: print("loaded", chunk.chunk_id),
+    on_chunk_unloaded=lambda chunk_id: print("unloaded", chunk_id),
+)
+
+# Async request (activate happens on main-thread finalization):
+handle = streamer.request_chunk("courtyard")
+
+# Manual synchronous helper (blocks until loaded + finalizes):
+chunk = streamer.load_chunk("gate")
+
+# Unload destroys every entity owned by the chunk:
+streamer.unload_chunk("gate")
+```
+
+### Phase 2: automatic streaming policies
+
+```python
+from pymordial_map import MapAnchor, RadiusPolicy, LinearPolicy
+
+# Radius policy around the player with hysteresis and a budget:
+anchor = MapAnchor.from_entity(app, player_entity)
+radius_policy = RadiusPolicy(
+    anchors=[anchor],
+    load_radius=40.0,
+    unload_radius=60.0,
+    max_active=6,
+)
+streamer = map_module.create_streamer(
+    app, definition, policy=radius_policy, max_concurrent_loads=2
+)
+
+# In the frame loop the MapModule calls streamer.update(dt), which:
+#  - unloads chunks beyond unload_radius (loaded chunks inside load_radius
+#    but before unload_radius stay loaded),
+#  - requests the nearest chunks within load_radius up to budgets.
+
+# Linear corridor policy: load the current chunk + neighbours and unload
+# behind. The anchor determines the current chunk from chunk bounds.
+linear_policy = LinearPolicy(
+    order=("gate", "courtyard", "hall"),
+    anchor=anchor,
+    behind=1,
+    ahead=1,
+)
+streamer.set_policy(linear_policy)
+```
+
+`streamer.update(dt)` prunes finished/failed load states, asks the policy for
+`StreamingDecision(load, unload)`, applies unloads, then issues loads up to
+`max_concurrent_loads`. Use `streamer.wait_for_pending()` in tests/manual
+tools to wait for pending loads and run main-thread finalization.
+
+### Phase 3: triggers and conditions
+
+```python
+from pymordial_map import MapTrigger
+
+trigger = MapTrigger(
+    "palace_gate",
+    bounds=(-2, 0, -24, 2, 4, -22),
+    load_chunks=("palace_hall",),
+    unload_chunks=("courtyard_extra",),      # optional: on enter
+    unload_on_exit=("palace_hall",),
+    condition=lambda: quest_state["gate_unlocked"],
+    once=False,
+    on_enter=lambda streamer, trigger: print("entered", trigger.trigger_id),
+    on_exit=lambda streamer, trigger: print("left", trigger.trigger_id),
+)
+streamer.add_trigger(trigger, anchor)       # anchor optional -> policy anchors
+```
+
+- `condition` is evaluated while inside the volume until it becomes true
+  (condition-gated firing); failing conditions simply wait.
+- `once=True` prevents re-firing on re-entry; `trigger_inside(id)` queries
+  current occupancy.
+- Triggers use anchors explicitly or fall back to the current policy's
+  anchors (`RadiusPolicy.anchors`, `LinearPolicy.anchor`).
+
+## Behaviour
+
+- `request_chunk` validates the chunk exists and delegates to Core
+  `WorldStreamer` → `TaskSystem` (`io` pool). Scene loading/parsing runs on a
+  worker; entity creation runs on the main thread during task finalization.
+- Every node becomes an ECS entity with a transform and parent hierarchy.
+  `component_binder` runs on the main thread for each node and may attach
+  physics bodies, renderer registrations or gameplay components.
+- Unload destroys all chunk-owned entities via `World.destroy_entity` (which
+  also cleans physics bindings) and invokes `on_chunk_unloaded`.
+- `MapStreamer.shutdown` / `MapModule.on_detach` unload all chunks.
+- MapStreamer currently exposes status (`status_of`), `active_chunks`,
+  `is_loaded` and `chunk(chunk_id)`.
+
+The `core-demo` project builds its palace geometry as 16x16 inline map chunks
+streamed with a `RadiusPolicy`. It also contains a modular-kit **city block**
+demo (`python -m core_demo.city_demo`): a flat city plane with kit prefabs for
+building parts/buildings, street decorations, sign boards and road blocks,
+placed via prefab references/repeats and streamed across four chunks. The F3
+debug menu shows active maps, loaded and loading chunks.
+
+## Modular kits example
+
+```python
+from pymordial_map import MapKit, MapDefinition, ChunkDefinition
+
+kit = MapKit("city_kit")
+kit.add_prefab("lamp_post", [ ...SceneNodes... ])
+
+definition = MapDefinition(
+    "city_block",
+    chunks={
+        "nw": ChunkDefinition(
+            "nw",
+            bounds=(-24, -1, -24, 0, 12, 0),
+            nodes=(
+                {"prefab": "ground_tile", "position": [-12, 0, -12]},
+                {"prefab": "lamp_post", "position": [-9, 0, -4]},
+                {
+                    "prefab": "road_stripe",
+                    "position": [-20, 0, 0],
+                    "repeat": {"count": 4, "step": [4, 0, 0]},
+                },
+            ),
+        ),
+    },
+    kit=kit,
+)
+```

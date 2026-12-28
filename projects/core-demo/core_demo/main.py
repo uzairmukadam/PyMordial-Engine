@@ -35,6 +35,14 @@ from pymordial_atmosphere import AtmosphereModule, AtmosphereSettings
 from pymordial_camera import CameraMode, CameraRig, CameraRigModule
 from pymordial_character import CharacterController, CharacterModule, CharacterSettings
 from pymordial_level import Level, LevelManager
+from pymordial_map import (
+    ChunkDefinition,
+    MapAnchor,
+    MapComponentRegistry,
+    MapDefinition,
+    MapModule,
+    RadiusPolicy,
+)
 
 
 def build_actions() -> ActionSet:
@@ -320,11 +328,13 @@ def build_demo(*, headless: bool = False, width: int = 960, height: int = 540):
             sun_light_intensity=3.0,
         )
     )
+    map_module = MapModule()
     level_manager = LevelManager()
     app.add_module_instance(actions_module)
     app.add_module_instance(character_module)
     app.add_module_instance(camera_module)
     app.add_module_instance(atmosphere)
+    app.add_module_instance(map_module)
     app.add_module_instance(level_manager)
 
     level = Level("arena")
@@ -337,31 +347,62 @@ def build_demo(*, headless: bool = False, width: int = 960, height: int = 540):
     player = character.spawn(app, position=level.active_spawn.position)
     character_module.add_character(character)
 
-    shape_materials: dict[str, str] = {}
+    shape_specs: list[dict] = []
+
+    def _record(kind, name, position, material_name, **extra):
+        spec = {
+            "kind": kind,
+            "name": name,
+            "position": tuple(float(v) for v in position),
+            "material": material_name,
+        }
+        spec.update(extra)
+        shape_specs.append(spec)
+        return name
 
     def add_box(position, half_extents, material_name, name, **kwargs):
-        entity = level.add_box(app, position, half_extents, name=name, **kwargs)
-        shape_materials[name] = material_name
-        return entity
+        return _record(
+            "box",
+            name,
+            position,
+            material_name,
+            half_extents=tuple(float(v) for v in half_extents),
+            rotation=tuple(float(v) for v in kwargs.get("rotation", (0.0, 0.0, 0.0, 1.0))),
+            body_type=kwargs.get("body_type", engine.BodyType.STATIC),
+        )
 
     def add_sphere(position, radius, material_name, name, **kwargs):
-        entity = level.add_sphere(app, position, radius, name=name, **kwargs)
-        shape_materials[name] = material_name
-        return entity
+        return _record("sphere", name, position, material_name, radius=float(radius))
 
     def add_capsule(position, radius, half_height, material_name, name, **kwargs):
-        entity = level.add_capsule(
-            app, position, radius, half_height, name=name, **kwargs
+        return _record(
+            "capsule",
+            name,
+            position,
+            material_name,
+            radius=float(radius),
+            half_height=float(half_height),
         )
-        shape_materials[name] = material_name
-        return entity
 
     def add_trimesh(vertices, indices, position, material_name, name, **kwargs):
-        entity = level.add_trimesh(
-            app, vertices, indices, position=position, name=name, **kwargs
+        return _record(
+            "trimesh",
+            name,
+            position,
+            material_name,
+            vertices=np.asarray(vertices, dtype=np.float32),
+            indices=np.asarray(indices, dtype=np.uint32),
+            body_type=kwargs.get("body_type", engine.BodyType.STATIC),
         )
-        shape_materials[name] = material_name
-        return entity
+
+    def add_convex_hull(position, vertices, material_name, name, **kwargs):
+        return _record(
+            "convex_hull",
+            name,
+            position,
+            material_name,
+            vertices=np.asarray(vertices, dtype=np.float32),
+        )
 
     # --- Prince of Persia inspired palace courtyard (64 x 64) --------------
     # Ground is split around a flush central glass pool so both share top y=0.
@@ -453,9 +494,8 @@ def build_demo(*, headless: bool = False, width: int = 960, height: int = 540):
     )
     pyramid_vertices, pyramid_indices = _pyramid_geometry()
     add_trimesh(pyramid_vertices, pyramid_indices, (-22.0, 3.0, -8.0), "gold", "pyramid")
-    level.add_convex_hull(app, (22.0, 3.7, 8.0), _octahedron_vertices(0.7), name="convex")
-    shape_materials["convex"] = "emissive_cyan"
-    spin_box = add_box((6.0, 0.8, 17.0), (0.6, 0.6, 0.6), "gold", "spin_box")
+    add_convex_hull((22.0, 3.7, 8.0), _octahedron_vertices(0.7), "emissive_cyan", "convex")
+    add_box((6.0, 0.8, 17.0), (0.6, 0.6, 0.6), "gold", "spin_box")
 
     # --- Renderer and materials --------------------------------------------
     renderer = FirstPartyRenderer(gfx, app.ecs, RendererSettings())
@@ -504,28 +544,153 @@ def build_demo(*, headless: bool = False, width: int = 960, height: int = 540):
         "player", base_color=(0.95, 0.55, 0.12, 1.0), metallic=0.1, roughness=0.35
     )
 
-    for shape in level.shapes:
-        name = str(shape.data.get("name") or "")
-        mat = materials.get(shape_materials.get(name, "sand"), materials["sand"])
-        if shape.kind == "box":
-            renderer.register_entity(shape.entity, box_mesh, mat)
-        elif shape.kind == "trimesh":
-            cpu = _trimesh_cpu_mesh(shape.data["vertices"], shape.data["indices"])
-            mesh = gfx.create_mesh_from_cpu(cpu)
-            renderer.register_entity(shape.entity, mesh, mat)
-        elif shape.kind == "sphere":
-            cpu = _sphere_cpu_mesh(1.0)
-            mesh = gfx.create_mesh_from_cpu(cpu)
-            renderer.register_entity(shape.entity, mesh, mat)
-        elif shape.kind == "capsule":
-            cpu = _capsule_cpu_mesh(shape.data["radius"], shape.data["half_height"])
-            mesh = gfx.create_mesh_from_cpu(cpu)
-            renderer.register_entity(shape.entity, mesh, mat)
-        elif shape.kind == "convex_hull":
-            s = float(np.max(np.abs(shape.data["vertices"])))
-            cpu = _flat_cpu_mesh(_octahedron_triangles(s))
-            mesh = gfx.create_mesh_from_cpu(cpu)
-            renderer.register_entity(shape.entity, mesh, mat)
+    # --- Chunked data-driven map + component binder -------------------------
+    entities_by_name: dict[str, object] = {}
+    mesh_cache: dict[tuple, object] = {}
+
+    def _mesh_for_spec(spec: dict):
+        kind = spec["kind"]
+        if kind == "box":
+            return box_mesh
+        if kind == "sphere":
+            key = ("sphere",)
+            mesh = mesh_cache.get(key)
+            if mesh is None:
+                mesh = gfx.create_mesh_from_cpu(_sphere_cpu_mesh(1.0))
+                mesh_cache[key] = mesh
+            return mesh
+        if kind == "capsule":
+            key = ("capsule", float(spec["radius"]), float(spec["half_height"]))
+            mesh = mesh_cache.get(key)
+            if mesh is None:
+                mesh = gfx.create_mesh_from_cpu(
+                    _capsule_cpu_mesh(spec["radius"], spec["half_height"])
+                )
+                mesh_cache[key] = mesh
+            return mesh
+        if kind == "trimesh":
+            key = ("trimesh", id(spec["vertices"]), id(spec["indices"]))
+            mesh = mesh_cache.get(key)
+            if mesh is None:
+                mesh = gfx.create_mesh_from_cpu(
+                    _trimesh_cpu_mesh(spec["vertices"], spec["indices"])
+                )
+                mesh_cache[key] = mesh
+            return mesh
+        if kind == "convex_hull":
+            s = float(np.max(np.abs(spec["vertices"])))
+            key = ("convex", round(s, 4))
+            mesh = mesh_cache.get(key)
+            if mesh is None:
+                mesh = gfx.create_mesh_from_cpu(
+                    _flat_cpu_mesh(_octahedron_triangles(s))
+                )
+                mesh_cache[key] = mesh
+            return mesh
+        return box_mesh
+
+    def _bind_shape(app_, entity, value, node):
+        kind = value["kind"]
+        pos = tuple(float(v) for v in value["position"])
+        rot = tuple(float(v) for v in value.get("rotation", (0.0, 0.0, 0.0, 1.0)))
+        body_type = value.get("body_type", engine.BodyType.STATIC)
+        if kind == "box":
+            half = tuple(float(v) for v in value["half_extents"])
+            app_.ecs.set_trs(entity, pos, rot, half)
+            collider = engine.ColliderDescription(
+                shape=engine.ColliderShape.BOX, dimensions=half
+            )
+        elif kind == "sphere":
+            radius = float(value["radius"])
+            app_.ecs.set_trs(entity, pos, rot, (radius, radius, radius))
+            collider = engine.ColliderDescription(
+                shape=engine.ColliderShape.SPHERE, dimensions=(radius,)
+            )
+        elif kind == "capsule":
+            radius = float(value["radius"])
+            half_height = float(value["half_height"])
+            app_.ecs.set_trs(entity, pos, rot, (1.0, 1.0, 1.0))
+            collider = engine.ColliderDescription(
+                shape=engine.ColliderShape.CAPSULE,
+                dimensions=(half_height, radius),
+            )
+        elif kind == "trimesh":
+            app_.ecs.set_trs(entity, pos, rot, (1.0, 1.0, 1.0))
+            collider = engine.ColliderDescription(
+                shape=engine.ColliderShape.TRIANGLE_MESH,
+                vertices=tuple(float(v) for v in value["vertices"].reshape(-1)),
+                indices=tuple(int(i) for i in value["indices"].reshape(-1)),
+            )
+        elif kind == "convex_hull":
+            app_.ecs.set_trs(entity, pos, rot, (1.0, 1.0, 1.0))
+            collider = engine.ColliderDescription(
+                shape=engine.ColliderShape.CONVEX_HULL,
+                vertices=tuple(float(v) for v in value["vertices"].reshape(-1)),
+            )
+        else:
+            return
+        app_.world.create_body_for_entity(
+            entity,
+            engine.BodyDescription(
+                body_type=body_type, position=pos, rotation=rot
+            ),
+            collider,
+        )
+        mesh = _mesh_for_spec(value)
+        material = materials.get(value["material"], materials["sand"])
+        renderer.register_entity(entity, mesh, material)
+        entities_by_name[value["name"]] = entity
+
+    binder = MapComponentRegistry()
+    binder.register("shape", _bind_shape)
+
+    # Partition the palace geometry into streamed 16x16 map chunks.
+    cell_size = 16.0
+    chunk_nodes: dict[str, list[dict]] = {}
+    chunk_bounds: dict[str, tuple[float, float, float, float, float, float]] = {}
+    for spec in shape_specs:
+        x, _y, z = spec["position"]
+        ix = int(math.floor((x + 32.0) / cell_size))
+        iz = int(math.floor((z + 32.0) / cell_size))
+        chunk_id = f"chunk_{ix}_{iz}"
+        chunk_nodes.setdefault(chunk_id, []).append(
+            {
+                "name": spec["name"],
+                "position": list(spec["position"]),
+                "components": {"shape": spec},
+            }
+        )
+        chunk_bounds[chunk_id] = (
+            -32.0 + ix * cell_size,
+            -1.0,
+            -32.0 + iz * cell_size,
+            -32.0 + (ix + 1) * cell_size,
+            12.0,
+            -32.0 + (iz + 1) * cell_size,
+        )
+    map_definition = MapDefinition(
+        map_id="arena",
+        chunks={
+            chunk_id: ChunkDefinition(
+                chunk_id,
+                bounds=chunk_bounds[chunk_id],
+                nodes=tuple(nodes),
+            )
+            for chunk_id, nodes in sorted(chunk_nodes.items())
+        },
+    )
+    streamer = map_module.create_streamer(
+        app,
+        map_definition,
+        policy=RadiusPolicy(
+            anchors=[MapAnchor.from_entity(app, player)],
+            load_radius=28.0,
+            unload_radius=44.0,
+            max_active=8,
+        ),
+        component_binder=binder,
+        max_concurrent_loads=2,
+    )
 
     player_mesh = gfx.create_mesh_from_cpu(
         _capsule_cpu_mesh(character.settings.radius, character.settings.half_height)
@@ -621,14 +786,16 @@ def build_demo(*, headless: bool = False, width: int = 960, height: int = 540):
 
     def _draw(dt: float) -> None:
         if demo_debug["spin"]:
-            demo_debug["angle"] = (demo_debug["angle"] + dt * 1.5) % math.tau
-            half = demo_debug["angle"] * 0.5
-            app.ecs.set_trs(
-                spin_box,
-                spin_position,
-                (0.0, math.sin(half), 0.0, math.cos(half)),
-                spin_scale,
-            )
+            spin_entity = entities_by_name.get("spin_box")
+            if spin_entity is not None and app.ecs.is_alive(spin_entity):
+                demo_debug["angle"] = (demo_debug["angle"] + dt * 1.5) % math.tau
+                half = demo_debug["angle"] * 0.5
+                app.ecs.set_trs(
+                    spin_entity,
+                    spin_position,
+                    (0.0, math.sin(half), 0.0, math.cos(half)),
+                    spin_scale,
+                )
         renderer.extract_scene()
         view = renderer.create_view(camera)
         renderer.render_frame(view)
@@ -636,6 +803,10 @@ def build_demo(*, headless: bool = False, width: int = 960, height: int = 540):
     app.loop.on_render = _draw
 
     app.start()
+    # Load the initial streaming window synchronously so the player spawns on
+    # solid ground (later chunks stream asynchronously during play).
+    streamer.update(0.0)
+    streamer.wait_for_pending(5.0)
     return app, {
         "gfx": gfx,
         "renderer": renderer,
@@ -643,6 +814,7 @@ def build_demo(*, headless: bool = False, width: int = 960, height: int = 540):
         "actions": actions,
         "player": player,
         "character": character,
+        "map_streamer": streamer,
     }
 
 

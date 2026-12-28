@@ -13,6 +13,7 @@ dependencies = [
     "pymordial-module-camera",
     "pymordial-module-character",
     "pymordial-module-atmosphere",
+    "pymordial-module-map",
     "pymordial-module-level",
 ]
 

@@ -16,6 +16,7 @@ members = [
     "packages/modules/camera",
     "packages/modules/character",
     "packages/modules/atmosphere",
+    "packages/modules/map",
     "packages/modules/level",
     "projects/core-demo",
 ]
@@ -29,6 +30,7 @@ pythonpath = [
     "packages/modules/camera",
     "packages/modules/character",
     "packages/modules/atmosphere",
+    "packages/modules/map",
     "packages/modules/level",
     "projects/core-demo",
 ]

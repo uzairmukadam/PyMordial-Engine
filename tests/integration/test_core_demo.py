@@ -14,6 +14,7 @@ def test_core_demo_runs_headless():
     assert len(context["level"].spawn_points) == 1
     assert context["character"] is not None
     assert context["player"] is not None
+    assert context["map_streamer"] is not None
 
 
 def test_pyramid_faces_wind_outward():
