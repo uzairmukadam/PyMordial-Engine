@@ -681,6 +681,33 @@ class OpenGLBackend(GraphicsDevice):
             depth_texture=depth_handle,
         )
 
+    def create_depth_target(
+        self,
+        width: int,
+        height: int,
+        depth_format: TextureFormat = TextureFormat.DEPTH32_FLOAT,
+    ) -> RenderTargetHandle:
+        if self._ctx is None:
+            raise GraphicsDeviceError("Device is shut down")
+        if depth_format not in (TextureFormat.DEPTH32_FLOAT, TextureFormat.DEPTH24_PLUS):
+            raise GraphicsDeviceError(
+                f"Unsupported depth target format: {depth_format}"
+            )
+        depth = self._ctx.depth_texture((width, height))
+        fbo = self._ctx.framebuffer(depth_attachment=depth)
+        index = self._render_targets.allocate((fbo, None, depth))
+        depth_index = self._textures.allocate(depth)
+        depth_handle = TextureHandle(
+            index=depth_index,
+            generation=self._textures._generations[depth_index],
+        )
+        return RenderTargetHandle(
+            index=index,
+            generation=self._render_targets._generations[index],
+            color_texture=None,
+            depth_texture=depth_handle,
+        )
+
     def resize_render_target(
         self,
         handle: RenderTargetHandle,
@@ -1117,8 +1144,13 @@ class OpenGLBackend(GraphicsDevice):
             # Match the viewport to the bound target so fullscreen quads cover
             # the whole target instead of a stretched sub-rectangle of it.
             color = entry[1]
-            target_w = int(color.size[0])
-            target_h = int(color.size[1])
+            depth_resource = entry[2]
+            if color is not None:
+                target_w = int(color.size[0])
+                target_h = int(color.size[1])
+            elif depth_resource is not None:
+                target_w = int(depth_resource.size[0])
+                target_h = int(depth_resource.size[1])
             if extra_targets:
                 fbo = self._mrt_framebuffer(render_target, extra_targets)
         # Save state so end_pass() can restore it (viewport, depth, blend,
@@ -1355,7 +1387,26 @@ class OpenGLBackend(GraphicsDevice):
             entry = self._render_targets.get(render_target.index, render_target.generation)
             if entry is None:
                 raise GraphicsDeviceError(f"Invalid or stale render target handle: {render_target}")
-            fbo, color, _depth = entry
+            fbo, color, depth = entry
+            if color is None:
+                if depth is None:
+                    raise GraphicsDeviceError(
+                        "Render target has no colour or depth attachment"
+                    )
+                w = width or int(depth.size[0])
+                h = height or int(depth.size[1])
+                raw = depth.read()
+                values = np.frombuffer(raw, dtype=np.float32)
+                if values.size != w * h:
+                    raise GraphicsDeviceError(
+                        "Depth readback size does not match target dimensions"
+                    )
+                depth_data = values.reshape(h, w)
+                # Depth-only targets clear to 1.0; expose empty texels as 0
+                # to match the previous shadow colour-readback semantics.
+                depth_data = np.where(depth_data >= 0.999999, 0.0, depth_data)
+                rgba8 = np.clip(depth_data * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
+                return np.repeat(rgba8[:, :, None], 4, axis=2).tobytes()
             w = width or color.size[0]
             h = height or color.size[1]
             previous = self._current_framebuffer

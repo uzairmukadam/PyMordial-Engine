@@ -601,6 +601,14 @@ class Graphics:
     ) -> RenderTargetHandle:
         return self._device.create_render_target(width, height, color_format, depth_format)
 
+    def create_depth_target(
+        self,
+        width: int,
+        height: int,
+        depth_format: TextureFormat = TextureFormat.DEPTH32_FLOAT,
+    ) -> RenderTargetHandle:
+        return self._device.create_depth_target(width, height, depth_format)
+
     def destroy_render_target(self, handle: RenderTargetHandle) -> None:
         self._device.destroy_render_target(handle)
 

@@ -653,6 +653,15 @@ class GraphicsDevice:
     ) -> RenderTargetHandle:
         raise NotImplementedError
 
+    def create_depth_target(
+        self,
+        width: int,
+        height: int,
+        depth_format: TextureFormat = TextureFormat.DEPTH32_FLOAT,
+    ) -> RenderTargetHandle:
+        """Create a depth-only render target (no colour attachment)."""
+        raise NotImplementedError
+
     def resize_render_target(
         self,
         handle: RenderTargetHandle,

@@ -1744,10 +1744,9 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
         self._cascade_resolutions = tuple(resolutions)
         self._cascade_splits = self.settings.shadow.effective_splits()
         self._shadow_targets = [
-            self.graphics.create_render_target(
+            self.graphics.create_depth_target(
                 int(resolution),
                 int(resolution),
-                TextureFormat.RGBA8_UNORM,
                 TextureFormat.DEPTH32_FLOAT,
             )
             for resolution in resolutions
@@ -1757,10 +1756,9 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
         self._point_shadow_resolution = point_shadow_resolution
         point_shadow_lights = max(0, min(1, int(self.settings.shadow.max_shadowed_point_lights)))
         self._point_shadow_targets = [
-            self.graphics.create_render_target(
+            self.graphics.create_depth_target(
                 point_shadow_resolution,
                 point_shadow_resolution,
-                TextureFormat.RGBA8_UNORM,
                 TextureFormat.DEPTH32_FLOAT,
             )
             for _ in range(6 * point_shadow_lights)
@@ -1769,27 +1767,26 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
         self._spot_shadow_resolution = spot_shadow_resolution
         spot_shadow_lights = max(0, min(4, int(self.settings.shadow.max_shadowed_spot_lights)))
         self._spot_shadow_targets = [
-            self.graphics.create_render_target(
+            self.graphics.create_depth_target(
                 spot_shadow_resolution,
                 spot_shadow_resolution,
-                TextureFormat.RGBA8_UNORM,
                 TextureFormat.DEPTH32_FLOAT,
             )
             for _ in range(spot_shadow_lights)
         ]
-        # RGBA8 color (4 bytes) + DEPTH32F (4 bytes) per pixel.
-        self._shadow_memory_bytes = sum(int(r) * int(r) * 8 for r in resolutions)
+        # DEPTH32F (4 bytes) per pixel; shadow targets are depth-only.
+        self._shadow_memory_bytes = sum(int(r) * int(r) * 4 for r in resolutions)
         self._shadow_memory_bytes += (
             len(self._point_shadow_targets)
             * point_shadow_resolution
             * point_shadow_resolution
-            * 8
+            * 4
         )
         self._shadow_memory_bytes += (
             len(self._spot_shadow_targets)
             * spot_shadow_resolution
             * spot_shadow_resolution
-            * 8
+            * 4
         )
         self._hdr_target=self.graphics.create_render_target(
             self._render_width,
@@ -3778,28 +3775,25 @@ void main() {
             try:
                 for resolution in new_resolutions:
                     new_targets.append(
-                        self.graphics.create_render_target(
+                        self.graphics.create_depth_target(
                             resolution,
                             resolution,
-                            TextureFormat.RGBA8_UNORM,
                             TextureFormat.DEPTH32_FLOAT,
                         )
                     )
                 for _ in range(new_spot_budget):
                     new_spot_targets.append(
-                        self.graphics.create_render_target(
+                        self.graphics.create_depth_target(
                             new_spot_resolution,
                             new_spot_resolution,
-                            TextureFormat.RGBA8_UNORM,
                             TextureFormat.DEPTH32_FLOAT,
                         )
                     )
                 for _ in range(new_point_budget * 6):
                     new_point_targets.append(
-                        self.graphics.create_render_target(
+                        self.graphics.create_depth_target(
                             new_point_resolution,
                             new_point_resolution,
-                            TextureFormat.RGBA8_UNORM,
                             TextureFormat.DEPTH32_FLOAT,
                         )
                     )
@@ -3821,16 +3815,16 @@ void main() {
             self._spot_shadow_cache.clear()
             self._point_shadow_cache.clear()
             self._shadow_memory_bytes = sum(
-                resolution * resolution * 8 for resolution in new_resolutions
+                resolution * resolution * 4 for resolution in new_resolutions
             )
             self._shadow_memory_bytes += (
-                len(new_spot_targets) * new_spot_resolution * new_spot_resolution * 8
+                len(new_spot_targets) * new_spot_resolution * new_spot_resolution * 4
             )
             self._shadow_memory_bytes += (
                 len(new_point_targets)
                 * new_point_resolution
                 * new_point_resolution
-                * 8
+                * 4
             )
             for target in (*old_targets, *old_spot_targets, *old_point_targets):
                 self.graphics.destroy_render_target(target)
