@@ -589,15 +589,96 @@ class DebugMenuSystem:
         shadow = getattr(settings, "shadow", None)
         if shadow is not None:
             shadow_section = "SHADOWS"
-            if hasattr(shadow, "filter_mode"):
+            cascade_count = max(1, min(4, int(getattr(shadow, "cascade_count", 1))))
+
+            def _apply_shadow():
+                applier = getattr(renderer, "apply_shadow_settings", None)
+                if callable(applier):
+                    try:
+                        applier(shadow)
+                    except Exception:
+                        pass
+
+            if hasattr(shadow, "cascade_filter_modes"):
+                for index in range(cascade_count):
+                    def _get_mode(i=index):
+                        modes = shadow.effective_filter_modes()
+                        return modes[i] if i < len(modes) else "hard"
+
+                    def _set_mode(value, i=index):
+                        modes = list(shadow.effective_filter_modes())
+                        while len(modes) <= i:
+                            modes.append("hard")
+                        modes[i] = str(value)
+                        shadow.cascade_filter_modes = tuple(
+                            modes[: int(shadow.cascade_count)]
+                        )
+
+                    options.add_choice(
+                        shadow_section,
+                        f"CASCADE {index} FILTER",
+                        ("hard", "pcf", "pcss") if index == 0 else ("hard", "pcf"),
+                        _get_mode,
+                        _set_mode,
+                        formatter=lambda value: str(value).upper(),
+                    )
+
+            if hasattr(shadow, "cascade_resolutions"):
+                resolution_choices = (1024, 2048, 4096, 8192)
+                for index in range(cascade_count):
+                    def _get_resolution(i=index):
+                        values = shadow.effective_resolutions()
+                        return int(values[i]) if i < len(values) else int(shadow.resolution)
+
+                    def _set_resolution(value, i=index):
+                        values = list(shadow.effective_resolutions())
+                        if len(values) == 1:
+                            shadow.resolution = int(value)
+                            shadow.cascade_resolutions = (int(value),)
+                        else:
+                            while len(values) <= i:
+                                values.append(int(shadow.resolution))
+                            values[i] = int(value)
+                            shadow.cascade_resolutions = tuple(values)
+                        shadow.resolution = int(shadow.effective_resolutions()[0])
+                        _apply_shadow()
+
+                    options.add_choice(
+                        shadow_section,
+                        f"CASCADE {index} RES",
+                        resolution_choices,
+                        _get_resolution,
+                        _set_resolution,
+                        formatter=lambda value: f"{int(value)}",
+                    )
+
+            if hasattr(shadow, "spot_shadow_resolution"):
+                def _set_spot_resolution(value):
+                    shadow.spot_shadow_resolution = int(value)
+                    _apply_shadow()
+
                 options.add_choice(
                     shadow_section,
-                    "FILTER",
-                    ("hard", "pcf", "pcss"),
-                    lambda: str(getattr(shadow, "filter_mode", "pcf")),
-                    lambda value: setattr(shadow, "filter_mode", str(value)),
-                    formatter=lambda value: str(value).upper(),
+                    "SPOT RES",
+                    (128, 256, 512, 1024),
+                    lambda: int(getattr(shadow, "spot_shadow_resolution", 512)),
+                    _set_spot_resolution,
+                    formatter=lambda value: f"{int(value)}",
                 )
+            if hasattr(shadow, "point_shadow_resolution"):
+                def _set_point_resolution(value):
+                    shadow.point_shadow_resolution = int(value)
+                    _apply_shadow()
+
+                options.add_choice(
+                    shadow_section,
+                    "POINT RES",
+                    (128, 256, 512, 1024),
+                    lambda: int(getattr(shadow, "point_shadow_resolution", 256)),
+                    _set_point_resolution,
+                    formatter=lambda value: f"{int(value)}",
+                )
+
             if hasattr(shadow, "pcf_kernel"):
                 options.add_choice(
                     shadow_section,

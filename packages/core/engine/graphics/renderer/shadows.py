@@ -45,6 +45,9 @@ class ShadowSettings:
     cascade_splits: tuple[float, ...] = (16.0, 32.0, 64.0)
     cascade_resolutions: tuple[int, ...] = (2048, 2048, 1024, 2048)
     filter_mode: str = "pcf"
+    # Optional per-cascade filter override. Empty means use filter_mode for
+    # every cascade. PCSS is only valid for cascade 0.
+    cascade_filter_modes: tuple[str, ...] = ()
     pcf_kernel: int = 3
     pcss_samples: int = 16
     pcss_light_size: float = 1.5
@@ -103,6 +106,18 @@ class ShadowSettings:
             raise ValueError("max_distance must be finite and positive")
         if self.filter_mode not in ("hard", "pcf", "pcss"):
             raise ValueError("filter_mode must be 'hard', 'pcf', or 'pcss'")
+        modes = tuple(self.cascade_filter_modes)
+        if modes:
+            if len(modes) != int(self.cascade_count):
+                raise ValueError(
+                    "cascade_filter_modes must contain one entry per cascade"
+                )
+            if any(mode not in ("hard", "pcf", "pcss") for mode in modes):
+                raise ValueError(
+                    "cascade_filter_modes entries must be 'hard', 'pcf', or 'pcss'"
+                )
+            if any(mode == "pcss" for mode in modes[1:]):
+                raise ValueError("PCSS shadows are only supported on cascade 0")
         if int(self.pcf_kernel) not in (1, 3, 5):
             raise ValueError("pcf_kernel must be 1, 3, or 5")
         if not 1 <= int(self.pcss_samples) <= 16:
@@ -196,6 +211,25 @@ class ShadowSettings:
 
     def filter_mode_index(self) -> int:
         return {"hard": 0, "pcf": 1, "pcss": 2}[self.effective_filter_mode()]
+
+    def effective_filter_modes(self) -> tuple[str, ...]:
+        """Return one resolved filter mode per active cascade."""
+        count = max(1, int(self.cascade_count))
+        if not self.pcf_enabled:
+            return ("hard",) * count
+        if self.cascade_filter_modes:
+            modes = tuple(self.cascade_filter_modes)
+            return tuple(modes[i] if i < len(modes) else "hard" for i in range(count))
+        return (self.effective_filter_mode(),) * count
+
+    def filter_mode_indices(self) -> tuple[int, int, int, int]:
+        """Return four shader filter indices (hard=0, pcf=1, pcss=2)."""
+        values = [
+            {"hard": 0, "pcf": 1, "pcss": 2}[mode]
+            for mode in self.effective_filter_modes()
+        ]
+        values.extend([0] * max(0, 4 - len(values)))
+        return tuple(values[:4])  # type: ignore[return-value]
 
 
 @dataclass(slots=True)
@@ -544,6 +578,7 @@ class ShadowManager:
             "cascade_splits": self.settings.effective_splits(),
             "cascade_resolutions": self.settings.effective_resolutions(),
             "filter_mode": self.settings.effective_filter_mode(),
+            "cascade_filter_modes": self.settings.effective_filter_modes(),
             "pcf_kernel": self.settings.pcf_kernel,
             "pcss_samples": self.settings.pcss_samples,
             "cascade_blend": self.settings.cascade_blend,

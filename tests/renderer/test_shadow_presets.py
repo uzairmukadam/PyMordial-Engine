@@ -37,6 +37,27 @@ def test_shadow_settings_reject_invalid_phase3_parameters():
         ShadowSettings(local_shadow_updates_per_frame=-1)
 
 
+def test_per_cascade_filter_modes_are_validated():
+    settings = ShadowSettings(
+        cascade_count=4,
+        cascade_splits=(16.0, 32.0, 64.0),
+        cascade_resolutions=(1024, 1024, 1024, 1024),
+        update_intervals=(1, 1, 1, 1),
+        cascade_filter_modes=("pcss", "pcf", "pcf", "hard"),
+    )
+    assert settings.effective_filter_modes() == ("pcss", "pcf", "pcf", "hard")
+    assert settings.filter_mode_indices() == (2, 1, 1, 0)
+
+    with pytest.raises(ValueError):
+        ShadowSettings(
+            cascade_count=4,
+            cascade_splits=(16.0, 32.0, 64.0),
+            cascade_resolutions=(1024, 1024, 1024, 1024),
+            update_intervals=(1, 1, 1, 1),
+            cascade_filter_modes=("pcf", "pcss", "pcf", "hard"),
+        )
+
+
 def test_cascade_bias_and_offset_scales_are_padded():
     settings = ShadowSettings.single(
         cascade_bias_scale=(1.0, 2.0),

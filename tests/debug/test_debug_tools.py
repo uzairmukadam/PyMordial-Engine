@@ -452,6 +452,29 @@ def test_f2_exposes_ssrt_parameters():
     assert renderer.settings.ssrt.max_steps == before + 4
 
 
+def test_f2_exposes_per_cascade_shadow_settings():
+    menu = DebugMenuSystem()
+    renderer = _make_renderer_settings()
+    renderer.settings.shadow.cascade_filter_modes = ("pcss", "pcf", "pcf", "hard")
+    menu.bind_renderer(renderer)
+    labels = {option.label for _section, option in menu.graphics_options.flatten()}
+    assert {
+        "CASCADE 0 FILTER",
+        "CASCADE 1 FILTER",
+        "CASCADE 2 FILTER",
+        "CASCADE 3 FILTER",
+        "CASCADE 0 RES",
+        "CASCADE 3 RES",
+        "SPOT RES",
+        "POINT RES",
+    } <= labels
+
+    cascade1 = _find_option(menu.graphics_options, "CASCADE 1 FILTER")
+    cascade1.activate(0)
+    assert renderer.settings.shadow.effective_filter_modes()[1] in ("hard", "pcf")
+    assert renderer.settings.shadow.effective_filter_modes()[0] == "pcss"
+
+
 def test_menu_mouse_hover_and_click():
     menu = DebugMenuSystem()
     fake = _make_renderer_settings()

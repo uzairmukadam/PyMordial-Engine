@@ -510,6 +510,7 @@ def build_demo(*, headless: bool = False, width: int = 960, height: int = 540):
                 cascade_resolutions=(2048, 2048, 1024, 1024),
                 max_distance=256.0,
                 filter_mode="pcf",
+                cascade_filter_modes=("pcss", "pcf", "pcf", "hard"),
                 pcf_kernel=5,
                 max_shadowed_spot_lights=4,
                 max_shadowed_point_lights=1,

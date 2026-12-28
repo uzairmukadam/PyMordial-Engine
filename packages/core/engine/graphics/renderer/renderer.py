@@ -117,6 +117,7 @@ uniform vec4 u_CascadeNormalOffsetScale;
 uniform int u_CascadeCount;
 uniform float u_CascadeBlend;
 uniform int u_FilterMode;
+uniform vec4 u_CascadeFilterModes;
 uniform int u_PCFKernel;
 uniform int u_PCSSSamples;
 uniform float u_ShadowBias;
@@ -453,28 +454,36 @@ float pcssShadow(
     return clamp(lit / max(weightSum, 1e-6), 0.0, 1.0);
 }
 
+int cascadeFilterMode(int index) {
+    if (index <= 0) return int(u_CascadeFilterModes.x + 0.5);
+    if (index == 1) return int(u_CascadeFilterModes.y + 0.5);
+    if (index == 2) return int(u_CascadeFilterModes.z + 0.5);
+    return int(u_CascadeFilterModes.w + 0.5);
+}
+
 float sampleCascade(
     sampler2D shadowMap, mat4 shadowMatrix, float texel,
-    vec3 worldPosition, float bias, int cascadeIndex
+    vec3 worldPosition, float bias, int cascadeIndex, int filterMode
 ) {
     vec4 lp = shadowMatrix * vec4(worldPosition, 1.0);
     vec3 p = lp.xyz / lp.w;
     p = p * 0.5 + 0.5;
     if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 ||
         p.z < 0.0 || p.z > 1.0) return 1.0;
-    if (u_FilterMode == 0) return hardShadow(shadowMap, p, bias);
-    if (u_FilterMode == 1) return pcfShadow(shadowMap, p, texel, bias);
+    if (filterMode == 0) return hardShadow(shadowMap, p, bias);
+    if (filterMode == 1) return pcfShadow(shadowMap, p, texel, bias);
     return pcssShadow(shadowMap, p, texel, bias, cascadeIndex);
 }
 
 float cascadeVisibility(int index, vec3 worldPosition, float bias) {
+    int filterMode = cascadeFilterMode(index);
     if (index == 0)
-        return sampleCascade(u_ShadowMap0, u_ShadowMatrix0, u_CascadeTexel.x, worldPosition, bias, 0);
+        return sampleCascade(u_ShadowMap0, u_ShadowMatrix0, u_CascadeTexel.x, worldPosition, bias, 0, filterMode);
     if (index == 1)
-        return sampleCascade(u_ShadowMap1, u_ShadowMatrix1, u_CascadeTexel.y, worldPosition, bias, 1);
+        return sampleCascade(u_ShadowMap1, u_ShadowMatrix1, u_CascadeTexel.y, worldPosition, bias, 1, filterMode);
     if (index == 2)
-        return sampleCascade(u_ShadowMap2, u_ShadowMatrix2, u_CascadeTexel.z, worldPosition, bias, 2);
-    return sampleCascade(u_ShadowMap3, u_ShadowMatrix3, u_CascadeTexel.w, worldPosition, bias, 3);
+        return sampleCascade(u_ShadowMap2, u_ShadowMatrix2, u_CascadeTexel.z, worldPosition, bias, 2, filterMode);
+    return sampleCascade(u_ShadowMap3, u_ShadowMatrix3, u_CascadeTexel.w, worldPosition, bias, 3, filterMode);
 }
 
 float directionalBias(int index, float ndl) {
@@ -3728,6 +3737,11 @@ void main() {
         device.set_uniform(
             program, "u_FilterMode", int(settings.filter_mode_index())
         )
+        device.set_uniform(
+            program,
+            "u_CascadeFilterModes",
+            tuple(float(v) for v in settings.filter_mode_indices()),
+        )
         device.set_uniform(program, "u_PCFKernel", int(settings.pcf_kernel))
         device.set_uniform(program, "u_PCSSSamples", int(settings.pcss_samples))
         device.set_uniform(program, "u_ShadowBias", float(settings.bias))
@@ -3862,6 +3876,7 @@ void main() {
             "splits": tuple(self._cascade_splits),
             "resolutions": tuple(self._cascade_resolutions),
             "filter_mode": settings.effective_filter_mode(),
+            "cascade_filter_modes": settings.effective_filter_modes(),
             "pcf_kernel": int(settings.pcf_kernel),
             "pcss_samples": int(settings.pcss_samples),
             "cascade_blend": float(settings.cascade_blend),

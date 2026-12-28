@@ -703,6 +703,7 @@ def build_city_demo(*, headless: bool = False, width: int = 960, height: int = 5
             update_intervals=(1, 1),
             max_distance=120.0,
             filter_mode="pcf",
+            cascade_filter_modes=("pcss", "pcf"),
             pcf_kernel=3,
             max_shadowed_spot_lights=2,
             max_shadowed_point_lights=1,
