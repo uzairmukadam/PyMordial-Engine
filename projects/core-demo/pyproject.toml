@@ -15,6 +15,7 @@ dependencies = [
     "pymordial-module-atmosphere",
     "pymordial-module-map",
     "pymordial-module-level",
+    "pymordial-module-menu",
 ]
 
 [tool.setuptools.packages.find]

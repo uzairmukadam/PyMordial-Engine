@@ -100,6 +100,7 @@ class Application:
         self.debug_menu: Optional[DebugMenuSystem] = (
             DebugMenuSystem() if debug_menu_on else None
         )
+        self._input_blockers: list = []
 
         # Register kernel configuration variables.
         self.config_registry.register(CVar("engine.fixed_hz", self.config.fixed_hz, "Fixed simulation frequency in Hz"))
@@ -194,6 +195,21 @@ class Application:
         if self.debug_menu is not None:
             self.debug_menu.close()
             self.debug_menu.enabled = False
+
+    def register_input_blocker(self, blocker) -> None:
+        """Register a callable returning True when gameplay input is blocked."""
+        if callable(blocker) and blocker not in self._input_blockers:
+            self._input_blockers.append(blocker)
+
+    @property
+    def input_blocked(self) -> bool:
+        for blocker in self._input_blockers:
+            try:
+                if blocker():
+                    return True
+            except Exception:
+                continue
+        return False
 
     def register_debug_options(self, contributor) -> None:
         """Register a module/game contributor of custom F3 debug options.

@@ -453,6 +453,7 @@ class OverlayRenderer:
         self.graphics = graphics
         self._initialized = False
         self.program = None
+        self.image_program = None
         self.atlas_texture = None
         self.atlas_rgba = b""
         self.atlas_width = ATLAS_WIDTH
@@ -506,6 +507,24 @@ void main() {
         self.program = device.create_program(
             {ShaderStage.VERTEX: vs, ShaderStage.FRAGMENT: fs},
             name="renderer_overlay",
+        )
+        image_fs = device.create_shader(
+            ShaderStage.FRAGMENT,
+            """#version 450 core
+in vec2 v_UV;
+in vec4 v_Color;
+layout(location=0) out vec4 out_Color;
+uniform sampler2D u_Texture;
+void main() {
+    vec4 tex = texture(u_Texture, v_UV);
+    out_Color = vec4(tex.rgb * v_Color.rgb, tex.a * v_Color.a);
+}
+""",
+            name="overlay_image.frag",
+        )
+        self.image_program = device.create_program(
+            {ShaderStage.VERTEX: vs, ShaderStage.FRAGMENT: image_fs},
+            name="renderer_overlay_image",
         )
         self.atlas_rgba = build_bitmap_font_atlas()
         self.atlas_texture = device.create_texture(
@@ -648,9 +667,54 @@ void main() {
         self.initialize()
         vw = max(1, int(width))
         vh = max(1, int(height))
+        drew_any = False
+        # Textured quads use a dedicated sampler/program and are submitted
+        # before the atlas-batched solid/text pass.
+        images = [r for r in rects if getattr(r, "texture", None) is not None]
+        solid_rects = [r for r in rects if getattr(r, "texture", None) is None]
+        if images:
+            batch_vertices: list[float] = []
+            batch_indices: list[int] = []
+            batch_texture = None
+            for rect in images:
+                texture = getattr(rect, "texture", None)
+                if batch_texture is not None and texture is not batch_texture:
+                    if batch_indices:
+                        self._draw_image_geometry(
+                            batch_vertices, batch_indices, batch_texture, vw, vh, scissor
+                        )
+                        drew_any = True
+                    batch_vertices = []
+                    batch_indices = []
+                batch_texture = texture
+                x = float(getattr(rect, "x", 0.0))
+                y = float(getattr(rect, "y", 0.0))
+                w = float(getattr(rect, "width", 0.0))
+                h = float(getattr(rect, "height", 0.0))
+                x, y = _resolve_anchor(x, y, w, h, getattr(rect, "anchor", None))
+                _append_quad(
+                    batch_vertices,
+                    batch_indices,
+                    x,
+                    y,
+                    x + w,
+                    y + h,
+                    0.0,
+                    1.0,
+                    1.0,
+                    0.0,
+                    _normalize_color(getattr(rect, "color", (1.0, 1.0, 1.0, 1.0))),
+                    vw,
+                    vh,
+                )
+            if batch_indices and batch_texture is not None:
+                self._draw_image_geometry(
+                    batch_vertices, batch_indices, batch_texture, vw, vh, scissor
+                )
+                drew_any = True
         vertices: list[float] = []
         indices: list[int] = []
-        for rect in rects:
+        for rect in solid_rects:
             x = float(getattr(rect, "x", 0.0))
             y = float(getattr(rect, "y", 0.0))
             w = float(getattr(rect, "width", 0.0))
@@ -662,26 +726,85 @@ void main() {
                 _normalize_color(getattr(rect, "color", (1.0, 1.0, 1.0, 1.0))),
                 vw, vh, self.atlas_width, self.atlas_height,
             )
+            border_width = float(getattr(rect, "border_width", 0.0) or 0.0)
+            border_color = getattr(rect, "border_color", None)
+            if border_width > 0.0 and border_color is not None and w > 0.0 and h > 0.0:
+                bw = min(border_width, w * 0.5, h * 0.5)
+                color = _normalize_color(border_color)
+                _append_rect(vertices, indices, x, y, w, bw, color, vw, vh, self.atlas_width, self.atlas_height)
+                _append_rect(vertices, indices, x, y + h - bw, w, bw, color, vw, vh, self.atlas_width, self.atlas_height)
+                _append_rect(vertices, indices, x, y + bw, bw, h - bw * 2.0, color, vw, vh, self.atlas_width, self.atlas_height)
+                _append_rect(vertices, indices, x + w - bw, y + bw, bw, h - bw * 2.0, color, vw, vh, self.atlas_width, self.atlas_height)
         for text in texts:
             value = str(getattr(text, "text", "") or "")
             scale = max(1, int(round(float(getattr(text, "font_size", 14.0)) / 8.0)))
-            w = text_pixel_width(value, scale)
-            h = GLYPH_H * scale
+            lines = value.split("\n") if value else [""]
+            line_height = (GLYPH_H + 2) * scale
+            w = max((text_pixel_width(line, scale) for line in lines), default=0.0)
+            h = max(1, len(lines)) * line_height
             x = float(getattr(text, "x", 0.0))
             y = float(getattr(text, "y", 0.0))
             anchor = getattr(text, "anchor", None)
             x, y = _resolve_anchor(x, y, w, h, anchor)
-            _append_text(
-                vertices, indices, x, y, value,
-                _normalize_color(getattr(text, "color", (1.0, 1.0, 1.0, 1.0))),
-                scale, vw, vh, self.atlas_width, self.atlas_height,
-            )
-        if not indices:
+            color = _normalize_color(getattr(text, "color", (1.0, 1.0, 1.0, 1.0)))
+            for line_index, line in enumerate(lines):
+                _append_text(
+                    vertices, indices, x, y + line_index * line_height, line,
+                    color, scale, vw, vh, self.atlas_width, self.atlas_height,
+                )
+        if indices:
+            self._draw_geometry(vertices, indices, vw, vh, scissor=scissor)
+            drew_any = True
+        if not drew_any:
             self.last_draw_calls = 0
             self.last_quad_count = 0
-            return False
-        self._draw_geometry(vertices, indices, vw, vh, scissor=scissor)
-        return True
+        return drew_any
+
+    def _draw_image_geometry(
+        self,
+        vertices: list[float],
+        indices: list[int],
+        texture,
+        width: int,
+        height: int,
+        scissor: tuple[int, int, int, int] | None = None,
+    ) -> None:
+        if not indices or texture is None:
+            return
+        device = self.graphics.device
+        if len(vertices) // 8 > self.MAX_VERTICES:
+            raise RuntimeError("Overlay vertex batch exceeded capacity")
+        if len(indices) > self.MAX_INDICES:
+            raise RuntimeError("Overlay index batch exceeded capacity")
+        vbytes = np.asarray(vertices, dtype=np.float32).tobytes()
+        ibytes = np.asarray(indices, dtype=np.uint32).tobytes()
+        device.update_mesh_vertices(self._mesh, vbytes)
+        device.update_mesh_indices(self._mesh, ibytes)
+        begin_overlay = getattr(device, "begin_overlay_pass", None)
+        end_overlay = getattr(device, "end_overlay_pass", None)
+        if callable(begin_overlay):
+            begin_overlay(width, height, scissor)
+        try:
+            device.bind_texture(texture, unit=0)
+            device.set_uniform(self.image_program, "u_Texture", 0)
+            device.set_uniform(
+                self.image_program,
+                "u_Projection",
+                self.ortho_projection(width, height),
+            )
+            device.draw_indexed(
+                self._mesh,
+                self.image_program,
+                index_count=len(indices),
+                instance_count=1,
+            )
+        finally:
+            if callable(end_overlay):
+                end_overlay()
+        self.last_viewport = (0, 0, width, height)
+        self.last_scissor = scissor if scissor is not None else (0, 0, width, height)
+        self.last_quad_count = len(indices) // 6
+        self.last_draw_calls += 1
 
     def _draw_geometry(
         self,
@@ -739,6 +862,9 @@ void main() {
         if self.program is not None:
             device.destroy_shader(self.program)
             self.program = None
+        if self.image_program is not None:
+            device.destroy_shader(self.image_program)
+            self.image_program = None
         self._initialized = False
         self.last_viewport = None
         self.last_scissor = None

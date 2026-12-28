@@ -18,6 +18,7 @@ members = [
     "packages/modules/atmosphere",
     "packages/modules/map",
     "packages/modules/level",
+    "packages/modules/menu",
     "projects/core-demo",
 ]
 
@@ -32,5 +33,6 @@ pythonpath = [
     "packages/modules/atmosphere",
     "packages/modules/map",
     "packages/modules/level",
+    "packages/modules/menu",
     "projects/core-demo",
 ]

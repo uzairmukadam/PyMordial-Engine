@@ -41,6 +41,8 @@ class UIRect:
     texture: object | None = None
     layer: int = 0
     anchor: UIAnchor = UIAnchor.TOP_LEFT
+    border_color: tuple[float, float, float, float] | None = None
+    border_width: float = 0.0
 
 
 @dataclass(slots=True)
@@ -62,6 +64,23 @@ class UISettings:
     reference_width: int = 1280
     reference_height: int = 720
     scale_to_reference: bool = False
+    reference_scale_mode: str = "fit"
+
+    def scale_factor(self, width: int, height: int) -> float:
+        if not self.scale_to_reference:
+            return 1.0
+        rw = max(1, int(self.reference_width))
+        rh = max(1, int(self.reference_height))
+        sx = max(1, int(width)) / rw
+        sy = max(1, int(height)) / rh
+        mode = str(self.reference_scale_mode).lower()
+        if mode == "width":
+            return sx
+        if mode == "height":
+            return sy
+        if mode == "stretch":
+            return max(sx, sy)
+        return min(sx, sy)
 
 
 class UIRenderer:

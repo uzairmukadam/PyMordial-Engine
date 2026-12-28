@@ -44,6 +44,8 @@ from pymordial_map import (
     RadiusPolicy,
 )
 
+from core_demo.menus import attach_pause_menu
+
 from core_demo.main import _capsule_cpu_mesh, _sphere_cpu_mesh
 
 
@@ -825,7 +827,20 @@ def build_city_demo(*, headless: bool = False, width: int = 960, height: int = 5
     camera_module.add_rig(rig)
     rig.snap_to_target()
 
+    menu_state = {"back_to_menu": False}
+
+    def _back_to_menu() -> None:
+        menu_state["back_to_menu"] = True
+        app.loop.stop()
+
+    pause_menu = attach_pause_menu(app, on_back=_back_to_menu)
+
     def _draw(_dt: float) -> None:
+        pause_menu.render(
+            renderer.ui_renderer,
+            gfx.framebuffer_width,
+            gfx.framebuffer_height,
+        )
         renderer.extract_scene()
         view = renderer.create_view(camera)
         renderer.render_frame(view)
@@ -842,6 +857,8 @@ def build_city_demo(*, headless: bool = False, width: int = 960, height: int = 5
         "player": player,
         "character": character,
         "kit": definition.kit,
+        "pause_menu": pause_menu,
+        "menu_state": menu_state,
     }
 
 
