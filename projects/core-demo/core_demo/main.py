@@ -500,7 +500,25 @@ def build_demo(*, headless: bool = False, width: int = 960, height: int = 540):
 
     # --- Renderer and materials --------------------------------------------
     renderer = FirstPartyRenderer(
-        gfx, app.ecs, RendererSettings(shadow=ShadowSettings.from_preset("high"))
+        gfx,
+        app.ecs,
+        RendererSettings(
+            shadow=ShadowSettings(
+                enabled=True,
+                cascade_count=4,
+                cascade_splits=(16.0, 32.0, 64.0),
+                cascade_resolutions=(2048, 2048, 1024, 1024),
+                max_distance=256.0,
+                filter_mode="pcf",
+                pcf_kernel=5,
+                max_shadowed_spot_lights=4,
+                max_shadowed_point_lights=1,
+                spot_shadow_resolution=512,
+                point_shadow_resolution=256,
+                static_shadow_chunk_size=32.0,
+                local_shadow_updates_per_frame=0,
+            )
+        ),
     )
     renderer.initialize()
     box_mesh = renderer.create_box_mesh()

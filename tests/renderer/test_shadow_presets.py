@@ -1,4 +1,4 @@
-"""Tests for scalable shadow quality presets and cascade scaling."""
+"""Tests for parameterized shadow settings."""
 
 import numpy as np
 import pytest
@@ -6,26 +6,35 @@ import pytest
 from engine.graphics.renderer import ShadowSettings
 
 
-def test_shadow_quality_presets_scale_features():
-    low = ShadowSettings.from_preset("low")
-    assert low.enabled is True
-    assert low.cascade_count == 1
-    assert low.max_shadowed_spot_lights == 0
-    assert low.max_shadowed_point_lights == 0
+def test_shadow_settings_are_parameterized():
+    settings = ShadowSettings(
+        enabled=True,
+        cascade_count=2,
+        cascade_splits=(24.0,),
+        cascade_resolutions=(1024, 512),
+        update_intervals=(1, 1),
+        max_distance=128.0,
+        filter_mode="pcf",
+        pcf_kernel=3,
+        max_shadowed_spot_lights=2,
+        max_shadowed_point_lights=1,
+        spot_shadow_resolution=512,
+        point_shadow_resolution=256,
+        static_shadow_chunk_size=16.0,
+        local_shadow_updates_per_frame=1,
+    )
+    assert settings.cascade_count == 2
+    assert settings.effective_resolutions() == (1024, 512)
+    assert settings.max_shadowed_spot_lights == 2
+    assert settings.static_shadow_chunk_size == 16.0
+    assert settings.local_shadow_updates_per_frame == 1
 
-    high = ShadowSettings.from_preset("high")
-    assert high.cascade_count == 4
-    assert high.max_shadowed_spot_lights == 4
-    assert high.max_shadowed_point_lights == 1
-    assert high.spot_shadow_resolution >= low.spot_shadow_resolution
 
-    off = ShadowSettings.from_preset("off")
-    assert off.enabled is False
-
-
-def test_shadow_quality_preset_rejects_unknown_name():
+def test_shadow_settings_reject_invalid_phase3_parameters():
     with pytest.raises(ValueError):
-        ShadowSettings.from_preset("does-not-exist")
+        ShadowSettings(static_shadow_chunk_size=0.0)
+    with pytest.raises(ValueError):
+        ShadowSettings(local_shadow_updates_per_frame=-1)
 
 
 def test_cascade_bias_and_offset_scales_are_padded():

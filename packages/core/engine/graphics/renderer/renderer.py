@@ -1356,6 +1356,7 @@ class FirstPartyRenderer:
         self._static_shadow_mesh = None
         self._static_shadow_index_count = 0
         self._static_shadow_layout = None
+        self._static_shadow_chunks: list = []
         self._static_shadow_serial = 0
         self._batched_entities: set[object] = set()
         self._batched_instances: list = []
@@ -1891,6 +1892,12 @@ void main() {
         self._spot_shadow_matrices = []
         self._spot_shadow_light_indices = []
         self._spot_shadow_cache.clear()
+        for chunk in self._static_shadow_chunks:
+            try:
+                self.graphics.device.destroy_mesh(chunk["mesh"])
+            except Exception:
+                pass
+        self._static_shadow_chunks = []
         if self._static_shadow_mesh is not None:
             try:
                 self.graphics.device.destroy_mesh(self._static_shadow_mesh)
@@ -2650,9 +2657,8 @@ void main() {
         self._static_instance_bounds.clear()
         vertex_blocks = []
         index_blocks = []
-        shadow_vertex_blocks = []
-        shadow_index_blocks = []
-        shadow_vertex_offset = 0
+        chunk_size = max(float(self.settings.shadow.static_shadow_chunk_size), 1e-3)
+        shadow_chunks: dict[tuple[int, int], dict] = {}
         batched: set[object] = set()
         batched_instances: list = []
         snapshot_list: list[np.ndarray] = []
@@ -2713,17 +2719,29 @@ void main() {
                 idx = np.asarray(indices, dtype=np.uint32)
             index_blocks.append(idx + np.uint32(vertex_offset))
             vertex_offset += len(positions)
-            if getattr(instance, "cast_shadow", False):
-                shadow_vertex_blocks.append(world_positions)
-                shadow_index_blocks.append(idx + np.uint32(shadow_vertex_offset))
-                shadow_vertex_offset += len(world_positions)
-            batched.add(entity)
-            batched_instances.append(instance)
-            snapshot_list.append(transform.copy())
             static_bounds = self._compute_instance_bounds(instance)
             if static_bounds is not None:
                 instance.bounds = static_bounds
                 self._static_instance_bounds[entity.index] = static_bounds
+            if getattr(instance, "cast_shadow", False):
+                if static_bounds is not None:
+                    chunk_center = static_bounds[:3]
+                else:
+                    chunk_center = world_positions.mean(axis=0)
+                cell = (
+                    int(math.floor(float(chunk_center[0]) / chunk_size)),
+                    int(math.floor(float(chunk_center[2]) / chunk_size)),
+                )
+                chunk = shadow_chunks.get(cell)
+                if chunk is None:
+                    chunk = {"vertices": [], "indices": [], "offset": 0}
+                    shadow_chunks[cell] = chunk
+                chunk["vertices"].append(world_positions)
+                chunk["indices"].append(idx + np.uint32(chunk["offset"]))
+                chunk["offset"] += len(world_positions)
+            batched.add(entity)
+            batched_instances.append(instance)
+            snapshot_list.append(transform.copy())
         device = self.graphics.device
         if self._static_batch_mesh is not None:
             try:
@@ -2732,27 +2750,42 @@ void main() {
                 pass
             self._static_batch_mesh = None
         self._static_batch_index_count = 0
-        if self._static_shadow_mesh is not None:
+        for chunk in self._static_shadow_chunks:
             try:
-                device.destroy_mesh(self._static_shadow_mesh)
+                device.destroy_mesh(chunk["mesh"])
             except Exception:
                 pass
-            self._static_shadow_mesh = None
+        self._static_shadow_chunks = []
+        self._static_shadow_mesh = None
         self._static_shadow_index_count = 0
         self._static_shadow_serial += 1
-        if shadow_vertex_blocks and self._static_shadow_layout is not None:
-            shadow_vertices = np.concatenate(shadow_vertex_blocks, axis=0).astype(np.float32)
-            shadow_indices = np.concatenate(shadow_index_blocks, axis=0).astype(np.uint32)
-            shadow_mesh = device.create_mesh(
-                vertex_layout=self._static_shadow_layout,
-                vertex_count=len(shadow_vertices),
-                index_count=len(shadow_indices),
-                topology=PrimitiveTopology.TRIANGLES,
-            )
-            device.update_mesh_vertices(shadow_mesh, shadow_vertices.tobytes())
-            device.update_mesh_indices(shadow_mesh, shadow_indices.tobytes())
-            self._static_shadow_mesh = shadow_mesh
-            self._static_shadow_index_count = len(shadow_indices)
+        if shadow_chunks and self._static_shadow_layout is not None:
+            total_indices = 0
+            for chunk in shadow_chunks.values():
+                vertices = np.concatenate(chunk["vertices"], axis=0).astype(np.float32)
+                indices = np.concatenate(chunk["indices"], axis=0).astype(np.uint32)
+                mesh = device.create_mesh(
+                    vertex_layout=self._static_shadow_layout,
+                    vertex_count=len(vertices),
+                    index_count=len(indices),
+                    topology=PrimitiveTopology.TRIANGLES,
+                )
+                device.update_mesh_vertices(mesh, vertices.tobytes())
+                device.update_mesh_indices(mesh, indices.tobytes())
+                minimum = vertices.min(axis=0)
+                maximum = vertices.max(axis=0)
+                center = (minimum + maximum) * 0.5
+                half = (maximum - minimum) * 0.5
+                self._static_shadow_chunks.append(
+                    {
+                        "mesh": mesh,
+                        "index_count": len(indices),
+                        "center": tuple(float(v) for v in center),
+                        "half": tuple(float(v) for v in half),
+                    }
+                )
+                total_indices += len(indices)
+            self._static_shadow_index_count = total_indices
         self._batched_entities = batched
         self._batched_instances = batched_instances
         self._static_batch_snapshots = (
@@ -3208,6 +3241,26 @@ void main() {
             parts.extend(float(v) for v in transform.reshape(-1))
         return tuple(parts)
 
+    @staticmethod
+    def _shadow_caster_signature_near(
+        casters: list,
+        centers: np.ndarray,
+        halves: np.ndarray,
+        light_position,
+        radius: float,
+    ) -> tuple:
+        if not casters or centers.size == 0:
+            return ()
+        light = np.asarray(light_position, dtype=np.float32)
+        distances = np.linalg.norm(centers - light, axis=1)
+        extents = np.linalg.norm(halves, axis=1)
+        near_mask = (distances - extents) <= max(float(radius), 0.0)
+        parts: list[float] = []
+        for index in np.flatnonzero(near_mask):
+            transform = np.asarray(casters[int(index)].transform, dtype=np.float32)
+            parts.extend(float(v) for v in transform.reshape(-1))
+        return tuple(parts)
+
     def _render_shadow_geometry(
         self,
         target,
@@ -3220,21 +3273,30 @@ void main() {
         device = self.graphics.device
         device.begin_pass(target, clear=True)
         draw_count = 0
-        if (
-            self._static_shadow_mesh is not None
-            and self._static_shadow_index_count > 0
-            and self._shadow_static_program is not None
-        ):
+        chunks = self._static_shadow_chunks
+        if chunks and self._shadow_static_program is not None:
+            static_planes = self._frustum_planes(light_vp)
+            chunk_centers = np.asarray([c["center"] for c in chunks], dtype=np.float32)
+            chunk_halves = np.asarray([c["half"] for c in chunks], dtype=np.float32)
+            chunk_mask = self._bounds_visible_mask(
+                chunk_centers, chunk_halves, static_planes
+            )
             device.set_uniform(
                 self._shadow_static_program, "u_LightViewProjection", light_vp
             )
-            device.draw_indexed(
-                mesh=self._static_shadow_mesh,
-                program=self._shadow_static_program,
-                index_count=self._static_shadow_index_count,
-                instance_count=1,
-            )
-            draw_count += 1
+            for chunk_index, chunk in enumerate(chunks):
+                if not bool(chunk_mask[chunk_index]):
+                    continue
+                index_count = int(chunk["index_count"])
+                if index_count <= 0:
+                    continue
+                device.draw_indexed(
+                    mesh=chunk["mesh"],
+                    program=self._shadow_static_program,
+                    index_count=index_count,
+                    instance_count=1,
+                )
+                draw_count += 1
         if casters:
             mask = self._bounds_visible_mask(
                 centers, halves, self._frustum_planes(light_vp)
@@ -3300,7 +3362,9 @@ void main() {
         self._point_shadow_matrices = matrices
         self._point_shadow_light_index = shadow_index
         casters, centers, halves, has_bounds = self._dynamic_shadow_casters()
-        caster_signature = self._shadow_caster_signature(casters)
+        caster_signature = self._shadow_caster_signature_near(
+            casters, centers, halves, position, far
+        )
         signature = (
             float(position[0]), float(position[1]), float(position[2]),
             far, int(self._static_shadow_serial), caster_signature,
@@ -3342,7 +3406,8 @@ void main() {
             self._spot_shadow_cache.clear()
             return
         casters, centers, halves, has_bounds = self._dynamic_shadow_casters()
-        caster_signature = self._shadow_caster_signature(casters)
+        updates_per_frame = int(settings.local_shadow_updates_per_frame)
+        updates_used = 0
         for slot, light_index in enumerate(selected):
             light = spots[light_index]
             position = np.asarray(light.position, dtype=np.float32)
@@ -3362,14 +3427,28 @@ void main() {
             matrix = (
                 projection @ self._look_at_matrix(position, direction, up)
             ).astype(np.float32)
-            self._spot_shadow_matrices.append(matrix)
-            self._spot_shadow_light_indices.append(light_index)
+            caster_signature = self._shadow_caster_signature_near(
+                casters, centers, halves, position, far
+            )
             signature = (
                 float(position[0]), float(position[1]), float(position[2]),
                 float(direction[0]), float(direction[1]), float(direction[2]),
                 fov, far, int(self._static_shadow_serial), caster_signature,
             )
-            if self._spot_shadow_cache.get(slot) == signature:
+            entry = self._spot_shadow_cache.get(slot)
+            if entry is not None and entry[0] == signature:
+                self._spot_shadow_matrices.append(matrix)
+                self._spot_shadow_light_indices.append(light_index)
+                continue
+            if (
+                entry is not None
+                and updates_per_frame > 0
+                and updates_used >= updates_per_frame
+            ):
+                # Time-sliced: reuse the previous shadow map/matrix until the
+                # next refresh slot becomes available.
+                self._spot_shadow_matrices.append(entry[1])
+                self._spot_shadow_light_indices.append(light_index)
                 continue
             self._render_shadow_geometry(
                 self._spot_shadow_targets[slot],
@@ -3379,7 +3458,10 @@ void main() {
                 halves,
                 has_bounds,
             )
-            self._spot_shadow_cache[slot] = signature
+            self._spot_shadow_cache[slot] = (signature, matrix)
+            self._spot_shadow_matrices.append(matrix)
+            self._spot_shadow_light_indices.append(light_index)
+            updates_used += 1
 
     def _compute_cascade_matrices(
         self,
