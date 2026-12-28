@@ -430,6 +430,28 @@ def test_f2_window_options_change_runtime_settings():
     assert {"VSYNC", "FPS LIMIT", "RESOLUTION", "RENDER SCALE", "WINDOW MODE"} <= labels
 
 
+def test_f2_exposes_ssrt_parameters():
+    menu = DebugMenuSystem()
+    renderer = _make_renderer_settings()
+    menu.bind_renderer(renderer)
+    labels = {option.label for _section, option in menu.graphics_options.flatten()}
+    assert {
+        "QUALITY",
+        "RESOLUTION SCALE",
+        "MAX STEPS",
+        "GI INTENSITY",
+        "AO RADIUS",
+        "SSR ROUGHNESS",
+        "IOR",
+    } <= labels
+    assert not any(label.startswith("CONTACT") for label in labels)
+
+    steps = _find_option(menu.graphics_options, "MAX STEPS")
+    before = renderer.settings.ssrt.max_steps
+    steps.activate(1)
+    assert renderer.settings.ssrt.max_steps == before + 4
+
+
 def test_menu_mouse_hover_and_click():
     menu = DebugMenuSystem()
     fake = _make_renderer_settings()

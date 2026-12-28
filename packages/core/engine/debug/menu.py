@@ -491,26 +491,99 @@ class DebugMenuSystem:
         add_toggle(render_section, "DISPLACEMENT", settings, "displacement_enabled")
 
         ssrt = getattr(settings, "ssrt", None)
+        gi = getattr(settings, "gi", None)
+        ao = getattr(settings, "ao", None)
+        ssr = getattr(settings, "ssr", None)
+        refraction = getattr(settings, "refraction", None)
+        # ------------------------------------------------------------------ SSRT
         if ssrt is not None:
+            ssrt_section = "SSRT"
             if hasattr(ssrt, "quality"):
                 options.add_choice(
-                    render_section,
-                    "SSRT QUALITY",
+                    ssrt_section,
+                    "QUALITY",
                     ("low", "medium", "high"),
-                    lambda: getattr(ssrt, "quality", "high"),
+                    lambda: str(getattr(ssrt, "quality", "high")),
                     lambda value: setattr(ssrt, "quality", str(value)),
+                    formatter=lambda value: str(value).upper(),
                 )
-            if hasattr(ssrt, "max_steps"):
-                options.add_number(
-                    render_section,
-                    "SSRT STEPS",
-                    8,
-                    128,
-                    lambda: float(getattr(ssrt, "max_steps", 64)),
-                    lambda value: setattr(ssrt, "max_steps", int(round(value))),
-                    step=4.0,
-                    integer=True,
+            _add_float_option = options.add_number
+
+            def _float_option(section, label, minimum, maximum, target, attr, step, fmt=".2f", integer=False):
+                if target is None or not hasattr(target, attr):
+                    return
+                _add_float_option(
+                    section,
+                    label,
+                    minimum,
+                    maximum,
+                    lambda: float(getattr(target, attr, minimum)),
+                    lambda value: setattr(
+                        target,
+                        attr,
+                        int(round(value)) if integer else float(value),
+                    ),
+                    step=step,
+                    integer=integer,
+                    formatter=lambda value: (
+                        str(int(round(float(value)))) if integer else format(float(value), fmt)
+                    ),
                 )
+
+            _float_option(ssrt_section, "RESOLUTION SCALE", 0.25, 1.0, ssrt, "resolution_scale", 0.05, ".2f")
+            _float_option(ssrt_section, "MAX STEPS", 8, 128, ssrt, "max_steps", 4.0, integer=True)
+            _float_option(ssrt_section, "MAX DISTANCE", 1.0, 200.0, ssrt, "max_distance", 1.0, ".1f")
+            _float_option(ssrt_section, "START BIAS", 0.0, 0.01, ssrt, "start_bias", 0.0005, ".4f")
+            _float_option(ssrt_section, "HIT THICKNESS", 0.01, 2.0, ssrt, "hit_thickness", 0.05, ".2f")
+            _float_option(ssrt_section, "REFINEMENT", 0, 16, ssrt, "refinement_steps", 1.0, integer=True)
+            _float_option(ssrt_section, "MIP BIAS", 0.0, 4.0, ssrt, "hierarchy_mip_bias", 0.25, ".2f")
+            _float_option(ssrt_section, "JITTER", 0.0, 1.0, ssrt, "jitter_strength", 0.05, ".2f")
+            _float_option(ssrt_section, "ROUGHNESS BUDGET", 0.25, 4.0, ssrt, "roughness_budget_multiplier", 0.25, ".2f")
+            if hasattr(ssrt, "noise_mode"):
+                options.add_choice(
+                    ssrt_section,
+                    "NOISE",
+                    ("static", "random"),
+                    lambda: str(getattr(ssrt, "noise_mode", "static")),
+                    lambda value: setattr(ssrt, "noise_mode", str(value)),
+                    formatter=lambda value: str(value).upper(),
+                )
+
+            gi_section = "SSRT GI/AO"
+            add_toggle(gi_section, "GI ENABLED", gi, "enabled")
+            _float_option(gi_section, "GI INTENSITY", 0.0, 4.0, gi, "intensity", 0.1, ".2f")
+            _float_option(gi_section, "GI DISTANCE", 0.0, 100.0, gi, "max_distance", 1.0, ".1f")
+            _float_option(gi_section, "GI SAMPLES", 1, 32, gi, "sample_count", 1.0, integer=True)
+            _float_option(gi_section, "GI HEMI BIAS", -1.0, 1.0, gi, "hemisphere_bias", 0.05, ".2f")
+            _float_option(gi_section, "GI MULTIPLIER", 0.0, 4.0, gi, "indirect_multiplier", 0.1, ".2f")
+            add_toggle(gi_section, "AO ENABLED", ao, "enabled")
+            _float_option(gi_section, "AO RADIUS", 0.05, 2.0, ao, "radius", 0.05, ".2f")
+            _float_option(gi_section, "AO STRENGTH", 0.0, 4.0, ao, "strength", 0.1, ".2f")
+            _float_option(gi_section, "AO SAMPLES", 1, 16, ao, "sample_count", 1.0, integer=True)
+            add_toggle(gi_section, "AO DIST WEIGHT", ao, "distance_weighting")
+
+            ssr_section = "SSRT SSR/REFRACTION"
+            add_toggle(ssr_section, "SSR ENABLED", ssr, "enabled")
+            _float_option(ssr_section, "SSR ROUGHNESS", 0.0, 1.0, ssr, "roughness_threshold", 0.05, ".2f")
+            _float_option(ssr_section, "SSR CONFIDENCE", 0.0, 1.0, ssr, "confidence_threshold", 0.05, ".2f")
+            _float_option(ssr_section, "SSR EDGE FADE", 0.0, 1.0, ssr, "edge_fade", 0.05, ".2f")
+            _float_option(ssr_section, "SSR DISTANCE", 0.0, 100.0, ssr, "max_distance", 1.0, ".1f")
+            add_toggle(ssr_section, "REFRACTION ENABLED", refraction, "enabled")
+            if refraction is not None and hasattr(refraction, "quality"):
+                options.add_choice(
+                    ssr_section,
+                    "REFRACTION QUALITY",
+                    ("low", "medium", "high"),
+                    lambda: str(getattr(refraction, "quality", "medium")),
+                    lambda value: setattr(refraction, "quality", str(value)),
+                    formatter=lambda value: str(value).upper(),
+                )
+            _float_option(ssr_section, "REFRACTION DIST", 0.0, 100.0, refraction, "max_distance", 1.0, ".1f")
+            add_toggle(ssr_section, "REFRACTION FALLBACK", refraction, "fallback_to_environment")
+            _float_option(ssr_section, "IOR", 1.0, 3.0, refraction, "ior", 0.05, ".2f")
+            _float_option(ssr_section, "THICKNESS", 0.0, 2.0, refraction, "thickness", 0.05, ".2f")
+            _float_option(ssr_section, "REFRACTION ROUGH", 0.0, 1.0, refraction, "roughness", 0.05, ".2f")
+            _float_option(ssr_section, "ABSORPTION DIST", 0.1, 10.0, refraction, "absorption_distance", 0.1, ".2f")
 
         # ------------------------------------------------------------------ SHADOWS
         shadow = getattr(settings, "shadow", None)
@@ -566,6 +639,46 @@ class DebugMenuSystem:
                     lambda value: setattr(shadow, "cascade_blend", float(value)),
                     step=0.05,
                     formatter=lambda value: f"{float(value):.2f}",
+                )
+            if hasattr(shadow, "pcss_samples"):
+                options.add_number(
+                    shadow_section,
+                    "PCSS SAMPLES",
+                    1,
+                    16,
+                    lambda: float(getattr(shadow, "pcss_samples", 16)),
+                    lambda value: setattr(shadow, "pcss_samples", int(round(value))),
+                    step=1.0,
+                    integer=True,
+                )
+            if hasattr(shadow, "pcss_light_size"):
+                options.add_number(
+                    shadow_section,
+                    "PCSS LIGHT SIZE",
+                    0.1,
+                    5.0,
+                    lambda: float(getattr(shadow, "pcss_light_size", 1.5)),
+                    lambda value: setattr(shadow, "pcss_light_size", float(value)),
+                    step=0.1,
+                    formatter=lambda value: f"{float(value):.2f}",
+                )
+            if hasattr(shadow, "local_shadow_updates_per_frame"):
+                options.add_number(
+                    shadow_section,
+                    "LOCAL UPDATES",
+                    0,
+                    8,
+                    lambda: float(
+                        getattr(shadow, "local_shadow_updates_per_frame", 0)
+                    ),
+                    lambda value: setattr(
+                        shadow, "local_shadow_updates_per_frame", int(round(value))
+                    ),
+                    step=1.0,
+                    integer=True,
+                    formatter=lambda value: (
+                        "ALL" if int(round(float(value))) == 0 else str(int(round(float(value))))
+                    ),
                 )
             if hasattr(shadow, "max_shadowed_spot_lights"):
                 options.add_number(

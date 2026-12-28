@@ -2998,21 +2998,45 @@ void main() {
             return points
         return [transform[:3, 3].astype(np.float32).copy()]
 
+    @staticmethod
+    def _instance_bounds_arrays(instances: list) -> tuple[np.ndarray, np.ndarray]:
+        """Return aligned world-space AABB centers/half-extents for instances."""
+        count = len(instances)
+        if count == 0:
+            return (
+                np.zeros((0, 3), dtype=np.float32),
+                np.zeros((0, 3), dtype=np.float32),
+            )
+        centers = np.empty((count, 3), dtype=np.float32)
+        halves = np.empty((count, 3), dtype=np.float32)
+        for index, inst in enumerate(instances):
+            bounds = getattr(inst, "bounds", None)
+            if isinstance(bounds, (tuple, list)) and len(bounds) == 6:
+                centers[index] = (
+                    float(bounds[0]), float(bounds[1]), float(bounds[2])
+                )
+                halves[index] = (
+                    abs(float(bounds[3])), abs(float(bounds[4])), abs(float(bounds[5]))
+                )
+            else:
+                transform = np.asarray(
+                    getattr(inst, "transform", np.eye(4)), dtype=np.float32
+                )
+                centers[index] = transform[:3, 3]
+                halves[index] = 0.0
+        return centers, halves
+
     def _light_space_bounds(
         self, view_m: np.ndarray, instances: list
     ) -> tuple[np.ndarray | None, np.ndarray | None]:
-        mins: np.ndarray | None = None
-        maxs: np.ndarray | None = None
-        for inst in instances:
-            for p in self._world_bounds_points(inst):
-                p3 = (view_m @ np.append(p, 1.0))[:3]
-                if mins is None:
-                    mins = p3.copy()
-                    maxs = p3.copy()
-                else:
-                    mins = np.minimum(mins, p3)
-                    maxs = np.maximum(maxs, p3)
-        return mins, maxs
+        centers, halves = self._instance_bounds_arrays(instances)
+        if centers.size == 0:
+            return None, None
+        rotation = view_m[:3, :3]
+        translation = view_m[:3, 3]
+        centers_l = centers @ rotation.T + translation
+        halves_l = halves @ np.abs(rotation).T
+        return (centers_l - halves_l).min(axis=0), (centers_l + halves_l).max(axis=0)
 
     def _fit_light_bounds(
         self, view_m: np.ndarray, casters: list, receivers: list | None = None
@@ -3513,21 +3537,21 @@ void main() {
 
         splits = settings.effective_splits()
         resolutions = self._cascade_resolutions
-        caster_aabbs: list[tuple[np.ndarray, np.ndarray]] = []
-        for inst in casters:
-            points = self._world_bounds_points(inst)
-            local_mins: np.ndarray | None = None
-            local_maxs: np.ndarray | None = None
-            for p in points:
-                p3 = (view_m @ np.append(p, 1.0))[:3]
-                if local_mins is None:
-                    local_mins = p3.copy()
-                    local_maxs = p3.copy()
-                else:
-                    local_mins = np.minimum(local_mins, p3)
-                    local_maxs = np.maximum(local_maxs, p3)
-            if local_mins is not None and local_maxs is not None:
-                caster_aabbs.append((local_mins, local_maxs))
+        caster_centers, caster_halves = self._instance_bounds_arrays(casters)
+        if caster_centers.size:
+            rotation = view_m[:3, :3]
+            translation = view_m[:3, 3]
+            centers_l = caster_centers @ rotation.T + translation
+            halves_l = caster_halves @ np.abs(rotation).T
+            caster_mins = centers_l - halves_l
+            caster_maxs = centers_l + halves_l
+            caster_d_low = -caster_maxs[:, 2]
+            caster_d_high = -caster_mins[:, 2]
+        else:
+            caster_mins = np.zeros((0, 3), dtype=np.float32)
+            caster_maxs = np.zeros((0, 3), dtype=np.float32)
+            caster_d_low = np.zeros((0,), dtype=np.float32)
+            caster_d_high = np.zeros((0,), dtype=np.float32)
 
         matrices: list[np.ndarray] = []
         depth_ranges: list[tuple[float, float]] = []
@@ -3546,25 +3570,23 @@ void main() {
             # Light-space depth d = -z_view is positive along the light.
             d_low = -float(slice_pts[:, 2].max())
             d_high = -float(slice_pts[:, 2].min())
-            for caster_min, caster_max in caster_aabbs:
-                caster_d_low = -float(caster_max[2])
-                caster_d_high = -float(caster_min[2])
-                # Off-screen casters contribute when they are closer to the
-                # light than the cascade's farthest receiver and their
-                # directional-light footprint overlaps the cascade.
-                if caster_d_low > d_high + pad:
-                    continue
-                if (
-                    caster_max[0] < xy_min[0] - pad
-                    or caster_min[0] > xy_max[0] + pad
-                    or caster_max[1] < xy_min[1] - pad
-                    or caster_min[1] > xy_max[1] + pad
-                ):
-                    continue
-                xy_min = np.minimum(xy_min, caster_min[:2])
-                xy_max = np.maximum(xy_max, caster_max[:2])
-                d_low = min(d_low, caster_d_low)
-                d_high = max(d_high, caster_d_high)
+            if caster_mins.shape[0]:
+                overlap = (
+                    (caster_d_low <= d_high + pad)
+                    & ~(
+                        (caster_maxs[:, 0] < xy_min[0] - pad)
+                        | (caster_mins[:, 0] > xy_max[0] + pad)
+                        | (caster_maxs[:, 1] < xy_min[1] - pad)
+                        | (caster_mins[:, 1] > xy_max[1] + pad)
+                    )
+                )
+                if bool(overlap.any()):
+                    selected_min = caster_mins[overlap]
+                    selected_max = caster_maxs[overlap]
+                    xy_min = np.minimum(xy_min, selected_min[:, :2].min(axis=0))
+                    xy_max = np.maximum(xy_max, selected_max[:, :2].max(axis=0))
+                    d_low = min(d_low, float(caster_d_low[overlap].min()))
+                    d_high = max(d_high, float(caster_d_high[overlap].max()))
             xy_min = xy_min - pad
             xy_max = xy_max + pad
             near_dist = d_low - pad
