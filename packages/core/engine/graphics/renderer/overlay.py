@@ -393,30 +393,47 @@ def compute_panel_rects(
 ) -> list[tuple[int, int, int, int]]:
     """Compute panel rectangles for the given framebuffer size.
 
+    Panels stack vertically when they fit. When the total height overflows,
+    they flow into additional columns so categorized menus stay reachable.
     Layout is recomputed every frame so resizing keeps panels within bounds.
     """
     vw = max(1, int(width))
     vh = max(1, int(height))
     usable_w = max(1, vw - PANEL_MARGIN * 2)
-    rects: list[tuple[int, int, int, int]] = []
-    y = PANEL_MARGIN
+    usable_h = max(1, vh - PANEL_MARGIN * 2)
+    sizes: list[tuple[int, int]] = []
     for panel in getattr(submission, "panels", ()) or ():
         title = str(getattr(panel, "title", "") or "")
         lines = tuple(getattr(panel, "lines", ()) or ())
         longest = max([len(title), *(len(str(line)) for line in lines)] or [1])
         panel_w = max(1, min(usable_w, longest * CHAR_ADVANCE + PANEL_PADDING * 2))
-        panel_h = (1 + len(lines)) * LINE_HEIGHT + PANEL_PADDING * 2
-        # Keep every panel rectangle inside the current framebuffer so a
-        # resize never produces out-of-bounds layout rects (draw clipping
-        # still trims individual text glyphs).
-        x = min(PANEL_MARGIN, max(0, vw - panel_w))
-        if y >= vh:
-            y = max(0, vh - 1)
-            panel_h = 1
-        else:
-            panel_h = max(1, min(panel_h, vh - y))
-        rects.append((x, y, panel_w, panel_h))
+        panel_h = min(
+            usable_h, (1 + len(lines)) * LINE_HEIGHT + PANEL_PADDING * 2
+        )
+        sizes.append((panel_w, panel_h))
+    if not sizes:
+        return []
+    total_h = sum(h for _w, h in sizes) + PANEL_GAP * (len(sizes) - 1)
+    rects: list[tuple[int, int, int, int]] = []
+    if total_h <= usable_h:
+        y = PANEL_MARGIN
+        for panel_w, panel_h in sizes:
+            x = min(PANEL_MARGIN, max(0, vw - panel_w))
+            rects.append((x, y, panel_w, panel_h))
+            y += panel_h + PANEL_GAP
+        return rects
+    x = PANEL_MARGIN
+    y = PANEL_MARGIN
+    column_width = 0
+    for panel_w, panel_h in sizes:
+        if y + panel_h > vh - PANEL_MARGIN and y > PANEL_MARGIN:
+            x += column_width + PANEL_GAP
+            y = PANEL_MARGIN
+            column_width = 0
+        px = min(x, max(PANEL_MARGIN, vw - panel_w - PANEL_MARGIN))
+        rects.append((px, y, panel_w, panel_h))
         y += panel_h + PANEL_GAP
+        column_width = max(column_width, panel_w)
     return rects
 
 

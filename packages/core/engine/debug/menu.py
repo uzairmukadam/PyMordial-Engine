@@ -98,6 +98,11 @@ class DebugMenuSystem:
         return self.enabled and self.active != MENU_OFF
 
     @property
+    def blocks_game_input(self) -> bool:
+        """True only for interactive menus (F2/F3). F1 is read-only."""
+        return self.enabled and self.active in (MENU_GRAPHICS, MENU_CUSTOM)
+
+    @property
     def active_menu(self) -> str:
         return self.active
 
@@ -122,6 +127,8 @@ class DebugMenuSystem:
         """Attach the Graphics service (used for GPU/RAM metrics)."""
         self._graphics = graphics
         self._graphics_options = self._graphics_options or DebugOptions()
+        if self._renderer is not None:
+            self._build_graphics_options(self._renderer)
 
     def bind_renderer(self, renderer) -> None:
         """Attach the renderer whose settings the graphics menu edits."""
@@ -248,6 +255,11 @@ class DebugMenuSystem:
         if self.active == MENU_OFF:
             self._restore_mouse(app)
             return
+        if not self.blocks_game_input:
+            # F1 is a read-only performance overlay and must not intercept
+            # gameplay input or release mouse capture.
+            self._restore_mouse(app)
+            return
 
         self._suspend_mouse(app)
 
@@ -347,33 +359,142 @@ class DebugMenuSystem:
             DebugView = None  # type: ignore[assignment]
             TriangleDebugMode = None  # type: ignore[assignment]
 
-        section = "GRAPHICS"
-
-        def add_toggle(label: str, target: Any, attr: str) -> None:
+        def add_toggle(section: str, label: str, target: Any, attr: str) -> None:
             if target is None or not hasattr(target, attr):
                 return
             getter, setter = _toggle_pair(target, attr)
             options.add_toggle(section, label, getter, setter)
 
-        add_toggle("SSRT", getattr(settings, "ssrt", None), "enabled")
-        add_toggle("GI", getattr(settings, "gi", None), "enabled")
-        add_toggle("AO", getattr(settings, "ao", None), "enabled")
-        add_toggle("SSR", getattr(settings, "ssr", None), "enabled")
-        add_toggle("REFRACTION", getattr(settings, "refraction", None), "enabled")
-        add_toggle("VOLUMETRICS", getattr(settings, "volumetric", None), "enabled")
-        add_toggle("SHADOWS", getattr(settings, "shadow", None), "enabled")
-        add_toggle("FXAA", settings, "fxaa_enabled")
-        add_toggle("DISPLACEMENT", settings, "displacement_enabled")
-        presentation = getattr(settings, "presentation", None)
-        add_toggle("UI OVERLAY", presentation, "ui_enabled")
-        add_toggle("TONE MAPPING", presentation, "tone_mapping_enabled")
-        add_toggle("GAMMA CORRECTION", presentation, "gamma_correction")
+        # ------------------------------------------------------------------ WINDOW
+        window_section = "WINDOW"
+        graphics = self._graphics
+        if graphics is not None:
+            def _display_cfg():
+                return getattr(graphics, "display_config", None)
+
+            if hasattr(graphics, "set_vsync") and _display_cfg() is not None:
+                options.add_choice(
+                    window_section,
+                    "VSYNC",
+                    ("off", "on", "adaptive"),
+                    lambda: str(
+                        getattr(
+                            graphics.display_config,
+                            "effective_vsync_mode",
+                            "on",
+                        )
+                    ),
+                    lambda value: graphics.set_vsync(str(value)),
+                    formatter=lambda value: str(value).upper(),
+                )
+            if hasattr(graphics, "set_fps_limit") and _display_cfg() is not None:
+                options.add_number(
+                    window_section,
+                    "FPS LIMIT",
+                    0.0,
+                    240.0,
+                    lambda: float(getattr(graphics.display_config, "fps_limit", 0.0)),
+                    lambda value: graphics.set_fps_limit(float(value)),
+                    step=5.0,
+                    integer=True,
+                    formatter=lambda value: (
+                        "UNLIMITED" if float(value) <= 0.0 else f"{int(round(float(value)))} FPS"
+                    ),
+                )
+            if hasattr(graphics, "set_render_scale") and _display_cfg() is not None:
+                options.add_number(
+                    window_section,
+                    "RENDER SCALE",
+                    0.25,
+                    2.0,
+                    lambda: float(
+                        getattr(
+                            getattr(graphics.display_config, "scaling", None),
+                            "scale",
+                            1.0,
+                        )
+                    ),
+                    lambda value: graphics.set_render_scale(float(value)),
+                    step=0.05,
+                    formatter=lambda value: f"{float(value):.2f}X",
+                )
+            if hasattr(graphics, "set_resolution"):
+                resolutions: list[tuple[int, int]] = []
+                try:
+                    resolutions = [
+                        (int(r[0]), int(r[1]))
+                        for r in graphics.supported_resolutions()
+                    ]
+                except Exception:
+                    resolutions = []
+                try:
+                    metrics = graphics.display_metrics
+                    current = (int(metrics.window_size[0]), int(metrics.window_size[1]))
+                except Exception:
+                    current = None
+                if current is not None and current not in resolutions:
+                    resolutions.append(current)
+                resolutions = sorted(set(resolutions))
+                if resolutions:
+                    def _current_resolution():
+                        try:
+                            size = graphics.display_metrics.window_size
+                            return (int(size[0]), int(size[1]))
+                        except Exception:
+                            return resolutions[0]
+
+                    options.add_choice(
+                        window_section,
+                        "RESOLUTION",
+                        tuple(resolutions),
+                        _current_resolution,
+                        lambda value: graphics.set_resolution(int(value[0]), int(value[1])),
+                        formatter=lambda value: f"{int(value[0])}X{int(value[1])}",
+                    )
+            if hasattr(graphics, "set_window_mode"):
+                def _set_window_mode(mode: str) -> None:
+                    from engine.graphics.device import WindowMode
+
+                    if mode == "fullscreen":
+                        wm = WindowMode(fullscreen=True, exclusive=True)
+                    elif mode == "borderless":
+                        wm = WindowMode(fullscreen=True, exclusive=False)
+                    else:
+                        wm = WindowMode()
+                    graphics.set_window_mode(wm)
+
+                options.add_choice(
+                    window_section,
+                    "WINDOW MODE",
+                    ("windowed", "borderless", "fullscreen"),
+                    lambda: str(
+                        getattr(
+                            getattr(graphics.display_config, "window_mode", None),
+                            "kind",
+                            "windowed",
+                        )
+                    ),
+                    _set_window_mode,
+                    formatter=lambda value: str(value).upper(),
+                )
+
+        # ------------------------------------------------------------------ RENDERING
+        render_section = "RENDERING"
+        add_toggle(render_section, "SSRT", getattr(settings, "ssrt", None), "enabled")
+        add_toggle(render_section, "GI", getattr(settings, "gi", None), "enabled")
+        add_toggle(render_section, "AO", getattr(settings, "ao", None), "enabled")
+        add_toggle(render_section, "SSR", getattr(settings, "ssr", None), "enabled")
+        add_toggle(render_section, "REFRACTION", getattr(settings, "refraction", None), "enabled")
+        add_toggle(render_section, "VOLUMETRICS", getattr(settings, "volumetric", None), "enabled")
+        add_toggle(render_section, "SHADOWS", getattr(settings, "shadow", None), "enabled")
+        add_toggle(render_section, "FXAA", settings, "fxaa_enabled")
+        add_toggle(render_section, "DISPLACEMENT", settings, "displacement_enabled")
 
         ssrt = getattr(settings, "ssrt", None)
         if ssrt is not None:
             if hasattr(ssrt, "quality"):
                 options.add_choice(
-                    section,
+                    render_section,
                     "SSRT QUALITY",
                     ("low", "medium", "high"),
                     lambda: getattr(ssrt, "quality", "high"),
@@ -381,7 +502,7 @@ class DebugMenuSystem:
                 )
             if hasattr(ssrt, "max_steps"):
                 options.add_number(
-                    section,
+                    render_section,
                     "SSRT STEPS",
                     8,
                     128,
@@ -391,20 +512,97 @@ class DebugMenuSystem:
                     integer=True,
                 )
 
-        if hasattr(settings, "environment_intensity"):
-            options.add_number(
-                section,
-                "ENVIRONMENT",
-                0.0,
-                2.0,
-                lambda: float(getattr(settings, "environment_intensity", 0.0)),
-                lambda value: setattr(settings, "environment_intensity", float(value)),
-                step=0.05,
-                formatter=lambda value: f"{float(value):.2f}",
-            )
+        # ------------------------------------------------------------------ SHADOWS
+        shadow = getattr(settings, "shadow", None)
+        if shadow is not None:
+            shadow_section = "SHADOWS"
+            if hasattr(shadow, "filter_mode"):
+                options.add_choice(
+                    shadow_section,
+                    "FILTER",
+                    ("hard", "pcf", "pcss"),
+                    lambda: str(getattr(shadow, "filter_mode", "pcf")),
+                    lambda value: setattr(shadow, "filter_mode", str(value)),
+                    formatter=lambda value: str(value).upper(),
+                )
+            if hasattr(shadow, "pcf_kernel"):
+                options.add_choice(
+                    shadow_section,
+                    "PCF KERNEL",
+                    (1, 3, 5),
+                    lambda: int(getattr(shadow, "pcf_kernel", 3)),
+                    lambda value: setattr(shadow, "pcf_kernel", int(value)),
+                    formatter=lambda value: f"{int(value)}X{int(value)}",
+                )
+            if hasattr(shadow, "bias"):
+                options.add_number(
+                    shadow_section,
+                    "BIAS",
+                    0.0005,
+                    0.01,
+                    lambda: float(getattr(shadow, "bias", 0.0015)),
+                    lambda value: setattr(shadow, "bias", float(value)),
+                    step=0.0005,
+                    formatter=lambda value: f"{float(value):.4f}",
+                )
+            if hasattr(shadow, "normal_offset"):
+                options.add_number(
+                    shadow_section,
+                    "NORMAL OFFSET",
+                    0.0,
+                    0.1,
+                    lambda: float(getattr(shadow, "normal_offset", 0.015)),
+                    lambda value: setattr(shadow, "normal_offset", float(value)),
+                    step=0.005,
+                    formatter=lambda value: f"{float(value):.3f}",
+                )
+            if hasattr(shadow, "cascade_blend"):
+                options.add_number(
+                    shadow_section,
+                    "CASCADE BLEND",
+                    0.0,
+                    0.5,
+                    lambda: float(getattr(shadow, "cascade_blend", 0.1)),
+                    lambda value: setattr(shadow, "cascade_blend", float(value)),
+                    step=0.05,
+                    formatter=lambda value: f"{float(value):.2f}",
+                )
+            if hasattr(shadow, "max_shadowed_spot_lights"):
+                options.add_number(
+                    shadow_section,
+                    "SPOT SHADOWS",
+                    0,
+                    4,
+                    lambda: float(getattr(shadow, "max_shadowed_spot_lights", 0)),
+                    lambda value: setattr(
+                        shadow, "max_shadowed_spot_lights", int(round(value))
+                    ),
+                    step=1.0,
+                    integer=True,
+                )
+            if hasattr(shadow, "max_shadowed_point_lights"):
+                options.add_number(
+                    shadow_section,
+                    "POINT SHADOWS",
+                    0,
+                    1,
+                    lambda: float(getattr(shadow, "max_shadowed_point_lights", 0)),
+                    lambda value: setattr(
+                        shadow, "max_shadowed_point_lights", int(round(value))
+                    ),
+                    step=1.0,
+                    integer=True,
+                )
+
+        # ------------------------------------------------------------------ PRESENTATION
+        presentation_section = "PRESENTATION"
+        presentation = getattr(settings, "presentation", None)
+        add_toggle(presentation_section, "UI OVERLAY", presentation, "ui_enabled")
+        add_toggle(presentation_section, "TONE MAPPING", presentation, "tone_mapping_enabled")
+        add_toggle(presentation_section, "GAMMA CORRECTION", presentation, "gamma_correction")
         if presentation is not None and hasattr(presentation, "exposure"):
             options.add_number(
-                section,
+                presentation_section,
                 "EXPOSURE",
                 0.1,
                 4.0,
@@ -413,10 +611,20 @@ class DebugMenuSystem:
                 step=0.05,
                 formatter=lambda value: f"{float(value):.2f}",
             )
-
+        if hasattr(settings, "environment_intensity"):
+            options.add_number(
+                presentation_section,
+                "ENVIRONMENT",
+                0.0,
+                2.0,
+                lambda: float(getattr(settings, "environment_intensity", 0.0)),
+                lambda value: setattr(settings, "environment_intensity", float(value)),
+                step=0.05,
+                formatter=lambda value: f"{float(value):.2f}",
+            )
         if presentation is not None and DebugView is not None and hasattr(presentation, "debug_view"):
             options.add_choice(
-                section,
+                presentation_section,
                 "DEBUG VIEW",
                 tuple(DebugView),
                 lambda: getattr(presentation, "debug_view", DebugView.NONE),
@@ -424,7 +632,7 @@ class DebugMenuSystem:
             )
             if TriangleDebugMode is not None and hasattr(presentation, "triangle_debug"):
                 options.add_choice(
-                    section,
+                    presentation_section,
                     "TRIANGLE VIEW",
                     tuple(TriangleDebugMode),
                     lambda: getattr(presentation, "triangle_debug", TriangleDebugMode.NONE),
@@ -462,9 +670,13 @@ class DebugMenuSystem:
         if self.active == MENU_PERF:
             return self._build_perf_panels(context)
         if self.active == MENU_GRAPHICS:
+            sections = []
+            for section in self._graphics_options.sections():
+                if not section.options:
+                    continue
+                sections.append((section.name, tuple(section.options), section.name))
             return self._build_option_panels(
-                [("GRAPHICS", tuple(self._graphics_options.interactive_options()),
-                  self._graphics_options.flatten())],
+                sections,
                 title_prefix="GRAPHICS [F2]",
                 color=_PANEL_COLOR_GRAPHICS,
                 empty_message="NO GRAPHICS RENDERER BOUND",
@@ -616,32 +828,54 @@ class DebugMenuSystem:
         color: tuple[float, float, float, float],
         empty_message: str,
     ) -> list[DebugOverlayPanel]:
-        """Build one panel from an option list (graphics menu)."""
-        # sections: [(panel_title, interactive_options, _)]
-        _, interactive, _ = sections[0]
-        options_arg = tuple(interactive)
-        lines = tuple(option.row_text() for option in options_arg)
-        self._selection = self._clamped(self._selection, len(options_arg))
-        highlight = self._selection if options_arg else -1
-        panels = [
-            DebugOverlayPanel(
-                title=title_prefix,
-                lines=lines + ("", "UP/DOWN MOVE  LEFT/RIGHT CHANGE  ENTER TOGGLE",
-                               "F1 PERF  F3 CUSTOM  ESC CLOSE"),
-                color=color,
-                highlight=highlight,
+        """Build categorized panels from an option list (graphics menu)."""
+        if not sections:
+            self._last_rows = []
+            return [
+                DebugOverlayPanel(
+                    title=title_prefix,
+                    lines=(empty_message, "", "F1 PERF  F3 CUSTOM  ESC CLOSE"),
+                    color=color,
+                )
+            ]
+        panels: list[DebugOverlayPanel] = []
+        rows: list[tuple[int, int, int]] = []
+        total_interactive = sum(
+            1
+            for _, options, _ in sections
+            for option in options
+            if option.is_interactive()
+        )
+        self._selection = self._clamped(self._selection, total_interactive)
+        interactive_cursor = 0
+        last_panel_index = len(sections) - 1
+        for panel_index, (name, options, _) in enumerate(sections):
+            lines: list[str] = []
+            highlight = -1
+            for line_index, option in enumerate(options):
+                lines.append(option.row_text())
+                if option.is_interactive():
+                    if interactive_cursor == self._selection:
+                        highlight = line_index
+                    rows.append((panel_index, line_index, interactive_cursor))
+                    interactive_cursor += 1
+            if panel_index == last_panel_index:
+                lines.extend(
+                    (
+                        "",
+                        "UP/DOWN MOVE  LEFT/RIGHT CHANGE  ENTER ACTIVATE",
+                        "F1 PERF  F3 CUSTOM  ESC CLOSE",
+                    )
+                )
+            panels.append(
+                DebugOverlayPanel(
+                    title=f"{title_prefix} - {name}",
+                    lines=tuple(lines),
+                    color=color,
+                    highlight=highlight,
+                )
             )
-        ] if options_arg else [
-            DebugOverlayPanel(
-                title=title_prefix,
-                lines=(empty_message, "", "F1 PERF  F3 CUSTOM  ESC CLOSE"),
-                color=color,
-            )
-        ]
-        # Row map for mouse hit-testing: each interactive line after the title.
-        self._last_rows = [
-            (0, index, index) for index in range(len(options_arg))
-        ]
+        self._last_rows = rows
         return panels
 
     def _build_custom_panels(

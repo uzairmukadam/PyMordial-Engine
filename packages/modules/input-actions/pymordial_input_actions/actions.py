@@ -425,7 +425,11 @@ class InputActionsModule(Module):
     @staticmethod
     def _debug_menu_open(app) -> bool:
         debug = getattr(app, "debug_menu", None)
-        return bool(debug is not None and getattr(debug, "is_open", False))
+        if debug is None:
+            return False
+        if hasattr(debug, "blocks_game_input"):
+            return bool(getattr(debug, "blocks_game_input"))
+        return bool(getattr(debug, "is_open", False))
 
     def on_fixed_update(self, app, dt: float) -> None:
         if self._debug_menu_open(app):

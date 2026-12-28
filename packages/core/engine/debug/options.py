@@ -199,6 +199,24 @@ class NumberOption(DebugOption):
         except Exception:
             return None
 
+    def fraction(self) -> float:
+        try:
+            value = float(self._getter())
+        except Exception:
+            value = self.minimum
+        span = max(self.maximum - self.minimum, 1e-9)
+        return max(0.0, min(1.0, (value - self.minimum) / span))
+
+    def slider_text(self, width: int = 12) -> str:
+        width = max(4, int(width))
+        filled = int(round(self.fraction() * width))
+        return f"[{'#' * filled}{'-' * (width - filled)}]"
+
+    def row_text(self) -> str:
+        value = self.display_value()
+        base = f"{self.label}: {value}" if value else self.label
+        return f"{base} {self.slider_text()}"
+
 
 class ActionOption(DebugOption):
     """A button row that invokes a callback when activated."""

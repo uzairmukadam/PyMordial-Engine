@@ -325,6 +325,111 @@ def test_menu_releases_and_restores_mouse_capture():
     assert inp.capture_calls == [False, True]
 
 
+def test_f1_performance_menu_does_not_block_gameplay_input():
+    menu = DebugMenuSystem()
+    inp = _FakeInput()
+    inp.mouse_captured = True
+    app = _FakeApp(inp)
+
+    _press(inp, Key.F1)
+    menu.update(app, 1.0 / 60.0)
+    assert menu.active == MENU_PERF
+    assert menu.is_open is True
+    assert menu.blocks_game_input is False
+    assert inp.mouse_captured is True
+    assert inp.capture_calls == []
+
+    _clear_press(inp)
+    _press(inp, Key.F2)
+    menu.update(app, 1.0 / 60.0)
+    assert menu.active == MENU_GRAPHICS
+    assert menu.blocks_game_input is True
+    assert inp.mouse_captured is False
+
+
+class _FakeDisplaySettings:
+    def __init__(self) -> None:
+        self.fps_limit = 0.0
+        self.vsync_mode = "on"
+        self.scaling = SimpleNamespace(scale=1.0)
+        self.window_mode = SimpleNamespace(kind="windowed")
+
+    @property
+    def effective_vsync_mode(self) -> str:
+        return self.vsync_mode
+
+
+class _FakeGraphics:
+    def __init__(self) -> None:
+        self.display_config = _FakeDisplaySettings()
+        self.display_metrics = SimpleNamespace(window_size=(1280, 720))
+        self.calls: list[tuple] = []
+
+    def supported_resolutions(self):
+        return ((1280, 720), (1920, 1080))
+
+    def set_vsync(self, mode):
+        self.calls.append(("vsync", mode))
+        self.display_config.vsync_mode = str(mode)
+
+    def set_fps_limit(self, fps):
+        self.calls.append(("fps", fps))
+        self.display_config.fps_limit = float(fps)
+
+    def set_render_scale(self, scale):
+        self.calls.append(("scale", scale))
+        self.display_config.scaling = SimpleNamespace(scale=float(scale))
+
+    def set_resolution(self, width, height):
+        self.calls.append(("resolution", width, height))
+        self.display_metrics.window_size = (int(width), int(height))
+
+    def set_window_mode(self, mode):
+        self.calls.append(("window_mode", mode.kind))
+        self.display_config.window_mode = SimpleNamespace(kind=mode.kind)
+
+
+def _find_option(options, label: str):
+    for _section, option in options.flatten():
+        if option.label == label:
+            return option
+    raise AssertionError(f"option {label!r} not found")
+
+
+def test_f2_window_options_change_runtime_settings():
+    menu = DebugMenuSystem()
+    renderer = _make_renderer_settings()
+    graphics = _FakeGraphics()
+    menu.bind_renderer(renderer)
+    menu.bind_graphics(graphics)
+    options = menu.graphics_options
+
+    vsync = _find_option(options, "VSYNC")
+    vsync.activate(1)
+    assert graphics.display_config.effective_vsync_mode == "adaptive"
+
+    fps = _find_option(options, "FPS LIMIT")
+    fps.activate(1)
+    assert graphics.display_config.fps_limit == 5.0
+    assert "[" in fps.row_text() and "]" in fps.row_text()
+
+    scale = _find_option(options, "RENDER SCALE")
+    scale.activate(1)
+    assert graphics.display_config.scaling.scale == pytest.approx(1.05)
+    assert "#" in scale.row_text()
+
+    resolution = _find_option(options, "RESOLUTION")
+    resolution.activate(1)
+    assert graphics.display_metrics.window_size == (1920, 1080)
+
+    window_mode = _find_option(options, "WINDOW MODE")
+    window_mode.activate(1)
+    assert graphics.display_config.window_mode.kind == "borderless"
+
+    labels = {option.label for _section, option in options.flatten()}
+    assert {"VSYNC", "FPS LIMIT", "RESOLUTION", "RENDER SCALE", "WINDOW MODE"} <= labels
+
+
 def test_menu_mouse_hover_and_click():
     menu = DebugMenuSystem()
     fake = _make_renderer_settings()
