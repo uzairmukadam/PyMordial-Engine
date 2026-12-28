@@ -117,7 +117,14 @@ class TransmissionTargets:
             layout.material_format,
             layout.depth_format,
         )
+        # Per-material optical tint: rgb=absorption color, a=absorption distance.
+        self.tint = graphics.create_render_target(
+            self.width,
+            self.height,
+            layout.base_color_format,
+            layout.depth_format,
+        )
 
     def destroy(self) -> None:
-        for target in (self.depth, self.normal, self.material):
+        for target in (self.depth, self.normal, self.material, self.tint):
             self.graphics.destroy_render_target(target)

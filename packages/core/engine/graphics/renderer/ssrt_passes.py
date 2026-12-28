@@ -553,6 +553,8 @@ uniform sampler2D u_TransDepth;
 uniform sampler2D u_TransNormal;
 uniform sampler2D u_TransMaterial;
 uniform int u_HasTransMaterial;
+uniform sampler2D u_TransTint;
+uniform int u_HasTransTint;
 uniform mat4 u_InvProjection;
 uniform mat4 u_InvView;
 uniform mat4 u_ViewProjection;
@@ -615,6 +617,17 @@ void main() {
         thickness = tm.g;
         roughness = tm.b;
     }
+    if (u_HasTransTint == 1) {
+        vec4 tint = texture(u_TransTint, uv);
+        if (tint.a > 0.0) {
+            absorption = tint.rgb;
+            absorption_distance = tint.a;
+        }
+    }
+    float safe_absorption_distance = max(absorption_distance, 0.001);
+    float effective_thickness = thickness > 0.0 ? thickness : 0.4;
+    vec3 glass_attenuation = exp(-absorption * (effective_thickness / safe_absorption_distance));
+    vec3 background_radiance = texture(u_Radiance, uv).rgb;
 
     SSRTRefractionResult refr = ssrt_refraction(
         uv, depth, normal, view_dir, world_pos,
@@ -623,8 +636,52 @@ void main() {
         u_InvScreenSize, u_InvProjection, u_InvView, u_ViewProjection,
         u_Depth, u_Normal, u_HiZMipCount, u_Radiance, u_SurfaceID
     );
-    // Pack: RGB = refraction radiance, A = confidence.
-    out_Refraction = vec4(refr.refracted_radiance, refr.confidence);
+
+    vec3 glass_radiance;
+    float confidence;
+    if (refr.valid) {
+        glass_radiance = refr.refracted_radiance;
+        confidence = refr.confidence;
+    } else {
+        // Fallback when the screen-space refraction ray misses: still show the
+        // tinted medium against what is behind the surface so glass never
+        // becomes completely invisible.
+        glass_radiance = background_radiance * glass_attenuation;
+        confidence = 0.85;
+    }
+
+    // Schlick Fresnel term for the glass/air interface at the entry face.
+    float cos_theta = clamp(dot(view_dir, normal), 0.0, 1.0);
+    float f0 = pow((ior - 1.0) / (ior + 1.0), 2.0);
+    float fresnel = clamp(f0 + (1.0 - f0) * pow(1.0 - cos_theta, 5.0), 0.0, 1.0);
+
+    // Screen-space reflection trace for the Fresnel component.
+    vec3 reflect_radiance = background_radiance * 0.65;
+    vec3 refl_dir = reflect(-view_dir, normal);
+    vec2 refl_uv = ssrt_world_to_uv(world_pos, u_ViewProjection);
+    if (refl_uv.x >= 0.0 && refl_uv.x <= 1.0 && refl_uv.y >= 0.0 && refl_uv.y <= 1.0) {
+        float refl_depth = ssrt_world_depth(world_pos, u_ViewProjection);
+        SSRTHit refl_hit = ssrt_trace(
+            refl_uv, refl_depth, world_pos, refl_dir,
+            u_MaxSteps, u_MaxDistance,
+            u_StartBias, u_HitThickness,
+            u_RefinementSteps, u_HierarchyMipBias, u_JitterStrength,
+            u_InvScreenSize, u_InvProjection, u_InvView, u_ViewProjection,
+            u_Depth, u_Normal, u_HiZMipCount,
+            normal, 0.0, u_SurfaceID
+        );
+        if (refl_hit.valid) {
+            reflect_radiance = texture(u_Radiance, refl_hit.hit_uv).rgb;
+        }
+    }
+    vec3 final_radiance = mix(glass_radiance, reflect_radiance, fresnel);
+    // Subtle grazing-angle rim keeps the glass silhouette readable when no
+    // environment map is available.
+    final_radiance += vec3(0.06, 0.07, 0.08) * fresnel;
+    // RGB = composed transmitted/reflected radiance, A = glass coverage mask.
+    // Occluded transmissive surfaces returned early above with alpha 0 so
+    // composition never draws them in front of geometry that hides them.
+    out_Refraction = vec4(final_radiance, 1.0);
 }
 """
         )
@@ -741,14 +798,24 @@ void main() {
         }
     }
     // Per-material transmission amount gates how much transmitted radiance is
-    // visible through the glass.
-    float trans_scale = 1.0;
+    // visible through the glass. The transmission G-buffer is cleared to 0
+    // where no glass exists, so its alpha is the exact glass coverage mask.
+    float trans_scale = 0.0;
     if (u_HasTransMaterial == 1) {
         trans_scale = clamp(texture(u_TransMaterial, uv).a, 0.0, 1.0);
     }
-    // Energy-conscious split: Fresnel-like weighting by confidence.
+    // Energy-conscious split: Fresnel-like weighting by confidence. The
+    // refraction alpha is a visibility mask (0 when the glass is occluded by
+    // opaque geometry or no refraction is valid).
     float refl_w = clamp(r_conf * refl_scale, 0.0, 1.0);
-    float trans_w = clamp(t_conf * u_ApplyRefraction * trans_scale, 0.0, 1.0);
+    float trans_w = clamp(
+        u_ApplyRefraction * trans_scale * clamp(t_conf, 0.0, 1.0), 0.0, 1.0
+    );
+    // On glass pixels the refraction pass already includes the glass's own
+    // Fresnel reflection; do not also blend the background's SSR reflection.
+    if (trans_w > 0.0) {
+        refl_w = 0.0;
+    }
     float total = refl_w + trans_w;
     if (total > 1.0) {
         refl_w /= total;
@@ -1122,6 +1189,7 @@ void main() {
         trans_depth_tex: TextureHandle | None = None,
         trans_normal_tex: TextureHandle | None = None,
         trans_material_tex: TextureHandle | None = None,
+        trans_tint_tex: TextureHandle | None = None,
     ) -> None:
         """Run the GPU refraction pass."""
         if not self.settings.refraction.enabled:
@@ -1156,6 +1224,11 @@ void main() {
             self.graphics.device.bind_texture(trans_material_tex, unit=22)
         self.graphics.device.set_uniform(prog, "u_TransMaterial", 22 if has_trans_material else 0)
         self.graphics.device.set_uniform(prog, "u_HasTransMaterial", 1 if has_trans_material else 0)
+        has_trans_tint = trans_tint_tex is not None
+        if has_trans_tint:
+            self.graphics.device.bind_texture(trans_tint_tex, unit=23)
+        self.graphics.device.set_uniform(prog, "u_TransTint", 23 if has_trans_tint else 0)
+        self.graphics.device.set_uniform(prog, "u_HasTransTint", 1 if has_trans_tint else 0)
         self.graphics.device.set_uniform(prog, "u_HiZ", self._hiz_units(hiz_mips, base_unit=3))
         self.graphics.device.set_uniform(prog, "u_InvProjection", inv_proj)
         self.graphics.device.set_uniform(prog, "u_InvView", inv_view)

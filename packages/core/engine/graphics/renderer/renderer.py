@@ -566,6 +566,57 @@ uniform vec4 u_SpotPosRadius[16];
 uniform vec4 u_SpotDirInnerCos[16];
 uniform vec4 u_SpotColorIntensity[16];
 uniform vec4 u_SpotOuterCosArr[16];
+uniform int u_PointShadowLightIndex;
+uniform float u_PointShadowBias;
+uniform float u_PointShadowNormalOffset;
+uniform mat4 u_PointShadowMatrix0;
+uniform mat4 u_PointShadowMatrix1;
+uniform mat4 u_PointShadowMatrix2;
+uniform mat4 u_PointShadowMatrix3;
+uniform mat4 u_PointShadowMatrix4;
+uniform mat4 u_PointShadowMatrix5;
+uniform sampler2D u_PointShadow0;
+uniform sampler2D u_PointShadow1;
+uniform sampler2D u_PointShadow2;
+uniform sampler2D u_PointShadow3;
+uniform sampler2D u_PointShadow4;
+uniform sampler2D u_PointShadow5;
+
+float pointShadowFactor(vec3 world_pos, vec3 normal, vec3 light_pos) {
+    vec3 sample_pos = world_pos + normal * u_PointShadowNormalOffset;
+    vec3 d = sample_pos - light_pos;
+    vec3 ad = abs(d);
+    int face;
+    if (ad.x >= ad.y && ad.x >= ad.z) {
+        face = d.x >= 0.0 ? 0 : 1;
+    } else if (ad.y >= ad.z) {
+        face = d.y >= 0.0 ? 2 : 3;
+    } else {
+        face = d.z >= 0.0 ? 4 : 5;
+    }
+    mat4 m;
+    if (face == 0) m = u_PointShadowMatrix0;
+    else if (face == 1) m = u_PointShadowMatrix1;
+    else if (face == 2) m = u_PointShadowMatrix2;
+    else if (face == 3) m = u_PointShadowMatrix3;
+    else if (face == 4) m = u_PointShadowMatrix4;
+    else m = u_PointShadowMatrix5;
+    vec4 clip = m * vec4(sample_pos, 1.0);
+    vec3 ndc = clip.xyz / max(abs(clip.w), 1e-6);
+    vec2 uv = ndc.xy * 0.5 + 0.5;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+        return 1.0;
+    }
+    float receiver = ndc.z * 0.5 + 0.5;
+    float stored;
+    if (face == 0) stored = texture(u_PointShadow0, uv).r;
+    else if (face == 1) stored = texture(u_PointShadow1, uv).r;
+    else if (face == 2) stored = texture(u_PointShadow2, uv).r;
+    else if (face == 3) stored = texture(u_PointShadow3, uv).r;
+    else if (face == 4) stored = texture(u_PointShadow4, uv).r;
+    else stored = texture(u_PointShadow5, uv).r;
+    return (receiver - u_PointShadowBias > stored) ? 0.0 : 1.0;
+}
 
 void main() {
     vec2 uv = v_UV;
@@ -626,7 +677,11 @@ void main() {
             float window = pow(clamp(1.0 - d / radius, 0.0, 1.0), 2.0);
             float atten = window / max(d2, 0.01);
             vec4 ci = u_PointColorIntensity[i];
-            result += pbr(n, v, l, ci.rgb * ci.a * atten, albedo, metallic, roughness);
+            float point_visibility = 1.0;
+            if (i == u_PointShadowLightIndex) {
+                point_visibility = pointShadowFactor(world_pos, n, posr.xyz);
+            }
+            result += pbr(n, v, l, ci.rgb * ci.a * atten, albedo, metallic, roughness) * point_visibility;
         }
     }
 
@@ -1159,6 +1214,9 @@ class FirstPartyRenderer:
         self._programs: dict[object, object] = {}
         self._shadow_targets: list = []
         self._shadow_target = None
+        self._point_shadow_targets: list = []
+        self._point_shadow_matrices: list[np.ndarray] = []
+        self._point_shadow_light_index: int = -1
         self._cascade_matrices: list[np.ndarray] = []
         self._cascade_splits: tuple[float, ...] = ()
         self._cascade_resolutions: tuple[int, ...] = ()
@@ -1347,6 +1405,10 @@ void main(){ out_Material=vec4(u_Metallic, u_Roughness, 1.0, (u_Unlit > 0.5 ? 1.
 uniform float u_Ior; uniform float u_Thickness; uniform float u_Roughness; uniform float u_Transmission;
 layout(location=0) out vec4 out_TransMaterial;
 void main(){ out_TransMaterial=vec4(u_Ior, u_Thickness, u_Roughness, u_Transmission); }""")
+        self._transmission_tint_program=self._compile("renderer_transmission_tint",PBR_VERTEX,"""#version 450 core
+uniform vec3 u_AbsorptionColor; uniform float u_AbsorptionDistance;
+layout(location=0) out vec4 out_Tint;
+void main(){ out_Tint=vec4(u_AbsorptionColor, u_AbsorptionDistance); }""")
         self._surface_emission_program=self._compile("renderer_surface_emission",PBR_VERTEX,"""#version 450 core
 uniform vec3 u_Emissive; layout(location=0) out vec4 out_Emission; void main(){ out_Emission=vec4(u_Emissive,1); }""")
         self._surface_identity_program=self._compile("renderer_surface_identity",PBR_VERTEX,"""#version 450 core
@@ -1494,8 +1556,20 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
             for resolution in resolutions
         ]
         self._shadow_target = self._shadow_targets[0] if self._shadow_targets else None
+        # Point-light cube shadow maps: six 90-degree faces.
+        point_shadow_resolution = 256
+        self._point_shadow_targets = [
+            self.graphics.create_render_target(
+                point_shadow_resolution,
+                point_shadow_resolution,
+                TextureFormat.RGBA8_UNORM,
+                TextureFormat.DEPTH32_FLOAT,
+            )
+            for _ in range(6)
+        ]
         # RGBA8 color (4 bytes) + DEPTH32F (4 bytes) per pixel.
         self._shadow_memory_bytes = sum(int(r) * int(r) * 8 for r in resolutions)
+        self._shadow_memory_bytes += len(self._point_shadow_targets) * point_shadow_resolution * point_shadow_resolution * 8
         self._hdr_target=self.graphics.create_render_target(
             self._render_width,
             self._render_height,
@@ -1585,6 +1659,11 @@ void main() {
         for target in self._shadow_targets:
             self.graphics.destroy_render_target(target)
         self._shadow_targets = []
+        for target in self._point_shadow_targets:
+            self.graphics.destroy_render_target(target)
+        self._point_shadow_targets = []
+        self._point_shadow_matrices = []
+        self._point_shadow_light_index = -1
         self._shadow_target = None
         self._shadow_memory_bytes = 0
         self._cascade_matrices = []
@@ -1849,21 +1928,7 @@ void main() {
             inv_proj, inv_view, vp, surface_id_tex, camera_position,
         )
 
-        # Phase 3: Refraction (only trace when transmissive geometry is visible).
-        has_transmissive = bool(gpu.queue_transmissive.instances)
-        if has_transmissive:
-            trans = getattr(self, "_transmission_targets", None)
-            gpu.render_refraction_pass(
-                depth_tex, normal_tex, hiz_mips, radiance_tex,
-                inv_proj, inv_view, vp, surface_id_tex, camera_position,
-                trans_depth_tex=trans.depth.depth_texture if trans is not None else None,
-                trans_normal_tex=trans.normal.color_texture if trans is not None else None,
-                trans_material_tex=trans.material.color_texture if trans is not None else None,
-            )
-        elif gpu.resources().refraction_radiance is not None:
-            gpu._clear_target(gpu.resources().refraction_radiance, (0.0, 0.0, 0.0, 0.0))
-
-        # Phase 4: Opaque composition -> OpaqueHDR.
+        # Phase 3: Opaque composition -> OpaqueHDR.
         # Direct radiance is the HDR color buffer; indirect/visibility from SSRT.
         gpu.render_opaque_composition(
             radiance_tex,
@@ -1880,6 +1945,29 @@ void main() {
                 else None
             ),
         )
+        opaque_hdr_color = (
+            gpu.resources().opaque_hdr.color_texture
+            if gpu.resources().opaque_hdr is not None
+            else radiance_tex
+        )
+
+        # Phase 4: Refraction (only trace when transmissive geometry is visible).
+        # Traces against the opaque G-buffer but samples the fully composed
+        # opaque scene (direct + GI + environment) so refracted pixels match
+        # the brightness of the unoccluded scene behind the glass.
+        has_transmissive = bool(gpu.queue_transmissive.instances)
+        if has_transmissive:
+            trans = getattr(self, "_transmission_targets", None)
+            gpu.render_refraction_pass(
+                depth_tex, normal_tex, hiz_mips, opaque_hdr_color,
+                inv_proj, inv_view, vp, surface_id_tex, camera_position,
+                trans_depth_tex=trans.depth.depth_texture if trans is not None else None,
+                trans_normal_tex=trans.normal.color_texture if trans is not None else None,
+                trans_material_tex=trans.material.color_texture if trans is not None else None,
+                trans_tint_tex=trans.tint.color_texture if trans is not None else None,
+            )
+        elif gpu.resources().refraction_radiance is not None:
+            gpu._clear_target(gpu.resources().refraction_radiance, (0.0, 0.0, 0.0, 0.0))
 
         # Phase 5: Transparent/transmission composition over OpaqueHDR.
         material_tex = (
@@ -2171,8 +2259,10 @@ void main() {
                     self.graphics.device.draw_indexed(instance.mesh, self._surface_normal_program, count, 1)
             self.graphics.device.end_pass()
             # Per-material transmission attributes (ior, thickness, roughness,
-            # transmission) for the refraction tracer.
-            self.graphics.device.begin_pass(tt.material, clear=True)
+            # transmission) for the refraction tracer. Clear alpha to 0 so the
+            # transmission G-buffer is a strict glass coverage mask.
+            self.graphics.device.begin_pass(tt.material, clear=False)
+            self.graphics.clear((0.0, 0.0, 0.0, 0.0), depth=1.0)
             for instance in transmissive_instances:
                 mat = instance.material
                 self.graphics.device.set_uniform(self._transmission_material_program, "u_Model", instance.transform)
@@ -2184,6 +2274,27 @@ void main() {
                 count = self.graphics.device.mesh_index_count(instance.mesh)
                 if count > 0:
                     self.graphics.device.draw_indexed(instance.mesh, self._transmission_material_program, count, 1)
+            self.graphics.device.end_pass()
+            # Per-material optical tint (absorption color/distance).
+            self.graphics.device.begin_pass(tt.tint, clear=False)
+            self.graphics.clear((0.0, 0.0, 0.0, 0.0), depth=1.0)
+            for instance in transmissive_instances:
+                mat = instance.material
+                self.graphics.device.set_uniform(self._transmission_tint_program, "u_Model", instance.transform)
+                self.graphics.device.set_uniform(self._transmission_tint_program, "u_ViewProjection", vp)
+                self.graphics.device.set_uniform(
+                    self._transmission_tint_program,
+                    "u_AbsorptionColor",
+                    tuple(float(v) for v in mat.absorption_color),
+                )
+                self.graphics.device.set_uniform(
+                    self._transmission_tint_program,
+                    "u_AbsorptionDistance",
+                    float(mat.absorption_distance),
+                )
+                count = self.graphics.device.mesh_index_count(instance.mesh)
+                if count > 0:
+                    self.graphics.device.draw_indexed(instance.mesh, self._transmission_tint_program, count, 1)
             self.graphics.device.end_pass()
 
     def extract_scene(self) -> RenderScene:
@@ -2391,6 +2502,109 @@ void main() {
             if float(depth) <= float(bound):
                 return index
         return None
+
+    @staticmethod
+    def _perspective_matrix(fov_y_deg: float, aspect: float, near: float, far: float) -> np.ndarray:
+        f = 1.0 / math.tan(math.radians(fov_y_deg) * 0.5)
+        nf = 1.0 / (near - far)
+        return np.array(
+            [
+                [f / aspect, 0.0, 0.0, 0.0],
+                [0.0, f, 0.0, 0.0],
+                [0.0, 0.0, (far + near) * nf, 2.0 * far * near * nf],
+                [0.0, 0.0, -1.0, 0.0],
+            ],
+            dtype=np.float32,
+        )
+
+    @staticmethod
+    def _look_at_matrix(eye: np.ndarray, direction, up) -> np.ndarray:
+        forward = np.asarray(direction, dtype=np.float32)
+        forward = forward / max(float(np.linalg.norm(forward)), 1e-6)
+        up_vec = np.asarray(up, dtype=np.float32)
+        right = np.cross(forward, up_vec)
+        right_len = float(np.linalg.norm(right))
+        if right_len < 1e-6:
+            right = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+        else:
+            right = right / right_len
+        up_ortho = np.cross(right, forward)
+        m = np.eye(4, dtype=np.float32)
+        m[0, 0:3] = right
+        m[1, 0:3] = up_ortho
+        m[2, 0:3] = -forward
+        m[0:3, 3] = -np.array(
+            [
+                np.dot(right, eye),
+                np.dot(up_ortho, eye),
+                -np.dot(forward, eye),
+            ],
+            dtype=np.float32,
+        )
+        return m
+
+    def _setup_point_shadows(self, view: RenderView) -> None:
+        """Render a cube depth shadow map for the first shadowed point light."""
+        self._point_shadow_light_index = -1
+        self._point_shadow_matrices = []
+        if not self.settings.shadow.enabled:
+            return
+        if not self._point_shadow_targets or self._shadow_program is None:
+            return
+        points = [light for light in view.lights if light.kind == "point"]
+        shadow_index = -1
+        for index, light in enumerate(points):
+            if getattr(light, "cast_shadow", False):
+                shadow_index = index
+                break
+        if shadow_index < 0:
+            return
+        light = points[shadow_index]
+        position = np.asarray(light.position, dtype=np.float32)
+        far = max(1.0, float(getattr(light, "radius", 10.0)))
+        near = 0.05
+        projection = self._perspective_matrix(90.0, 1.0, near, far)
+        faces = (
+            ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
+            ((-1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
+            ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+            ((0.0, -1.0, 0.0), (0.0, 0.0, 1.0)),
+            ((0.0, 0.0, 1.0), (0.0, 1.0, 0.0)),
+            ((0.0, 0.0, -1.0), (0.0, 1.0, 0.0)),
+        )
+        matrices = [
+            (projection @ self._look_at_matrix(position, direction, up)).astype(np.float32)
+            for direction, up in faces
+        ]
+        self._point_shadow_matrices = matrices
+        self._point_shadow_light_index = shadow_index
+        casters = self.scene.instances or view.visible_instances
+        device = self.graphics.device
+        # Render both faces: an enclosing opaque mesh must occlude a light
+        # placed inside it, and from the light's view those are back faces.
+        set_cull = getattr(device, "set_cull_state", None)
+        if callable(set_cull):
+            set_cull(False)
+        try:
+            for target, matrix in zip(self._point_shadow_targets, matrices):
+                device.begin_pass(target, clear=True)
+                for instance in casters:
+                    if not getattr(instance, "cast_shadow", False):
+                        continue
+                    index_count = device.mesh_index_count(instance.mesh)
+                    if index_count <= 0:
+                        continue
+                    device.set_uniform(self._shadow_program, "u_Model", instance.transform)
+                    device.set_uniform(self._shadow_program, "u_LightViewProjection", matrix)
+                    device.draw_indexed(
+                        mesh=instance.mesh,
+                        program=self._shadow_program,
+                        index_count=index_count,
+                    )
+                device.end_pass()
+        finally:
+            if callable(set_cull):
+                set_cull(True)
 
     def _compute_cascade_matrices(
         self,
@@ -2800,6 +3014,30 @@ void main() {
         device.set_uniform(prog, "u_SpotOuterCosArr", spot_outer_cos)
         device.set_uniform(prog, "u_SpotLightCount", n_spot)
 
+        # Point-light cube shadow map (first shadowed point light).
+        device.set_uniform(prog, "u_PointShadowLightIndex", int(self._point_shadow_light_index))
+        device.set_uniform(prog, "u_PointShadowBias", float(self.settings.shadow.bias))
+        device.set_uniform(
+            prog, "u_PointShadowNormalOffset", float(self.settings.shadow.normal_offset)
+        )
+        identity = np.eye(4, dtype=np.float32)
+        for face_index in range(6):
+            matrix = (
+                self._point_shadow_matrices[face_index]
+                if face_index < len(self._point_shadow_matrices)
+                else identity
+            )
+            device.set_uniform(prog, f"u_PointShadowMatrix{face_index}", matrix)
+            target = (
+                self._point_shadow_targets[face_index]
+                if face_index < len(self._point_shadow_targets)
+                else None
+            )
+            unit = 12 + face_index
+            if target is not None and target.depth_texture is not None:
+                device.bind_texture(target.depth_texture, unit=unit)
+            device.set_uniform(prog, f"u_PointShadow{face_index}", unit)
+
         device.set_depth_state(False, False)
         device.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
         device.set_depth_state(True, True)
@@ -2939,6 +3177,8 @@ void main() {
             )
             self.diagnostics.shadow_memory_bytes = self._shadow_memory_bytes
             self.diagnostics.shadow_draw_calls = draw_count
+
+        self._setup_point_shadows(view)
 
         self.render_surface_data(view,vp)
 

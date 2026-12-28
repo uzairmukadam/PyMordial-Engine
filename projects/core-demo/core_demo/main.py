@@ -20,6 +20,7 @@ from engine.graphics.renderer import (
     RendererMaterial,
     RendererSettings,
     RenderLight,
+    ShadingModel,
 )
 from engine.resources.mesh_format import build_cpu_mesh
 
@@ -397,25 +398,25 @@ def build_demo(*, headless: bool = False, width: int = 960, height: int = 540):
         ),
         "emissive_cyan": RendererMaterial(
             "emissive_cyan",
+            shading_model=ShadingModel.UNLIT,
             base_color=(0.02, 0.05, 0.07, 1.0),
-            roughness=0.4,
             emissive=(0.0, 1.1, 1.8),
         ),
         "emissive_orange": RendererMaterial(
             "emissive_orange",
+            shading_model=ShadingModel.UNLIT,
             base_color=(0.07, 0.03, 0.02, 1.0),
-            roughness=0.4,
             emissive=(1.8, 0.65, 0.12),
         ),
         "glass": RendererMaterial(
             "glass",
-            base_color=(0.72, 0.90, 1.0, 1.0),
-            roughness=0.04,
+            base_color=(0.55, 0.82, 1.0, 1.0),
+            roughness=0.03,
             transmission=1.0,
-            ior=1.45,
-            thickness=0.8,
-            absorption_color=(0.72, 0.9, 1.0),
-            absorption_distance=1.5,
+            ior=1.5,
+            thickness=0.9,
+            absorption_color=(0.10, 0.25, 0.35),
+            absorption_distance=2.0,
         ),
     }
     player_material = RendererMaterial(
@@ -465,6 +466,7 @@ def build_demo(*, headless: bool = False, width: int = 960, height: int = 540):
             color=(0.2, 0.8, 1.0),
             intensity=4.0,
             radius=12.0,
+            cast_shadow=True,
         )
     )
 

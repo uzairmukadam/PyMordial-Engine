@@ -710,7 +710,10 @@ SSRTRefractionResult ssrt_refraction(
         // normal reversed, as in the reference SSRT implementation). This is
         // what produces the lens-like bend through glass slabs and spheres.
         vec3 exit_pos = origin_position + dir1 * thickness;
-        vec3 dir2 = refract(dir1, -n, max(ior, 0.0001));
+        // The exit interface normal must oppose the internal ray (i.e. the
+        // entry normal n, not -n); using -n aligns it with the ray and makes
+        // GLSL refract() collapse to zero (spurious total internal reflection).
+        vec3 dir2 = refract(dir1, n, max(ior, 0.0001));
         if (dot(dir2, dir2) < 1e-6) {
             result.total_internal_reflection = true;
             return result;
