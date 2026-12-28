@@ -154,6 +154,8 @@ class EngineLoop:
         if physics is None or sync is None:
             return
         world = self.app.ecs
+        if not world.has_dirty_transforms():
+            return
         sync.sync_to_physics_fast(
             world.positions_view(),
             world.rotations_view(),

@@ -199,6 +199,9 @@ class World:
         """Mark dense transform slots dirty after direct array mutation."""
         self._transforms.mark_slots_dirty(slots)
 
+    def has_dirty_transforms(self) -> bool:
+        return self._transforms.has_dirty_transforms()
+
     def set_position(self, entity: Entity, position) -> None:
         self._transforms.set_position(entity, position)
 

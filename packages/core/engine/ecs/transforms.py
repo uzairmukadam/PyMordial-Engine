@@ -394,6 +394,9 @@ class TransformStorage:
             return
         self._dirty[indices[(indices >= 0) & (indices < n)]] = True
 
+    def has_dirty_transforms(self) -> bool:
+        return bool(np.any(self._dirty[: len(self._slots)]))
+
     def active_entity_slots(self) -> list[int]:
         """Return entity indices in dense slot order (read-only view)."""
         return self._slots

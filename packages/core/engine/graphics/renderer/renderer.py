@@ -1277,6 +1277,7 @@ class FirstPartyRenderer:
         self._batched_entities: set[object] = set()
         self._batched_instances: list = []
         self._static_batch_snapshots: np.ndarray | None = None
+        self._static_instance_bounds: dict[int, tuple] = {}
         self._dynamic_entities: set[object] = set()
         self._static_batch_dirty = True
         self._programs: dict[object, object] = {}
@@ -1812,6 +1813,7 @@ void main() {
         self._batched_entities.clear()
         self._batched_instances = []
         self._static_batch_snapshots = None
+        self._static_instance_bounds.clear()
         self._dynamic_entities.clear()
         self._static_batch_dirty = True
         for target in self._hiz_targets:
@@ -2445,8 +2447,8 @@ void main() {
 
     def extract_scene(self) -> RenderScene:
         scene = self.scene.extract_from_ecs(self.ecs, self.registrations)
-        self._update_instance_bounds(scene)
         self._refresh_static_batch(scene)
+        self._update_instance_bounds(scene)
         return scene
 
     def _batch_eligible(self, instance) -> bool:
@@ -2481,8 +2483,34 @@ void main() {
             self._dynamic_entities.add(instances[int(index)].entity)
         self._rebuild_static_batch(scene)
 
+    def _compute_instance_bounds(self, instance):
+        local = self._mesh_local_bounds.get(instance.mesh)
+        if local is None:
+            existing = instance.bounds
+            if isinstance(existing, (tuple, list)) and len(existing) == 6:
+                return tuple(float(v) for v in existing)
+            return None
+        (lx0, ly0, lz0), (lx1, ly1, lz1) = local
+        local_center = np.array(
+            ((lx0 + lx1) * 0.5, (ly0 + ly1) * 0.5, (lz0 + lz1) * 0.5),
+            dtype=np.float32,
+        )
+        local_half = np.array(
+            ((lx1 - lx0) * 0.5, (ly1 - ly0) * 0.5, (lz1 - lz0) * 0.5),
+            dtype=np.float32,
+        )
+        transform = np.asarray(instance.transform, dtype=np.float32)
+        rotation = transform[:3, :3]
+        center = rotation @ local_center + transform[:3, 3]
+        half = np.abs(rotation) @ local_half
+        return (
+            float(center[0]), float(center[1]), float(center[2]),
+            float(half[0]), float(half[1]), float(half[2]),
+        )
+
     def _rebuild_static_batch(self, scene: RenderScene) -> None:
         self._static_batch_dirty = False
+        self._static_instance_bounds.clear()
         vertex_blocks = []
         index_blocks = []
         batched: set[object] = set()
@@ -2548,6 +2576,10 @@ void main() {
             batched.add(entity)
             batched_instances.append(instance)
             snapshot_list.append(transform.copy())
+            static_bounds = self._compute_instance_bounds(instance)
+            if static_bounds is not None:
+                instance.bounds = static_bounds
+                self._static_instance_bounds[entity.index] = static_bounds
         device = self.graphics.device
         if self._static_batch_mesh is not None:
             try:
@@ -2584,21 +2616,38 @@ void main() {
             self._bounds_array = np.zeros((0, 6), dtype=np.float32)
             return
         bounds_array = np.full((count, 6), np.nan, dtype=np.float32)
-        # Preserve explicitly provided bounding boxes when no mesh bounds exist.
+        batched = self._batched_entities
+        static_bounds = self._static_instance_bounds
+        compute_indices: list[int] = []
         for index, instance in enumerate(instances):
-            existing = instance.bounds
+            if instance.entity in batched:
+                cached = static_bounds.get(instance.entity.index)
+                if cached is not None:
+                    bounds_array[index] = cached
+                    if instance.bounds != cached:
+                        instance.bounds = cached
+                    continue
+            compute_indices.append(index)
+        if not compute_indices:
+            self._bounds_array = bounds_array
+            return
+        # Preserve explicitly provided bounding boxes when no mesh bounds exist.
+        for index in compute_indices:
+            existing = instances[index].bounds
             if isinstance(existing, (tuple, list)) and len(existing) == 6:
                 try:
                     bounds_array[index] = [float(v) for v in existing]
                 except Exception:
                     pass
         # Gather per-instance local AABBs and transform them in one batch.
-        local_centers = np.zeros((count, 3), dtype=np.float32)
-        local_halves = np.zeros((count, 3), dtype=np.float32)
-        has_local = np.zeros(count, dtype=bool)
+        num_compute = len(compute_indices)
+        local_centers = np.zeros((num_compute, 3), dtype=np.float32)
+        local_halves = np.zeros((num_compute, 3), dtype=np.float32)
+        has_local = np.zeros(num_compute, dtype=bool)
         local_cache: dict[object, tuple[np.ndarray, np.ndarray]] = {}
         mesh_bounds = self._mesh_local_bounds
-        for index, instance in enumerate(instances):
+        for pos, index in enumerate(compute_indices):
+            instance = instances[index]
             cached = local_cache.get(instance.mesh)
             if cached is None:
                 local = mesh_bounds.get(instance.mesh)
@@ -2616,30 +2665,32 @@ void main() {
                     ),
                 )
                 local_cache[instance.mesh] = cached
-            local_centers[index] = cached[0]
-            local_halves[index] = cached[1]
-            has_local[index] = True
+            local_centers[pos] = cached[0]
+            local_halves[pos] = cached[1]
+            has_local[pos] = True
         if has_local.any():
-            transforms = np.empty((count, 4, 4), dtype=np.float32)
-            for index, instance in enumerate(instances):
-                transforms[index] = instance.transform
-            rows = np.flatnonzero(has_local)
-            selected = transforms[rows]
+            transforms = np.empty((num_compute, 4, 4), dtype=np.float32)
+            for pos, index in enumerate(compute_indices):
+                transforms[pos] = instances[index].transform
+            local_rows = np.flatnonzero(has_local)
+            selected = transforms[local_rows]
             rotation = selected[:, :3, :3]
             translation = selected[:, :3, 3]
             # World AABB of a transformed AABB (no 8-corner expansion).
             centers = (
-                np.einsum("nij,nj->ni", rotation, local_centers[rows]) + translation
+                np.einsum("nij,nj->ni", rotation, local_centers[local_rows])
+                + translation
             )
             halves = np.einsum(
-                "nij,nj->ni", np.abs(rotation), local_halves[rows]
+                "nij,nj->ni", np.abs(rotation), local_halves[local_rows]
             )
+            rows = np.asarray(compute_indices, dtype=np.intp)[local_rows]
             bounds_array[rows, :3] = centers
             bounds_array[rows, 3:6] = halves
-        for index, instance in enumerate(instances):
+        for index in compute_indices:
             row = bounds_array[index]
             if np.isfinite(row).all():
-                instance.bounds = (
+                instances[index].bounds = (
                     float(row[0]),
                     float(row[1]),
                     float(row[2]),

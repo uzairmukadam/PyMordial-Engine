@@ -849,12 +849,24 @@ void main() {
         self._initialized = False
 
     # ------------------------------------------------------------------ queue classification
+    _classify_cache: dict[tuple, str] = {}
+
     @staticmethod
     def classify_instance(instance) -> str:
         """Classify a render instance into a queue based on material alpha mode."""
         material = instance.material
         alpha_mode = getattr(material, "alpha_mode", None)
-        transmission = getattr(material, "transmission", 0.0)
+        transmission = float(getattr(material, "transmission", 0.0) or 0.0)
+        key = (alpha_mode, transmission)
+        cached = SSRTGpuPasses._classify_cache.get(key)
+        if cached is not None:
+            return cached
+        queue = SSRTGpuPasses._classify_material(alpha_mode, transmission)
+        SSRTGpuPasses._classify_cache[key] = queue
+        return queue
+
+    @staticmethod
+    def _classify_material(alpha_mode, transmission: float) -> str:
         if alpha_mode is not None:
             from .materials import AlphaMode
             if alpha_mode is AlphaMode.ADDITIVE:
