@@ -1,0 +1,80 @@
+"""Tests for the first-party Atmosphere module."""
+
+import math
+
+from pymordial_atmosphere import AtmosphereModule, AtmosphereSettings
+
+
+class _FakeRenderer:
+    def __init__(self):
+        self.sky_settings = None
+        self.lights = []
+
+    def register_scene_light(self, light):
+        self.lights.append(light)
+
+
+def test_sun_direction_from_elevation_and_azimuth():
+    module = AtmosphereModule(
+        AtmosphereSettings(sun_elevation=90.0, sun_azimuth=0.0)
+    )
+    d = module.sun_direction()
+    assert math.isclose(d[0], 0.0, abs_tol=1e-6)
+    assert math.isclose(d[1], 1.0, abs_tol=1e-6)
+    assert math.isclose(d[2], 0.0, abs_tol=1e-6)
+
+    module.set_sun(elevation=0.0, azimuth=0.0)
+    d = module.sun_direction()
+    assert math.isclose(d[0], 0.0, abs_tol=1e-6)
+    assert math.isclose(d[1], 0.0, abs_tol=1e-6)
+    assert math.isclose(d[2], -1.0, abs_tol=1e-6)
+
+    module.set_sun(azimuth=90.0)
+    d = module.sun_direction()
+    assert math.isclose(d[0], 1.0, abs_tol=1e-6)
+    assert math.isclose(d[2], 0.0, abs_tol=1e-6)
+
+
+def test_bind_renderer_installs_sky_and_directional_sun_light():
+    module = AtmosphereModule(
+        AtmosphereSettings(
+            sun_elevation=30.0,
+            sun_azimuth=45.0,
+            drive_sun_light=True,
+            sun_light_intensity=2.5,
+            sun_light_color=(1.0, 0.9, 0.8),
+        )
+    )
+    renderer = _FakeRenderer()
+    module.bind_renderer(renderer)
+    try:
+        assert renderer.sky_settings is module.sky
+        assert module.sky.enabled is True
+        assert len(renderer.lights) == 1
+        light = renderer.lights[0]
+        assert light.kind == "directional"
+        direction = module.sun_direction()
+        assert light.direction == (-direction[0], -direction[1], -direction[2])
+        assert light.intensity == 2.5
+        assert light.color == (1.0, 0.9, 0.8)
+        assert light.cast_shadow is True
+        assert module.sky.sun_direction == direction
+
+        module.settings.drive_sun_light = False
+        module.sync()
+        assert light.intensity == 0.0
+    finally:
+        # Light reference is owned by the module only; no cleanup needed.
+        pass
+
+
+def test_clouds_animate_over_time():
+    module = AtmosphereModule(
+        AtmosphereSettings(
+            cloud_speed=0.5,
+            cloud_wind_direction=(2.0, -1.0),
+        )
+    )
+    module.on_update(None, 1.0)
+    assert math.isclose(module.sky.cloud_offset[0], 1.0, abs_tol=1e-6)
+    assert math.isclose(module.sky.cloud_offset[1], -0.5, abs_tol=1e-6)

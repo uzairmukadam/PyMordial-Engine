@@ -31,6 +31,7 @@ from pymordial_input_actions import (
     ActionValueType,
     InputActionsModule,
 )
+from pymordial_atmosphere import AtmosphereModule, AtmosphereSettings
 from pymordial_camera import CameraMode, CameraRig, CameraRigModule
 from pymordial_character import CharacterController, CharacterModule, CharacterSettings
 from pymordial_level import Level, LevelManager
@@ -262,6 +263,42 @@ def _ramp_geometry():
     return np.asarray(verts, dtype=np.float32), np.asarray(indices, dtype=np.uint32)
 
 
+def _wedge_geometry(width: float = 1.6, depth: float = 1.6, height: float = 0.8):
+    """Outward-facing wedge; the high edge is at local -Z."""
+    hw = float(width) * 0.5
+    hd = float(depth) * 0.5
+    h = float(height)
+    p0 = (-hw, 0.0, hd)
+    p1 = (hw, 0.0, hd)
+    p2 = (hw, 0.0, -hd)
+    p3 = (-hw, 0.0, -hd)
+    p4 = (-hw, h, -hd)
+    p5 = (hw, h, -hd)
+    tris = [
+        (p0, p1, p5), (p0, p5, p4),   # slope
+        (p2, p3, p4), (p2, p4, p5),   # back (high)
+        (p0, p3, p2), (p0, p2, p1),   # bottom
+        (p0, p4, p3),                 # left
+        (p1, p2, p5),                 # right
+    ]
+    c = np.mean(
+        np.array([p0, p1, p2, p3, p4, p5], dtype=np.float32), axis=0
+    )
+    verts = []
+    indices = []
+    for a, b, d in tris:
+        a = np.asarray(a, dtype=np.float32)
+        b = np.asarray(b, dtype=np.float32)
+        d = np.asarray(d, dtype=np.float32)
+        n = np.cross(b - a, d - a)
+        if float(np.dot(n, (a + b + d) / 3.0 - c)) < 0.0:
+            b, d = d, b
+        base = len(verts)
+        verts.extend((a, b, d))
+        indices.extend((base, base + 1, base + 2))
+    return np.asarray(verts, dtype=np.float32), np.asarray(indices, dtype=np.uint32)
+
+
 def build_demo(*, headless: bool = False, width: int = 960, height: int = 540):
     app = engine.Application(engine.AppConfig(name="core-demo", headless=headless))
 
@@ -276,14 +313,22 @@ def build_demo(*, headless: bool = False, width: int = 960, height: int = 540):
     actions_module = InputActionsModule(actions)
     character_module = CharacterModule()
     camera_module = CameraRigModule()
+    atmosphere = AtmosphereModule(
+        AtmosphereSettings(
+            sun_elevation=38.0,
+            sun_azimuth=35.0,
+            sun_light_intensity=3.0,
+        )
+    )
     level_manager = LevelManager()
     app.add_module_instance(actions_module)
     app.add_module_instance(character_module)
     app.add_module_instance(camera_module)
+    app.add_module_instance(atmosphere)
     app.add_module_instance(level_manager)
 
     level = Level("arena")
-    level.add_spawn_point(engine.SpawnPoint("start", position=(0.0, 1.05, 6.0)))
+    level.add_spawn_point(engine.SpawnPoint("start", position=(0.0, 1.05, 22.0)))
     level_manager.register(level)
     level.activate(app)
 
@@ -318,80 +363,116 @@ def build_demo(*, headless: bool = False, width: int = 960, height: int = 540):
         shape_materials[name] = material_name
         return entity
 
-    # --- Arena geometry -----------------------------------------------------
-    # Polished reflective floor.
-    add_box((0.0, -0.5, 0.0), (14.0, 0.5, 14.0), "ground", "ground")
-    # Perimeter walls.
-    add_box((0.0, 1.5, 14.25), (14.5, 1.5, 0.25), "wall", "wall_n")
-    add_box((0.0, 1.5, -14.25), (14.5, 1.5, 0.25), "wall", "wall_s")
-    add_box((14.25, 1.5, 0.0), (0.25, 1.5, 14.0), "wall", "wall_e")
-    add_box((-14.25, 1.5, 0.0), (0.25, 1.5, 14.0), "wall", "wall_w")
-    # Emissive wall trims.
-    add_box((0.0, 2.85, 13.9), (13.8, 0.06, 0.06), "emissive_cyan", "trim_n")
-    add_box((0.0, 2.85, -13.9), (13.8, 0.06, 0.06), "emissive_cyan", "trim_s")
-    add_box((13.9, 2.85, 0.0), (0.06, 0.06, 13.8), "emissive_orange", "trim_e")
-    add_box((-13.9, 2.85, 0.0), (0.06, 0.06, 13.8), "emissive_orange", "trim_w")
+    # --- Prince of Persia inspired palace courtyard (64 x 64) --------------
+    # Ground is split around a flush central glass pool so both share top y=0.
+    add_box((-18.0, -0.5, 0.0), (14.0, 0.5, 32.0), "sand", "ground_w")
+    add_box((18.0, -0.5, 0.0), (14.0, 0.5, 32.0), "sand", "ground_e")
+    add_box((0.0, -0.5, 22.0), (4.0, 0.5, 10.0), "sand", "ground_s")
+    add_box((0.0, -0.5, -20.0), (4.0, 0.5, 12.0), "sand", "ground_n")
+    add_box((-3.2, -0.5, 4.0), (0.8, 0.5, 12.0), "sand", "ground_cw")
+    add_box((3.2, -0.5, 4.0), (0.8, 0.5, 12.0), "sand", "ground_ce")
+    # Flush central glass pool surface (walkable true refraction).
+    add_box((0.0, -0.25, 4.0), (2.4, 0.25, 12.0), "glass", "glass_pool")
+    add_box((-2.7, 0.12, 4.0), (0.25, 0.12, 12.0), "sand_dark", "pool_rim_w")
+    add_box((2.7, 0.12, 4.0), (0.25, 0.12, 12.0), "sand_dark", "pool_rim_e")
 
-    # Central raised platform with steps and an emissive core.
-    add_box((0.0, 0.4, 0.0), (3.0, 0.4, 3.0), "platform", "platform")
-    add_box((0.0, 0.15, 4.2), (1.2, 0.15, 0.3), "platform", "step_1")
-    add_box((0.0, 0.35, 3.7), (1.2, 0.35, 0.3), "platform", "step_2")
-    add_box((0.0, 0.6, 3.2), (1.2, 0.6, 0.3), "platform", "step_3")
-    add_box((0.0, 1.55, 0.0), (0.6, 0.35, 0.6), "emissive_cyan", "core")
+    # Outer defensive walls.
+    add_box((0.0, 2.0, 32.25), (32.0, 2.0, 0.25), "sand_dark", "wall_s")
+    add_box((32.25, 2.0, 0.0), (0.25, 2.0, 32.0), "sand_dark", "wall_e")
+    add_box((-32.25, 2.0, 0.0), (0.25, 2.0, 32.0), "sand_dark", "wall_w")
+    add_box((0.0, 2.0, -32.25), (32.0, 2.0, 0.25), "sand_dark", "wall_n")
 
-    # Corner pillars with emissive caps.
-    pillar_positions = ((8.5, 8.5), (-8.5, 8.5), (8.5, -8.5), (-8.5, -8.5))
-    for index, (px, pz) in enumerate(pillar_positions):
-        add_box((px, 1.6, pz), (0.6, 1.6, 0.6), "wall", f"pillar_{index}")
-        cap_material = "emissive_cyan" if index % 2 == 0 else "emissive_orange"
-        add_box((px, 3.4, pz), (0.55, 0.12, 0.55), cap_material, f"pillar_cap_{index}")
+    # Corner towers with golden domes.
+    for index, (tx, tz) in enumerate(
+        ((29.0, 29.0), (-29.0, 29.0), (29.0, -29.0), (-29.0, -29.0))
+    ):
+        add_box((tx, 4.5, tz), (2.2, 4.5, 2.2), "sand", f"tower_{index}")
+        add_box((tx, 9.2, tz), (2.5, 0.4, 2.5), "gold", f"tower_cap_{index}")
+        add_sphere((tx, 10.2, tz), 1.7, "gold", f"tower_dome_{index}")
 
-    # Reflective chrome spheres.
-    add_sphere((-5.5, 1.0, -5.5), 1.0, "metal", "chrome_a")
-    add_sphere((5.5, 1.0, -5.5), 1.0, "metal", "chrome_b")
-    add_sphere((0.0, 1.0, -9.0), 1.0, "metal", "chrome_c")
+    # Palace facade at the north end with a central gateway.
+    add_box((-8.5, 5.0, -24.0), (5.5, 5.0, 1.2), "sand", "palace_l")
+    add_box((8.5, 5.0, -24.0), (5.5, 5.0, 1.2), "sand", "palace_r")
+    add_box((0.0, 8.0, -24.0), (3.0, 2.0, 1.2), "sand", "palace_top")
+    add_box((-3.4, 3.0, -23.0), (0.45, 3.0, 0.45), "gold", "gate_pillar_l")
+    add_box((3.4, 3.0, -23.0), (0.45, 3.0, 0.45), "gold", "gate_pillar_r")
+    add_box((0.0, 6.2, -22.8), (3.1, 0.35, 0.35), "gold", "gate_lintel")
+    for index in range(9):
+        add_box(
+            (-12.0 + index * 3.0, 10.4, -24.0),
+            (0.75, 0.4, 0.6),
+            "sand_dark",
+            f"merlon_{index}",
+        )
+    add_sphere((0.0, 11.5, -27.0), 3.4, "gold", "palace_dome")
+    add_box((0.0, 0.45, -28.5), (5.0, 0.45, 2.5), "sand_light", "dais")
+    add_box((0.0, 1.15, -29.8), (1.3, 1.15, 0.45), "gold", "throne")
 
-    # Refractive glass objects.
-    add_sphere((5.8, 1.0, 5.8), 1.0, "glass", "glass_ball")
-    add_box((-5.8, 0.8, 5.8), (0.8, 0.8, 0.8), "glass", "glass_cube")
-    add_capsule((-3.8, 1.1, 5.0), 0.4, 0.7, "glass", "glass_pillar")
+    # Flanking colonnades along the central courtyard.
+    for side, sx in (("l", -9.5), ("r", 9.5)):
+        for index in range(9):
+            z = -18.0 + index * 4.5
+            add_box((sx, 2.4, z), (0.5, 2.4, 0.5), "sand_light", f"col_{side}_{index}")
+            add_box((sx, 5.0, z), (0.72, 0.22, 0.72), "gold", f"col_cap_{side}_{index}")
+        add_box((sx, 5.3, 0.0), (0.45, 0.25, 18.0), "sand_dark", f"col_beam_{side}")
+
+    # Raised side terraces accessed by ramps.
+    for side, sx in (("w", -22.0), ("e", 22.0)):
+        add_box((sx, 1.5, 0.0), (5.0, 1.5, 13.0), "sand_light", f"terrace_{side}")
+        add_box((sx, 3.1, -13.0), (5.2, 0.12, 0.25), "gold", f"terrace_rail_{side}")
+        add_box((sx, 3.5, 8.0), (0.5, 0.5, 0.5), "emissive_orange", f"terrace_lamp_{side}")
+        ramp_verts, ramp_idx = _wedge_geometry(width=4.5, depth=8.0, height=3.0)
+        add_trimesh(ramp_verts, ramp_idx, (sx, 0.0, 17.0), "sand_dark", f"ramp_{side}")
+
+    # Braziers around the pool.
+    for index, (bx, bz) in enumerate(
+        ((-5.5, -4.0), (5.5, -4.0), (-5.5, 12.0), (5.5, 12.0))
+    ):
+        add_box((bx, 0.55, bz), (0.35, 0.55, 0.35), "sand_dark", f"brazier_{index}")
+        add_box((bx, 1.25, bz), (0.4, 0.2, 0.4), "emissive_orange", f"brazier_flame_{index}")
+
+    # Golden urns at the pool ends.
+    for index, (ux, uz) in enumerate(
+        ((-4.0, 17.0), (4.0, 17.0), (-4.0, -9.0), (4.0, -9.0))
+    ):
+        add_capsule((ux, 0.7, uz), 0.35, 0.45, "gold", f"urn_{index}")
+
+    # Glass crystal pedestals flanking the courtyard.
+    add_box((-6.5, 0.5, 5.0), (0.7, 0.5, 0.7), "sand_dark", "crystal_base_w")
+    add_sphere((-6.5, 1.4, 5.0), 0.65, "glass", "crystal_w")
+    add_box((6.5, 0.5, 5.0), (0.7, 0.5, 0.7), "sand_dark", "crystal_base_e")
+    add_sphere((6.5, 1.4, 5.0), 0.65, "glass", "crystal_e")
 
     # Extra shapes / interactive target.
     add_box(
-        (0.0, 4.5, 0.0),
+        (0.0, 3.0, -18.0),
         (0.4, 0.4, 0.4),
         "emissive_orange",
         "target",
         body_type=engine.BodyType.DYNAMIC,
     )
     pyramid_vertices, pyramid_indices = _pyramid_geometry()
-    add_trimesh(pyramid_vertices, pyramid_indices, (8.0, 0.0, 0.0), "trim", "pyramid")
-    ramp_vertices, ramp_indices = _ramp_geometry()
-    add_trimesh(ramp_vertices, ramp_indices, (-8.0, 0.0, 0.0), "platform", "ramp")
-    level.add_convex_hull(
-        app, (0.0, 0.7, -5.5), _octahedron_vertices(0.7), name="convex"
-    )
-    shape_materials["convex"] = "metal"
-    spin_box = add_box(
-        (2.5, 0.6, 8.5), (0.6, 0.6, 0.6), "metal", "spin_box"
-    )
+    add_trimesh(pyramid_vertices, pyramid_indices, (-22.0, 3.0, -8.0), "gold", "pyramid")
+    level.add_convex_hull(app, (22.0, 3.7, 8.0), _octahedron_vertices(0.7), name="convex")
+    shape_materials["convex"] = "emissive_cyan"
+    spin_box = add_box((6.0, 0.8, 17.0), (0.6, 0.6, 0.6), "gold", "spin_box")
 
     # --- Renderer and materials --------------------------------------------
     renderer = FirstPartyRenderer(gfx, app.ecs, RendererSettings())
     renderer.initialize()
     box_mesh = renderer.create_box_mesh()
     materials = {
-        "ground": RendererMaterial(
-            "ground", base_color=(0.09, 0.11, 0.14, 1.0), metallic=0.85, roughness=0.12
+        "sand": RendererMaterial(
+            "sand", base_color=(0.62, 0.50, 0.34, 1.0), metallic=0.0, roughness=0.85
         ),
-        "wall": RendererMaterial(
-            "wall", base_color=(0.16, 0.18, 0.22, 1.0), metallic=0.35, roughness=0.5
+        "sand_light": RendererMaterial(
+            "sand_light", base_color=(0.74, 0.62, 0.43, 1.0), metallic=0.0, roughness=0.8
         ),
-        "platform": RendererMaterial(
-            "platform", base_color=(0.18, 0.21, 0.26, 1.0), metallic=0.7, roughness=0.25
+        "sand_dark": RendererMaterial(
+            "sand_dark", base_color=(0.35, 0.28, 0.20, 1.0), metallic=0.05, roughness=0.75
         ),
-        "trim": RendererMaterial(
-            "trim", base_color=(0.08, 0.09, 0.11, 1.0), metallic=0.95, roughness=0.06
+        "gold": RendererMaterial(
+            "gold", base_color=(0.85, 0.65, 0.25, 1.0), metallic=0.9, roughness=0.18
         ),
         "metal": RendererMaterial(
             "metal", base_color=(0.82, 0.85, 0.90, 1.0), metallic=1.0, roughness=0.04
@@ -425,7 +506,7 @@ def build_demo(*, headless: bool = False, width: int = 960, height: int = 540):
 
     for shape in level.shapes:
         name = str(shape.data.get("name") or "")
-        mat = materials.get(shape_materials.get(name, "platform"), materials["platform"])
+        mat = materials.get(shape_materials.get(name, "sand"), materials["sand"])
         if shape.kind == "box":
             renderer.register_entity(shape.entity, box_mesh, mat)
         elif shape.kind == "trimesh":
@@ -451,21 +532,25 @@ def build_demo(*, headless: bool = False, width: int = 960, height: int = 540):
     )
     renderer.register_entity(player, player_mesh, player_material)
 
-    renderer.register_scene_light(
-        RenderLight(
-            kind="directional",
-            direction=(-0.45, -1.0, -0.35),
-            color=(1.0, 1.0, 1.0),
-            intensity=3.0,
-        )
-    )
+    # Atmosphere drives the procedural sky, clouds and the directional sun.
+    atmosphere.sky.zenith_color = (0.06, 0.16, 0.42)
+    atmosphere.sky.horizon_color = (0.55, 0.70, 0.92)
+    atmosphere.sky.ground_color = (0.025, 0.03, 0.05)
+    atmosphere.sky.cloud_coverage = 0.45
+    atmosphere.sky.cloud_color = (0.95, 0.97, 1.0)
+    atmosphere.sky.cloud_shadow_color = (0.38, 0.46, 0.60)
+    atmosphere.sky.cloud_scale = 1.7
+    atmosphere.sky.sun_color = (1.0, 0.93, 0.80)
+    atmosphere.sky.sun_disc_intensity = 4.0
+    atmosphere.bind_renderer(renderer)
+
     renderer.register_scene_light(
         RenderLight(
             kind="point",
-            position=(0.0, 1.8, 0.0),
-            color=(0.2, 0.8, 1.0),
-            intensity=4.0,
-            radius=12.0,
+            position=(0.0, 4.6, -21.5),
+            color=(1.0, 0.6, 0.28),
+            intensity=5.0,
+            radius=18.0,
             cast_shadow=True,
         )
     )
@@ -493,7 +578,7 @@ def build_demo(*, headless: bool = False, width: int = 960, height: int = 540):
 
     # Opt-in custom debug options (F3 menu) contributed by the demo project.
     demo_debug = {"spin": False, "angle": 0.0}
-    spin_position = (2.5, 0.6, 8.5)
+    spin_position = (6.0, 0.8, 17.0)
     spin_scale = (0.6, 0.6, 0.6)
 
     class _DemoDebugOptions:

@@ -12,6 +12,7 @@ dependencies = [
     "pymordial-module-input-actions",
     "pymordial-module-camera",
     "pymordial-module-character",
+    "pymordial-module-atmosphere",
     "pymordial-module-level",
 ]
 

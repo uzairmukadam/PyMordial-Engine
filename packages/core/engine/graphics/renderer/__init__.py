@@ -35,6 +35,7 @@ from .volumetric_passes import VolumetricPasses
 from .particle_system import GPUParticleSystem, ParticleEmitter, ParticleOutputMode
 from .presentation import PresentationSettings, PresentationPipeline, PresentationMode
 from .debug_views import DebugView, DebugViewSettings, DebugVisualization
+from .sky import SkySettings
 from .triangle_viz import TriangleDebugMode, TriangleDebugSettings, TriangleVisualization
 from .debug_overlay import DebugOverlaySettings, DebugOverlay
 from .ui import UISettings, UIRenderer, UIAnchor, UIRect, UIText
@@ -87,6 +88,7 @@ __all__ = [
     "FroxelGrid",
     "PresentationSettings", "PresentationPipeline", "PresentationMode",
     "DebugView", "DebugViewSettings", "DebugVisualization",
+    "SkySettings",
     "TriangleDebugMode", "TriangleDebugSettings", "TriangleVisualization",
     "DebugOverlaySettings", "DebugOverlay",
     "UISettings", "UIRenderer", "UIAnchor", "UIRect", "UIText",

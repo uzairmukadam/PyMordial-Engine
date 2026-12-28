@@ -21,6 +21,7 @@ Modules are built on top of the `engine` package.
 - [Input Actions](modules/INPUT_ACTIONS.md)
 - [Camera](modules/CAMERA.md)
 - [Character](modules/CHARACTER.md)
+- [Atmosphere](modules/ATMOSPHERE.md)
 - [Level](modules/LEVEL.md)
 
 ## Mental model
