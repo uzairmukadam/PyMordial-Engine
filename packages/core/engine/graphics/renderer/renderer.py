@@ -727,6 +727,51 @@ DEFERRED_LIGHT_FRAGMENT = DEFERRED_LIGHT_FRAGMENT.replace(
     "void main() {", SKY_SHADER + "\nvoid main() {", 1
 )
 
+BATCHED_SURFACE_VERTEX = """#version 450 core
+in vec3 position;
+in vec3 normal;
+in vec2 uv0;
+in vec4 base_color;
+in vec3 emissive;
+in vec4 params;
+uniform mat4 u_ViewProjection;
+out vec3 v_Normal;
+out vec2 v_UV;
+flat out vec4 v_BaseColor;
+flat out vec3 v_Emissive;
+flat out vec4 v_Params;
+void main() {
+    gl_Position = u_ViewProjection * vec4(position, 1.0);
+    v_Normal = normalize(normal);
+    v_UV = uv0;
+    v_BaseColor = base_color;
+    v_Emissive = emissive;
+    v_Params = params;
+}
+"""
+
+BATCHED_SURFACE_FRAGMENT = """#version 450 core
+in vec3 v_Normal;
+in vec2 v_UV;
+flat in vec4 v_BaseColor;
+flat in vec3 v_Emissive;
+flat in vec4 v_Params;
+layout(location=0) out vec4 out_DepthColor;
+layout(location=1) out vec4 out_Normal;
+layout(location=2) out vec4 out_BaseColor;
+layout(location=3) out vec4 out_Material;
+layout(location=4) out vec4 out_Emission;
+layout(location=5) out vec4 out_Identity;
+void main() {
+    out_DepthColor = vec4(0.0);
+    out_Normal = vec4(normalize(v_Normal) * 0.5 + 0.5, 1.0);
+    out_BaseColor = v_BaseColor;
+    out_Material = vec4(v_Params.x, v_Params.y, 1.0, v_Params.z);
+    out_Emission = vec4(v_Emissive, 1.0);
+    out_Identity = vec4(v_Params.w, 0.0, 0.0, 1.0);
+}
+"""
+
 UNLIT_VERTEX = PBR_VERTEX
 UNLIT_FRAGMENT = """
 #version 450 core
@@ -1225,6 +1270,15 @@ class FirstPartyRenderer:
         self._mesh_cache: dict[tuple, object] = {}
         self._mesh_local_bounds: dict[object, tuple] = {}
         self._bounds_array: np.ndarray | None = None
+        self._batched_surface_program = None
+        self._static_batch_mesh = None
+        self._static_batch_index_count = 0
+        self._static_batch_layout = None
+        self._batched_entities: set[object] = set()
+        self._batched_instances: list = []
+        self._static_batch_snapshots: np.ndarray | None = None
+        self._dynamic_entities: set[object] = set()
+        self._static_batch_dirty = True
         self._programs: dict[object, object] = {}
         self._shadow_targets: list = []
         self._shadow_target = None
@@ -1313,9 +1367,15 @@ class FirstPartyRenderer:
             "receive_shadow": receive_shadow,
             "bounds": bounds,
         }
+        self._static_batch_dirty = True
 
     def unregister_entity(self, entity) -> bool:
-        return self.registrations.pop(entity, None) is not None
+        removed = self.registrations.pop(entity, None) is not None
+        if removed:
+            self._batched_entities.discard(entity)
+            self._dynamic_entities.discard(entity)
+            self._static_batch_dirty = True
+        return removed
 
     def register_scene_light(self, light) -> None:
         self.scene.lights.append(light)
@@ -1369,6 +1429,22 @@ class FirstPartyRenderer:
         self._pbr_program=self._compile("renderer_pbr",PBR_VERTEX,PBR_FRAGMENT)
         self._deferred_light_program=self._compile(
             "renderer_deferred_light", DEFERRED_LIGHT_VERTEX, DEFERRED_LIGHT_FRAGMENT
+        )
+        self._batched_surface_program=self._compile(
+            "renderer_batched_surface",
+            BATCHED_SURFACE_VERTEX,
+            BATCHED_SURFACE_FRAGMENT,
+        )
+        self._static_batch_layout = VertexLayout(
+            attributes=(
+                VertexAttribute(name="position", format=VertexFormat.FLOAT3, slot=0, offset=0),
+                VertexAttribute(name="normal", format=VertexFormat.FLOAT3, slot=0, offset=12),
+                VertexAttribute(name="uv0", format=VertexFormat.FLOAT2, slot=0, offset=24),
+                VertexAttribute(name="base_color", format=VertexFormat.FLOAT4, slot=0, offset=32),
+                VertexAttribute(name="emissive", format=VertexFormat.FLOAT3, slot=0, offset=48),
+                VertexAttribute(name="params", format=VertexFormat.FLOAT4, slot=0, offset=60),
+            ),
+            stride=80,
         )
         self._unlit_program=self._compile("renderer_unlit",UNLIT_VERTEX,UNLIT_FRAGMENT)
         self._skinned_program=self._compile("renderer_skinned",SKINNED_VERTEX,PBR_FRAGMENT)
@@ -1726,6 +1802,18 @@ void main() {
         self._overlay_last_time = None
         self._overlay_fps = 0.0
         self._overlay_frame_ms = 0.0
+        if self._static_batch_mesh is not None:
+            try:
+                self.graphics.device.destroy_mesh(self._static_batch_mesh)
+            except Exception:
+                pass
+        self._static_batch_mesh = None
+        self._static_batch_index_count = 0
+        self._batched_entities.clear()
+        self._batched_instances = []
+        self._static_batch_snapshots = None
+        self._dynamic_entities.clear()
+        self._static_batch_dirty = True
         for target in self._hiz_targets:
             self.graphics.destroy_render_target(target)
         self._hiz_targets=[]
@@ -2209,48 +2297,23 @@ void main() {
         else:
             occluder_instances = list(view.visible_instances)
 
-        self.graphics.device.begin_pass(self._surface_targets.depth, clear=True)
-        for instance in occluder_instances:
-            self.graphics.device.set_uniform(self._unlit_program, "u_Model", instance.transform)
-            self.graphics.device.set_uniform(self._unlit_program, "u_ViewProjection", vp)
-            self.graphics.device.set_uniform(self._unlit_program, "u_BaseColor", (1.0, 1.0, 1.0, 1.0))
-            self.graphics.device.set_uniform(self._unlit_program, "u_Emissive", (0.0, 0.0, 0.0))
-            count = self.graphics.device.mesh_index_count(instance.mesh)
-            if count > 0:
-                self.graphics.device.draw_indexed(instance.mesh, self._unlit_program, count, 1)
-        self.graphics.device.end_pass()
-        for target, program, kind in (
-            (self._surface_targets.normal, self._surface_normal_program, "normal"),
-            (self._surface_targets.base_color, self._surface_base_program, "base"),
-            (self._surface_targets.material, self._surface_material_program, "material"),
-            (self._surface_targets.emission, self._surface_emission_program, "emission"),
-            (self._surface_targets.identity, self._surface_identity_program, "identity"),
-        ):
-            self.graphics.device.begin_pass(target, clear=True)
-            for index, instance in enumerate(occluder_instances, 1):
-                self.graphics.device.set_uniform(program, "u_Model", instance.transform)
-                self.graphics.device.set_uniform(program, "u_ViewProjection", vp)
-                if kind == "base":
-                    self.graphics.device.set_uniform(program, "u_BaseColor", instance.material.base_color)
-                elif kind == "material":
-                    self.graphics.device.set_uniform(program, "u_Metallic", instance.material.metallic)
-                    self.graphics.device.set_uniform(program, "u_Roughness", instance.material.roughness)
-                    self.graphics.device.set_uniform(
-                        program, "u_Unlit",
-                        1.0 if instance.material.shading_model is ShadingModel.UNLIT else 0.0,
-                    )
-                    self.graphics.device.set_uniform(
-                        program, "u_ReceiveShadow",
-                        1.0 if getattr(instance, "receive_shadow", True) else 0.0,
-                    )
-                elif kind == "emission":
-                    self.graphics.device.set_uniform(program, "u_Emissive", instance.material.emissive)
-                elif kind == "identity":
-                    self.graphics.device.set_uniform(program, "u_Identity", float(index))
-                count = self.graphics.device.mesh_index_count(instance.mesh)
-                if count > 0:
-                    self.graphics.device.draw_indexed(instance.mesh, program, count, 1)
-            self.graphics.device.end_pass()
+        dynamic_occluders = [
+            inst for inst in occluder_instances
+            if inst.entity not in self._batched_entities
+        ]
+        batched_available = (
+            self._static_batch_mesh is not None
+            and self._static_batch_index_count > 0
+            and self._batched_surface_program is not None
+        )
+        if batched_available:
+            if dynamic_occluders:
+                self._render_opaque_instances(dynamic_occluders, vp)
+                self._render_static_batch(vp, clear=False)
+            else:
+                self._render_static_batch(vp, clear=True)
+        else:
+            self._render_opaque_instances(occluder_instances, vp)
 
         # Transmissive surfaces get their own G-buffer so refraction can read
         # the glass front surface (depth/normal) without polluting the opaque
@@ -2317,10 +2380,201 @@ void main() {
                     self.graphics.device.draw_indexed(instance.mesh, self._transmission_tint_program, count, 1)
             self.graphics.device.end_pass()
 
+    def _render_opaque_instances(self, occluder_instances, vp) -> None:
+        """Legacy per-instance G-buffer path for dynamic/unsupported instances."""
+        self.graphics.device.begin_pass(self._surface_targets.depth, clear=True)
+        for instance in occluder_instances:
+            self.graphics.device.set_uniform(self._unlit_program, "u_Model", instance.transform)
+            self.graphics.device.set_uniform(self._unlit_program, "u_ViewProjection", vp)
+            self.graphics.device.set_uniform(self._unlit_program, "u_BaseColor", (1.0, 1.0, 1.0, 1.0))
+            self.graphics.device.set_uniform(self._unlit_program, "u_Emissive", (0.0, 0.0, 0.0))
+            count = self.graphics.device.mesh_index_count(instance.mesh)
+            if count > 0:
+                self.graphics.device.draw_indexed(instance.mesh, self._unlit_program, count, 1)
+        self.graphics.device.end_pass()
+        for target, program, kind in (
+            (self._surface_targets.normal, self._surface_normal_program, "normal"),
+            (self._surface_targets.base_color, self._surface_base_program, "base"),
+            (self._surface_targets.material, self._surface_material_program, "material"),
+            (self._surface_targets.emission, self._surface_emission_program, "emission"),
+            (self._surface_targets.identity, self._surface_identity_program, "identity"),
+        ):
+            self.graphics.device.begin_pass(target, clear=True)
+            for index, instance in enumerate(occluder_instances, 1):
+                self.graphics.device.set_uniform(program, "u_Model", instance.transform)
+                self.graphics.device.set_uniform(program, "u_ViewProjection", vp)
+                if kind == "base":
+                    self.graphics.device.set_uniform(program, "u_BaseColor", instance.material.base_color)
+                elif kind == "material":
+                    self.graphics.device.set_uniform(program, "u_Metallic", instance.material.metallic)
+                    self.graphics.device.set_uniform(program, "u_Roughness", instance.material.roughness)
+                    self.graphics.device.set_uniform(
+                        program, "u_Unlit",
+                        1.0 if instance.material.shading_model is ShadingModel.UNLIT else 0.0,
+                    )
+                    self.graphics.device.set_uniform(
+                        program, "u_ReceiveShadow",
+                        1.0 if getattr(instance, "receive_shadow", True) else 0.0,
+                    )
+                elif kind == "emission":
+                    self.graphics.device.set_uniform(program, "u_Emissive", instance.material.emissive)
+                elif kind == "identity":
+                    self.graphics.device.set_uniform(program, "u_Identity", float(index))
+                count = self.graphics.device.mesh_index_count(instance.mesh)
+                if count > 0:
+                    self.graphics.device.draw_indexed(instance.mesh, program, count, 1)
+            self.graphics.device.end_pass()
+
+    def _render_static_batch(self, vp, *, clear: bool) -> None:
+        st = self._surface_targets
+        device = self.graphics.device
+        device.begin_pass(
+            st.depth,
+            clear=clear,
+            extra_targets=(st.normal, st.base_color, st.material, st.emission, st.identity),
+        )
+        device.set_uniform(self._batched_surface_program, "u_ViewProjection", vp)
+        device.draw_indexed(
+            self._static_batch_mesh,
+            self._batched_surface_program,
+            index_count=self._static_batch_index_count,
+            instance_count=1,
+        )
+        device.end_pass()
+        self.diagnostics.draw_submissions += 1
+
     def extract_scene(self) -> RenderScene:
         scene = self.scene.extract_from_ecs(self.ecs, self.registrations)
         self._update_instance_bounds(scene)
+        self._refresh_static_batch(scene)
         return scene
+
+    def _batch_eligible(self, instance) -> bool:
+        mat = getattr(instance, "material", None)
+        if mat is None:
+            return False
+        alpha = getattr(mat, "alpha_mode", None)
+        alpha_value = getattr(alpha, "value", alpha)
+        if alpha_value not in (None, "opaque"):
+            return False
+        if float(getattr(mat, "transmission", 0.0) or 0.0) > 0.0:
+            return False
+        if getattr(instance, "skinned", False):
+            return False
+        return True
+
+    def _refresh_static_batch(self, scene: RenderScene) -> None:
+        if self._static_batch_dirty:
+            self._rebuild_static_batch(scene)
+            return
+        instances = self._batched_instances
+        snapshots = self._static_batch_snapshots
+        if not instances or snapshots is None:
+            return
+        current = np.stack(
+            [np.asarray(inst.transform, dtype=np.float32) for inst in instances]
+        )
+        changed = np.any(np.abs(current - snapshots) > 1e-6, axis=(1, 2))
+        if not bool(changed.any()):
+            return
+        for index in np.flatnonzero(changed):
+            self._dynamic_entities.add(instances[int(index)].entity)
+        self._rebuild_static_batch(scene)
+
+    def _rebuild_static_batch(self, scene: RenderScene) -> None:
+        self._static_batch_dirty = False
+        vertex_blocks = []
+        index_blocks = []
+        batched: set[object] = set()
+        batched_instances: list = []
+        snapshot_list: list[np.ndarray] = []
+        vertex_offset = 0
+        identity = 0
+        getter = getattr(self.graphics, "cpu_mesh", None)
+        for instance in scene.instances:
+            entity = instance.entity
+            if entity in self._dynamic_entities:
+                continue
+            if not self._batch_eligible(instance):
+                continue
+            cpu = getter(instance.mesh) if callable(getter) else None
+            if cpu is None:
+                continue
+            verts = getattr(cpu, "vertices", None)
+            names = getattr(getattr(verts, "dtype", None), "names", None)
+            if not names or any(k not in names for k in ("position", "normal", "uv")):
+                continue
+            positions = np.asarray(verts["position"], dtype=np.float32)
+            normals = np.asarray(verts["normal"], dtype=np.float32)
+            uvs = np.asarray(verts["uv"], dtype=np.float32)
+            if len(positions) == 0:
+                continue
+            transform = np.asarray(instance.transform, dtype=np.float32)
+            rotation = transform[:3, :3]
+            translation = transform[:3, 3]
+            world_positions = positions @ rotation.T + translation
+            try:
+                normal_matrix = np.linalg.inv(rotation).T
+            except Exception:
+                normal_matrix = rotation
+            world_normals = normals @ normal_matrix.T
+            lengths = np.linalg.norm(world_normals, axis=1, keepdims=True)
+            lengths[lengths < 1e-8] = 1.0
+            world_normals = world_normals / lengths
+            identity += 1
+            material = instance.material
+            shading = getattr(material, "shading_model", None)
+            unlit = 1.0 if getattr(shading, "value", shading) == "unlit" else 0.0
+            receive = 1.0 if getattr(instance, "receive_shadow", True) else 0.0
+            flags = unlit + (2.0 if receive > 0.5 else 0.0)
+            block = np.zeros((len(world_positions), 20), dtype=np.float32)
+            block[:, 0:3] = world_positions
+            block[:, 3:6] = world_normals
+            block[:, 6:8] = uvs
+            block[:, 8:12] = material.base_color
+            block[:, 12:15] = material.emissive
+            block[:, 15] = float(material.metallic)
+            block[:, 16] = float(material.roughness)
+            block[:, 17] = flags
+            block[:, 18] = float(identity)
+            vertex_blocks.append(block)
+            indices = getattr(cpu, "indices", None)
+            if indices is None:
+                idx = np.arange(len(positions), dtype=np.uint32)
+            else:
+                idx = np.asarray(indices, dtype=np.uint32)
+            index_blocks.append(idx + np.uint32(vertex_offset))
+            vertex_offset += len(positions)
+            batched.add(entity)
+            batched_instances.append(instance)
+            snapshot_list.append(transform.copy())
+        device = self.graphics.device
+        if self._static_batch_mesh is not None:
+            try:
+                device.destroy_mesh(self._static_batch_mesh)
+            except Exception:
+                pass
+            self._static_batch_mesh = None
+        self._static_batch_index_count = 0
+        self._batched_entities = batched
+        self._batched_instances = batched_instances
+        self._static_batch_snapshots = (
+            np.stack(snapshot_list) if snapshot_list else None
+        )
+        if not vertex_blocks or self._static_batch_layout is None:
+            return
+        vertices = np.concatenate(vertex_blocks, axis=0).astype(np.float32)
+        indices = np.concatenate(index_blocks, axis=0).astype(np.uint32)
+        mesh = device.create_mesh(
+            vertex_layout=self._static_batch_layout,
+            vertex_count=len(vertices),
+            index_count=len(indices),
+            topology=PrimitiveTopology.TRIANGLES,
+        )
+        device.update_mesh_vertices(mesh, vertices.tobytes())
+        device.update_mesh_indices(mesh, indices.tobytes())
+        self._static_batch_mesh = mesh
+        self._static_batch_index_count = len(indices)
 
     def _update_instance_bounds(self, scene: RenderScene) -> None:
         """Vectorized world-space AABB computation into a flat bounds array."""
@@ -2338,7 +2592,7 @@ void main() {
                     bounds_array[index] = [float(v) for v in existing]
                 except Exception:
                     pass
-        groups: dict[object, tuple[list[int], np.ndarray]] = {}
+        groups: dict[object, tuple[list[int], np.ndarray, np.ndarray]] = {}
         for index, instance in enumerate(instances):
             local = self._mesh_local_bounds.get(instance.mesh)
             if local is None:
@@ -2346,29 +2600,34 @@ void main() {
             entry = groups.get(instance.mesh)
             if entry is None:
                 (lx0, ly0, lz0), (lx1, ly1, lz1) = local
-                corners = np.array(
-                    [
-                        (sx, sy, sz)
-                        for sx in (lx0, lx1)
-                        for sy in (ly0, ly1)
-                        for sz in (lz0, lz1)
-                    ],
+                local_center = np.array(
+                    (
+                        (lx0 + lx1) * 0.5,
+                        (ly0 + ly1) * 0.5,
+                        (lz0 + lz1) * 0.5,
+                    ),
                     dtype=np.float32,
                 )
-                entry = ([], corners)
+                local_half = np.array(
+                    (
+                        (lx1 - lx0) * 0.5,
+                        (ly1 - ly0) * 0.5,
+                        (lz1 - lz0) * 0.5,
+                    ),
+                    dtype=np.float32,
+                )
+                entry = ([], local_center, local_half)
                 groups[instance.mesh] = entry
             entry[0].append(index)
-        for indices, corners in groups.values():
+        for indices, local_center, local_half in groups.values():
             transforms = np.stack(
                 [np.asarray(instances[i].transform, dtype=np.float32) for i in indices]
             )
             rotation = transforms[:, :3, :3]
             translation = transforms[:, :3, 3]
-            world = np.einsum("nij,cj->nci", rotation, corners) + translation[:, None, :]
-            minimum = world.min(axis=1)
-            maximum = world.max(axis=1)
-            centers = (minimum + maximum) * 0.5
-            halves = (maximum - minimum) * 0.5
+            # World AABB of a transformed AABB (no 8-corner expansion).
+            centers = np.einsum("nij,j->ni", rotation, local_center) + translation
+            halves = np.einsum("nij,j->ni", np.abs(rotation), local_half)
             bounds_array[np.asarray(indices, dtype=np.int64)] = np.concatenate(
                 (centers, halves), axis=1
             )

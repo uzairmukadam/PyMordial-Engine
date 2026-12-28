@@ -50,13 +50,17 @@ class PhysicsSync:
         self._device = device
         # entity index -> (BodyHandle, BodyType) for quick lookup during sync.
         self._entity_bodies: dict[int, tuple[BodyHandle, BodyType]] = {}
+        # Last ECS transform written for ECS-owned (static/kinematic) bodies.
+        self._last_synced: dict[int, tuple] = {}
 
     # ------------------------------------------------------------------ registration
     def register(self, entity: Entity, body: BodyHandle, body_type: BodyType) -> None:
         self._entity_bodies[entity.index] = (body, body_type)
+        self._last_synced.pop(entity.index, None)
 
     def unregister(self, entity: Entity) -> None:
         self._entity_bodies.pop(entity.index, None)
+        self._last_synced.pop(entity.index, None)
 
     def has(self, entity: Entity) -> bool:
         return entity.index in self._entity_bodies
@@ -84,6 +88,7 @@ class PhysicsSync:
         """
         device = self._device
         bodies = self._entity_bodies
+        last_synced = self._last_synced
         body_list = []
         rows: list[int] = []
         for slot, entity_index in enumerate(entity_indices):
@@ -95,6 +100,15 @@ class PhysicsSync:
                 continue
             if body_type is not BodyType.STATIC and body_type is not BodyType.KINEMATIC:
                 continue
+            pos = positions[slot]
+            rot = rotations[slot]
+            key = (
+                float(pos[0]), float(pos[1]), float(pos[2]),
+                float(rot[0]), float(rot[1]), float(rot[2]), float(rot[3]),
+            )
+            if last_synced.get(entity_index) == key:
+                continue
+            last_synced[entity_index] = key
             body_list.append(body)
             rows.append(slot)
         if not body_list:
@@ -205,6 +219,7 @@ class PhysicsSync:
 
     def clear(self) -> None:
         self._entity_bodies.clear()
+        self._last_synced.clear()
 
 
 __all__ = ["PhysicsBody", "PhysicsSync"]

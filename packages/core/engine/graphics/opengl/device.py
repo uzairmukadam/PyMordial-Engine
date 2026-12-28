@@ -883,14 +883,19 @@ class OpenGLBackend(GraphicsDevice):
         if cached is not None:
             return cached
         colors = []
-        for handle in (main_handle, *extra_handles):
+        main_depth = None
+        for index, handle in enumerate((main_handle, *extra_handles)):
             entry = self._render_targets.get(handle.index, handle.generation)
             if entry is None:
                 raise GraphicsDeviceError(
                     f"Invalid or stale render target handle: {handle}"
                 )
             colors.append(entry[1])
-        fbo = self._ctx.framebuffer(color_attachments=colors)
+            if index == 0:
+                main_depth = entry[2]
+        fbo = self._ctx.framebuffer(
+            color_attachments=colors, depth_attachment=main_depth
+        )
         self._mrt_fbos[key] = fbo
         return fbo
 

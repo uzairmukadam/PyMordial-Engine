@@ -115,6 +115,7 @@ class Graphics:
         # Optional Core debug menu attached by Application when enabled.
         self.debug_menu = None
         self._mesh_bounds: dict[object, tuple] = {}
+        self._mesh_cpu: dict[object, object] = {}
 
     # ------------------------------------------------------------------ lifecycle
     @property
@@ -558,14 +559,20 @@ class Graphics:
                 tuple(cpu_mesh.bounds.aabb_min),
                 tuple(cpu_mesh.bounds.aabb_max),
             )
+        self._mesh_cpu[handle] = cpu_mesh
         return handle
 
     def mesh_bounds(self, handle: MeshHandle):
         """Return cached local AABB ``(min_xyz, max_xyz)`` for a mesh, or None."""
         return self._mesh_bounds.get(handle)
 
+    def cpu_mesh(self, handle: MeshHandle):
+        """Return the cached CPU mesh data for a GPU mesh, or None."""
+        return self._mesh_cpu.get(handle)
+
     def destroy_mesh(self, handle: MeshHandle) -> None:
         self._mesh_bounds.pop(handle, None)
+        self._mesh_cpu.pop(handle, None)
         self._device.destroy_mesh(handle)
 
     def create_texture_from_cpu(self, cpu_texture: CpuTexture, usage: TextureUsage = TextureUsage.SAMPLED) -> TextureHandle:
