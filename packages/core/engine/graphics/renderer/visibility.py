@@ -129,3 +129,48 @@ class Visibility:
             else:
                 visible.append(instance)
         return visible
+
+    def visible_instances_fast(
+        self,
+        instances: list[object],
+        bounds_array: np.ndarray | None,
+        view_projection,
+    ) -> list[object]:
+        """Vectorized frustum cull using a flat (N, 6) bounds array.
+
+        Rows must be ``(cx, cy, cz, hx, hy, hz)``; NaN rows are treated as
+        unbounded and always kept (conservative).
+        """
+        self.diagnostics.submitted = len(instances)
+        self.diagnostics.frustum_culled = 0
+        count = len(instances)
+        if count == 0 or bounds_array is None:
+            return list(instances)
+        arr = np.asarray(bounds_array, dtype=np.float32)
+        if arr.shape != (count, 6):
+            return self.visible_instances(instances, view_projection)
+        vp = np.asarray(view_projection, dtype=np.float32).reshape(4, 4)
+        planes = np.stack(
+            [
+                vp[3] + vp[0],
+                vp[3] - vp[0],
+                vp[3] + vp[1],
+                vp[3] - vp[1],
+                vp[3] + vp[2],
+                vp[3] - vp[2],
+            ]
+        )
+        lengths = np.sqrt(np.sum(planes[:, :3] ** 2, axis=1))
+        lengths[lengths < 1e-9] = 1.0
+        planes = planes / lengths[:, None]
+        valid = np.isfinite(arr).all(axis=1)
+        centers = np.where(valid[:, None], arr[:, :3], 0.0)
+        extents = np.where(valid[:, None], arr[:, 3:6], 0.0)
+        d = centers @ planes[:, :3].T + planes[:, 3]
+        r = extents @ np.abs(planes[:, :3]).T
+        visible_mask = np.all(d >= -r, axis=1) | ~valid
+        culled = int(count - int(visible_mask.sum()))
+        self.diagnostics.frustum_culled = culled
+        if culled <= 0:
+            return list(instances)
+        return [inst for inst, keep in zip(instances, visible_mask) if keep]

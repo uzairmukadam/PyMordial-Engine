@@ -21,6 +21,7 @@ from engine.graphics.renderer import (
     RendererSettings,
     RenderLight,
     ShadingModel,
+    ShadowSettings,
 )
 from engine.resources.mesh_format import build_cpu_mesh
 
@@ -498,7 +499,9 @@ def build_demo(*, headless: bool = False, width: int = 960, height: int = 540):
     add_box((6.0, 0.8, 17.0), (0.6, 0.6, 0.6), "gold", "spin_box")
 
     # --- Renderer and materials --------------------------------------------
-    renderer = FirstPartyRenderer(gfx, app.ecs, RendererSettings())
+    renderer = FirstPartyRenderer(
+        gfx, app.ecs, RendererSettings(shadow=ShadowSettings(enabled=False))
+    )
     renderer.initialize()
     box_mesh = renderer.create_box_mesh()
     materials = {

@@ -193,8 +193,10 @@ quarter** demo (`python -m core_demo.city_demo`): a flat cobblestone plane with
 kit prefabs for medieval building parts/buildings (timber houses, tavern,
 guard tower), street decorations (torches, well, market stall, barrels), sign
 boards and medieval road blocks, placed via prefab references/repeats and
-streamed across four chunks. The F3 debug menu shows active maps, loaded and
-loading chunks.
+streamed across four chunks. A larger **small town** demo
+(`python -m core_demo.town_demo`) uses the same medieval kit but expands and
+loads the whole map once (no streaming). The F3 debug menu shows active maps,
+loaded and loading chunks when using the MapModule streamer.
 
 ## Modular kits example
 

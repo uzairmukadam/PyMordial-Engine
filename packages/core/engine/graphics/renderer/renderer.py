@@ -1224,6 +1224,7 @@ class FirstPartyRenderer:
         self.registrations: dict[object, dict] = {}
         self._mesh_cache: dict[tuple, object] = {}
         self._mesh_local_bounds: dict[object, tuple] = {}
+        self._bounds_array: np.ndarray | None = None
         self._programs: dict[object, object] = {}
         self._shadow_targets: list = []
         self._shadow_target = None
@@ -2322,35 +2323,67 @@ void main() {
         return scene
 
     def _update_instance_bounds(self, scene: RenderScene) -> None:
-        """Compute world-space AABBs (cx, cy, cz, hx, hy, hz) for culling."""
-        for instance in scene.instances:
+        """Vectorized world-space AABB computation into a flat bounds array."""
+        instances = scene.instances
+        count = len(instances)
+        if count == 0:
+            self._bounds_array = np.zeros((0, 6), dtype=np.float32)
+            return
+        bounds_array = np.full((count, 6), np.nan, dtype=np.float32)
+        # Preserve explicitly provided bounding boxes when no mesh bounds exist.
+        for index, instance in enumerate(instances):
+            existing = instance.bounds
+            if isinstance(existing, (tuple, list)) and len(existing) == 6:
+                try:
+                    bounds_array[index] = [float(v) for v in existing]
+                except Exception:
+                    pass
+        groups: dict[object, tuple[list[int], np.ndarray]] = {}
+        for index, instance in enumerate(instances):
             local = self._mesh_local_bounds.get(instance.mesh)
             if local is None:
                 continue
-            (lx0, ly0, lz0), (lx1, ly1, lz1) = local
-            corners = np.array(
-                [
-                    (sx, sy, sz)
-                    for sx in (lx0, lx1)
-                    for sy in (ly0, ly1)
-                    for sz in (lz0, lz1)
-                ],
-                dtype=np.float32,
+            entry = groups.get(instance.mesh)
+            if entry is None:
+                (lx0, ly0, lz0), (lx1, ly1, lz1) = local
+                corners = np.array(
+                    [
+                        (sx, sy, sz)
+                        for sx in (lx0, lx1)
+                        for sy in (ly0, ly1)
+                        for sz in (lz0, lz1)
+                    ],
+                    dtype=np.float32,
+                )
+                entry = ([], corners)
+                groups[instance.mesh] = entry
+            entry[0].append(index)
+        for indices, corners in groups.values():
+            transforms = np.stack(
+                [np.asarray(instances[i].transform, dtype=np.float32) for i in indices]
             )
-            transform = np.asarray(instance.transform, dtype=np.float32)
-            world = corners @ transform[:3, :3].T + transform[:3, 3]
-            minimum = world.min(axis=0)
-            maximum = world.max(axis=0)
-            center = (minimum + maximum) * 0.5
-            half = (maximum - minimum) * 0.5
-            instance.bounds = (
-                float(center[0]),
-                float(center[1]),
-                float(center[2]),
-                float(half[0]),
-                float(half[1]),
-                float(half[2]),
+            rotation = transforms[:, :3, :3]
+            translation = transforms[:, :3, 3]
+            world = np.einsum("nij,cj->nci", rotation, corners) + translation[:, None, :]
+            minimum = world.min(axis=1)
+            maximum = world.max(axis=1)
+            centers = (minimum + maximum) * 0.5
+            halves = (maximum - minimum) * 0.5
+            bounds_array[np.asarray(indices, dtype=np.int64)] = np.concatenate(
+                (centers, halves), axis=1
             )
+        for index, instance in enumerate(instances):
+            row = bounds_array[index]
+            if np.isfinite(row).all():
+                instance.bounds = (
+                    float(row[0]),
+                    float(row[1]),
+                    float(row[2]),
+                    float(row[3]),
+                    float(row[4]),
+                    float(row[5]),
+                )
+        self._bounds_array = bounds_array
 
     @staticmethod
     def _frustum_planes(view_projection) -> np.ndarray:
@@ -3220,16 +3253,16 @@ void main() {
             or metrics.generation != self._resize_generation
         ):
             self.resize_targets(dw, dh, generation=metrics.generation)
-        visible_instances = self.visibility.visible_instances(
-            view.visible_instances, view.camera.view_projection_matrix()
+        view_projection = view.camera.view_projection_matrix()
+        submitted = len(view.visible_instances)
+        visible_instances = self.visibility.visible_instances_fast(
+            view.visible_instances, self._bounds_array, view_projection
         )
         view.visible_instances = visible_instances
+        self.diagnostics.submitted_instances = submitted
         self.diagnostics.visible_instances = len(visible_instances)
-        self.diagnostics.submitted_instances = len(view.visible_instances)
         self.diagnostics.hiz_mip_count = self.hiz.mip_count
         self.diagnostics.frustum_culled = self.visibility.diagnostics.frustum_culled
-        self.diagnostics.submitted_instances=len(view.visible_instances)
-        self.diagnostics.visible_instances=len(view.visible_instances)
         batches=self._batch_instances(view)
         self.diagnostics.batches=len(batches)
         self.diagnostics.active_lights=len(view.lights)

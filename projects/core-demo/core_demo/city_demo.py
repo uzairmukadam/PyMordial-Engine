@@ -696,6 +696,7 @@ def build_city_demo(*, headless: bool = False, width: int = 960, height: int = 5
 
     renderer_settings = RendererSettings(
         shadow=ShadowSettings(
+            enabled=False,
             resolution=1024,
             cascade_count=2,
             cascade_splits=(32.0,),
