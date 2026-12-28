@@ -114,6 +114,7 @@ class Graphics:
         self.vfs = self.resources.vfs
         # Optional Core debug menu attached by Application when enabled.
         self.debug_menu = None
+        self._mesh_bounds: dict[object, tuple] = {}
 
     # ------------------------------------------------------------------ lifecycle
     @property
@@ -552,9 +553,19 @@ class Graphics:
         self._device.update_mesh_vertices(handle, cpu_mesh.vertex_bytes)
         if cpu_mesh.is_indexed:
             self._device.update_mesh_indices(handle, cpu_mesh.index_bytes)
+        if cpu_mesh.bounds is not None:
+            self._mesh_bounds[handle] = (
+                tuple(cpu_mesh.bounds.aabb_min),
+                tuple(cpu_mesh.bounds.aabb_max),
+            )
         return handle
 
+    def mesh_bounds(self, handle: MeshHandle):
+        """Return cached local AABB ``(min_xyz, max_xyz)`` for a mesh, or None."""
+        return self._mesh_bounds.get(handle)
+
     def destroy_mesh(self, handle: MeshHandle) -> None:
+        self._mesh_bounds.pop(handle, None)
         self._device.destroy_mesh(handle)
 
     def create_texture_from_cpu(self, cpu_texture: CpuTexture, usage: TextureUsage = TextureUsage.SAMPLED) -> TextureHandle:

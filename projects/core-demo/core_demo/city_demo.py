@@ -21,6 +21,7 @@ from engine.graphics.renderer import (
     RendererSettings,
     RenderLight,
     ShadingModel,
+    ShadowSettings,
 )
 
 from pymordial_atmosphere import AtmosphereModule, AtmosphereSettings
@@ -262,7 +263,20 @@ def build_city_kit() -> MapKit:
     )
     kit.add_prefab(
         "ground_tile",
-        [_box("tile", (0, -0.25, 0), (12.0, 0.25, 12.0), "asphalt")],
+        [
+            engine.SceneNode(
+                name="tile",
+                position=(0, -0.25, 0),
+                components={
+                    "shape": {
+                        "kind": "box",
+                        "half_extents": (12.0, 0.25, 12.0),
+                        "material": "asphalt",
+                        "cast_shadow": False,
+                    }
+                },
+            )
+        ],
     )
     return kit
 
@@ -502,7 +516,17 @@ def build_city_demo(*, headless: bool = False, width: int = 960, height: int = 5
     player = character.spawn(app, position=spawn_position)
     character_module.add_character(character)
 
-    renderer = FirstPartyRenderer(gfx, app.ecs, RendererSettings())
+    renderer_settings = RendererSettings(
+        shadow=ShadowSettings(
+            resolution=1024,
+            cascade_count=2,
+            cascade_splits=(32.0,),
+            cascade_resolutions=(1024, 1024),
+            update_intervals=(1, 1),
+            max_distance=120.0,
+        )
+    )
+    renderer = FirstPartyRenderer(gfx, app.ecs, renderer_settings)
     renderer.initialize()
     materials = city_materials()
     box_mesh, sphere_mesh, capsule_mesh = _make_mesh_factory(gfx, renderer)
@@ -544,7 +568,12 @@ def build_city_demo(*, headless: bool = False, width: int = 960, height: int = 5
             collider,
         )
         material = materials.get(value["material"], materials["concrete"])
-        renderer.register_entity(entity, mesh, material)
+        renderer.register_entity(
+            entity,
+            mesh,
+            material,
+            cast_shadow=bool(value.get("cast_shadow", True)),
+        )
 
     binder = MapComponentRegistry()
     binder.register("shape", bind_shape)
@@ -585,7 +614,7 @@ def build_city_demo(*, headless: bool = False, width: int = 960, height: int = 5
             color=(1.0, 0.8, 0.55),
             intensity=4.0,
             radius=16.0,
-            cast_shadow=True,
+            cast_shadow=False,
         )
     )
 

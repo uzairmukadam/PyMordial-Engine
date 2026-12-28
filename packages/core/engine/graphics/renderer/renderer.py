@@ -1297,6 +1297,12 @@ class FirstPartyRenderer:
         return self.create_box_mesh(PrimitiveTopology.PATCHES)
 
     def register_entity(self, entity, mesh, material: RendererMaterial, *, skinned=False, skin_palette=None, cast_shadow=True, receive_shadow=True, bounds=None) -> None:
+        if mesh not in self._mesh_local_bounds:
+            getter = getattr(self.graphics, "mesh_bounds", None)
+            if callable(getter):
+                local = getter(mesh)
+                if local is not None:
+                    self._mesh_local_bounds[mesh] = local
         self.registrations[entity] = {
             "mesh": mesh,
             "material": material,
@@ -2311,7 +2317,84 @@ void main() {
             self.graphics.device.end_pass()
 
     def extract_scene(self) -> RenderScene:
-        return self.scene.extract_from_ecs(self.ecs, self.registrations)
+        scene = self.scene.extract_from_ecs(self.ecs, self.registrations)
+        self._update_instance_bounds(scene)
+        return scene
+
+    def _update_instance_bounds(self, scene: RenderScene) -> None:
+        """Compute world-space AABBs (cx, cy, cz, hx, hy, hz) for culling."""
+        for instance in scene.instances:
+            local = self._mesh_local_bounds.get(instance.mesh)
+            if local is None:
+                continue
+            (lx0, ly0, lz0), (lx1, ly1, lz1) = local
+            corners = np.array(
+                [
+                    (sx, sy, sz)
+                    for sx in (lx0, lx1)
+                    for sy in (ly0, ly1)
+                    for sz in (lz0, lz1)
+                ],
+                dtype=np.float32,
+            )
+            transform = np.asarray(instance.transform, dtype=np.float32)
+            world = corners @ transform[:3, :3].T + transform[:3, 3]
+            minimum = world.min(axis=0)
+            maximum = world.max(axis=0)
+            center = (minimum + maximum) * 0.5
+            half = (maximum - minimum) * 0.5
+            instance.bounds = (
+                float(center[0]),
+                float(center[1]),
+                float(center[2]),
+                float(half[0]),
+                float(half[1]),
+                float(half[2]),
+            )
+
+    @staticmethod
+    def _frustum_planes(view_projection) -> np.ndarray:
+        vp = np.asarray(view_projection, dtype=np.float32).reshape(4, 4)
+        planes = np.stack(
+            (
+                vp[3] + vp[0],
+                vp[3] - vp[0],
+                vp[3] + vp[1],
+                vp[3] - vp[1],
+                vp[3] + vp[2],
+                vp[3] - vp[2],
+            )
+        )
+        lengths = np.sqrt(np.sum(planes[:, :3] ** 2, axis=1))
+        lengths[lengths < 1e-9] = 1.0
+        return planes / lengths[:, None]
+
+    @staticmethod
+    def _bounds_visible_mask(centers: np.ndarray, halves: np.ndarray, planes: np.ndarray):
+        if len(centers) == 0:
+            return np.zeros((0,), dtype=bool)
+        d = centers @ planes[:, :3].T + planes[:, 3]
+        r = halves @ np.abs(planes[:, :3]).T
+        return np.all(d >= -r, axis=1)
+
+    @classmethod
+    def _bounds_in_frustum(cls, bounds, view_projection) -> bool:
+        """Conservative AABB (center, half-extents) vs. frustum test."""
+        if bounds is None:
+            return True
+        try:
+            center = np.array(
+                [[float(bounds[0]), float(bounds[1]), float(bounds[2])]],
+                dtype=np.float32,
+            )
+            half = np.array(
+                [[float(bounds[3]), float(bounds[4]), float(bounds[5])]],
+                dtype=np.float32,
+            )
+        except Exception:
+            return True
+        planes = cls._frustum_planes(view_projection)
+        return bool(cls._bounds_visible_mask(center, half, planes)[0])
 
     def create_view(self, camera) -> RenderView:
         return self.scene.create_view(camera,(self.graphics.width,self.graphics.height))
@@ -2592,6 +2675,24 @@ void main() {
         self._point_shadow_matrices = matrices
         self._point_shadow_light_index = shadow_index
         casters = self.scene.instances or view.visible_instances
+        point_centers = []
+        point_halves = []
+        point_has_bounds = []
+        for instance in casters:
+            bounds = getattr(instance, "bounds", None)
+            if bounds is not None:
+                try:
+                    point_centers.append((float(bounds[0]), float(bounds[1]), float(bounds[2])))
+                    point_halves.append((float(bounds[3]), float(bounds[4]), float(bounds[5])))
+                    point_has_bounds.append(True)
+                    continue
+                except Exception:
+                    pass
+            point_centers.append((0.0, 0.0, 0.0))
+            point_halves.append((0.0, 0.0, 0.0))
+            point_has_bounds.append(False)
+        point_centers_arr = np.asarray(point_centers, dtype=np.float32)
+        point_halves_arr = np.asarray(point_halves, dtype=np.float32)
         device = self.graphics.device
         # Render both faces: an enclosing opaque mesh must occlude a light
         # placed inside it, and from the light's view those are back faces.
@@ -2601,8 +2702,18 @@ void main() {
         try:
             for target, matrix in zip(self._point_shadow_targets, matrices):
                 device.begin_pass(target, clear=True)
-                for instance in casters:
+                if casters:
+                    mask = self._bounds_visible_mask(
+                        point_centers_arr,
+                        point_halves_arr,
+                        self._frustum_planes(matrix),
+                    )
+                else:
+                    mask = []
+                for instance_index, instance in enumerate(casters):
                     if not getattr(instance, "cast_shadow", False):
+                        continue
+                    if point_has_bounds[instance_index] and not bool(mask[instance_index]):
                         continue
                     index_count = device.mesh_index_count(instance.mesh)
                     if index_count <= 0:
@@ -3197,9 +3308,38 @@ void main() {
                 matrices[0] if matrices else np.eye(4, dtype=np.float32)
             )
             draw_count = 0
+            casters_list = self.shadow_manager.shadow_casters()
+            caster_centers = []
+            caster_halves = []
+            caster_has_bounds = []
+            for caster in casters_list:
+                bounds = getattr(caster, "bounds", None)
+                if bounds is not None:
+                    try:
+                        caster_centers.append((float(bounds[0]), float(bounds[1]), float(bounds[2])))
+                        caster_halves.append((float(bounds[3]), float(bounds[4]), float(bounds[5])))
+                        caster_has_bounds.append(True)
+                        continue
+                    except Exception:
+                        pass
+                caster_centers.append((0.0, 0.0, 0.0))
+                caster_halves.append((0.0, 0.0, 0.0))
+                caster_has_bounds.append(False)
+            caster_centers_arr = np.asarray(caster_centers, dtype=np.float32)
+            caster_halves_arr = np.asarray(caster_halves, dtype=np.float32)
             for target, light_vp in zip(self._shadow_targets, matrices):
                 self.graphics.device.begin_pass(target, clear=True)
-                for caster in self.shadow_manager.shadow_casters():
+                if casters_list:
+                    mask = self._bounds_visible_mask(
+                        caster_centers_arr,
+                        caster_halves_arr,
+                        self._frustum_planes(light_vp),
+                    )
+                else:
+                    mask = []
+                for caster_index, caster in enumerate(casters_list):
+                    if caster_has_bounds[caster_index] and not bool(mask[caster_index]):
+                        continue
                     self.graphics.device.set_uniform(
                         self._shadow_program, "u_Model", caster.transform
                     )
@@ -3674,7 +3814,11 @@ void main() {
             if hasattr(device, "set_depth_state"):
                 device.set_depth_state(depth_enabled, depth_enabled)
             if hasattr(device, "set_cull_state"):
-                device.set_cull_state(False)
+                # Only backface-highlight needs back faces visible; the other
+                # triangle debug modes render front faces like normal geometry.
+                device.set_cull_state(
+                    mode is not TriangleDebugMode.BACKFACE_HIGHLIGHT
+                )
             if hasattr(device, "set_wireframe"):
                 device.set_wireframe(wireframe)
             for instance in view.visible_instances:
