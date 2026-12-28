@@ -1,8 +1,8 @@
-"""Modular-kit city block demo for the Map module.
+"""Medieval village quarter demo for the Map module.
 
-A flat city plane is built from four streamed chunks. All geometry references
-reusable prefabs from a MapKit (building parts/buildings, street decorations,
-sign boards and road blocks) rather than duplicating node data.
+A flat medieval square is built from four streamed chunks. All geometry
+references reusable prefabs from a MapKit (building parts/buildings, street
+decorations, sign boards and road blocks) rather than duplicating node data.
 
 Run interactively:
     python -m core_demo.city_demo
@@ -27,8 +27,6 @@ from engine.graphics.renderer import (
 from pymordial_atmosphere import AtmosphereModule, AtmosphereSettings
 from pymordial_camera import CameraMode, CameraRig, CameraRigModule
 from pymordial_character import CharacterController, CharacterModule, CharacterSettings
-
-from core_demo.main import _capsule_cpu_mesh, _sphere_cpu_mesh
 from pymordial_input_actions import (
     ActionBinding,
     ActionMap,
@@ -46,9 +44,11 @@ from pymordial_map import (
     RadiusPolicy,
 )
 
+from core_demo.main import _capsule_cpu_mesh, _sphere_cpu_mesh
 
-def _box(name, position, half_extents, material):
-    return engine.SceneNode(
+
+def _box(name, position, half_extents, material, *, rotation=None):
+    node = engine.SceneNode(
         name=name,
         position=tuple(float(v) for v in position),
         components={
@@ -59,6 +59,9 @@ def _box(name, position, half_extents, material):
             }
         },
     )
+    if rotation is not None:
+        node.rotation = tuple(float(v) for v in rotation)
+    return node
 
 
 def _sphere(name, position, radius, material):
@@ -90,177 +93,348 @@ def _capsule(name, position, radius, half_height, material):
     )
 
 
-def _building_nodes(
+def _house_nodes(
     *,
     half_x: float,
     half_z: float,
     height: float,
     wall_material: str,
-    roof_material: str = "roof_dark",
-    window_material: str = "window_glass",
+    roof_material: str,
+    timber: bool,
+    chimney: bool = True,
 ) -> list[engine.SceneNode]:
+    """Medieval house: stone foundation, plaster/stone body, timber frame, roof."""
     nodes = [
-        _box("body", (0, height / 2, 0), (half_x, height / 2, half_z), wall_material),
         _box(
-            "roof",
-            (0, height + 0.12, 0),
-            (half_x + 0.18, 0.12, half_z + 0.18),
-            roof_material,
+            "foundation",
+            (0, 0.35, 0),
+            (half_x + 0.06, 0.35, half_z + 0.06),
+            "stone_wall",
         ),
         _box(
+            "body",
+            (0, 0.7 + (height - 0.7) / 2, 0),
+            (half_x, (height - 0.7) / 2, half_z),
+            wall_material,
+        ),
+        _box(
+            "roof",
+            (0, height + 0.18, 0),
+            (half_x + 0.3, 0.18, half_z + 0.3),
+            roof_material,
+        ),
+        _box("ridge", (0, height + 0.42, 0), (half_x + 0.1, 0.08, 0.12), "timber"),
+        _box(
             "door",
-            (0, 0.95, half_z + 0.02),
-            (0.45, 0.95, 0.06),
+            (0, 0.95, half_z + 0.035),
+            (0.45, 0.95, 0.07),
             "door_wood",
         ),
     ]
-    floors = max(1, int(height // 1.8))
+    if timber:
+        front_z = half_z + 0.02
+        for x in (-half_x + 0.12, 0.0, half_x - 0.12):
+            nodes.append(
+                _box(
+                    f"timber_post_{x}",
+                    (x, 0.7 + (height - 0.7) / 2, front_z),
+                    (0.08, (height - 0.7) / 2, 0.05),
+                    "timber",
+                )
+            )
+        for y in (0.75, height * 0.55, height - 0.05):
+            nodes.append(
+                _box(
+                    f"timber_beam_{y}",
+                    (0, y, front_z + 0.01),
+                    (half_x, 0.08, 0.05),
+                    "timber",
+                )
+            )
+    floors = max(1, int(height // 1.7))
     for floor_index in range(floors):
-        y = 1.4 + floor_index * 1.6
-        if y > height - 0.5:
+        y = 1.45 + floor_index * 1.55
+        if y > height - 0.6:
             break
-        for x in (-half_x * 0.5, half_x * 0.5):
+        for x in (-half_x * 0.55, half_x * 0.55):
+            if floor_index == 0 and abs(x) < 0.8:
+                continue
             nodes.append(
                 _box(
                     f"window_{floor_index}_{x}",
-                    (x, y, half_z + 0.03),
-                    (0.36, 0.42, 0.05),
-                    window_material,
+                    (x, y, half_z + 0.04),
+                    (0.32, 0.42, 0.05),
+                    "window_glass",
                 )
             )
+    if chimney:
+        nodes.append(
+            _box(
+                "chimney",
+                (half_x * 0.55, height - 0.1, -half_z * 0.45),
+                (0.22, 0.9, 0.22),
+                "stone_wall",
+            )
+        )
+    return nodes
+
+
+def _watchtower_nodes(half: float, height: float) -> list[engine.SceneNode]:
+    nodes = [
+        _box("body", (0, height / 2, 0), (half, height / 2, half), "stone_wall"),
+        _box("base", (0, 0.35, 0), (half + 0.15, 0.35, half + 0.15), "stone_dark"),
+        _box("top_band", (0, height, 0), (half + 0.18, 0.2, half + 0.18), "stone_dark"),
+        _box("door", (0, 0.95, half + 0.04), (0.45, 0.95, 0.08), "door_wood"),
+    ]
+    for x in (-half + 0.3, 0.0, half - 0.3):
+        for z in (-half + 0.3, half - 0.3):
+            nodes.append(
+                _box(
+                    f"merlon_{x}_{z}",
+                    (x, height + 0.48, z),
+                    (0.28, 0.3, 0.28),
+                    "stone_dark",
+                )
+            )
+    for x in (-half + 0.3, half - 0.3):
+        nodes.append(
+            _box(f"merlon_side_{x}", (x, height + 0.48, 0), (0.28, 0.3, 0.28), "stone_dark")
+        )
+    for y in (height * 0.45, height * 0.75):
+        nodes.append(
+            _box(f"slit_{y}", (0, y, half + 0.04), (0.12, 0.42, 0.05), "window_glass")
+        )
     return nodes
 
 
 def build_city_kit() -> MapKit:
-    """Define reusable city-kit prefabs once."""
-    kit = MapKit("city_kit")
+    """Define the medieval village kit: parts, buildings, decoration, signs, blocks."""
+    kit = MapKit("medieval_kit")
 
     # ---- building parts ----
     kit.add_prefab(
         "building_part_wall",
-        [_box("wall", (0, 1.5, 0), (1.8, 1.5, 0.12), "brick")],
+        [_box("wall", (0, 1.5, 0), (1.8, 1.5, 0.14), "stone_wall")],
+    )
+    kit.add_prefab(
+        "building_part_timber",
+        [
+            _box("plaster", (0, 1.5, 0), (1.8, 1.5, 0.10), "plaster"),
+            _box("beam_l", (-1.7, 1.5, 0.12), (0.12, 1.5, 0.06), "timber"),
+            _box("beam_r", (1.7, 1.5, 0.12), (0.12, 1.5, 0.06), "timber"),
+            _box("beam_bottom", (0, 0.12, 0.12), (1.8, 0.12, 0.06), "timber"),
+            _box("beam_top", (0, 2.88, 0.12), (1.8, 0.12, 0.06), "timber"),
+            _box("brace", (0, 1.5, 0.13), (0.08, 1.4, 0.05), "timber"),
+        ],
     )
     kit.add_prefab(
         "building_part_window",
         [
-            _box("wall_low", (0, 0.5, 0), (1.8, 0.5, 0.12), "brick"),
-            _box("wall_top", (0, 2.5, 0), (1.8, 0.5, 0.12), "brick"),
-            _box("pillar_l", (-1.45, 1.5, 0), (0.35, 0.5, 0.12), "brick"),
-            _box("pillar_r", (1.45, 1.5, 0), (0.35, 0.5, 0.12), "brick"),
-            _box("glass", (0, 1.5, 0.02), (1.1, 0.5, 0.06), "window_glass"),
+            _box("wall_low", (0, 0.45, 0), (1.8, 0.45, 0.14), "stone_wall"),
+            _box("wall_top", (0, 2.55, 0), (1.8, 0.45, 0.14), "stone_wall"),
+            _box("pillar_l", (-1.45, 1.5, 0), (0.35, 0.6, 0.14), "stone_wall"),
+            _box("pillar_r", (1.45, 1.5, 0), (0.35, 0.6, 0.14), "stone_wall"),
+            _box("shutter_l", (-0.62, 1.5, 0.05), (0.5, 0.5, 0.05), "timber"),
+            _box("shutter_r", (0.62, 1.5, 0.05), (0.5, 0.5, 0.05), "timber"),
+            _box("window", (0, 1.5, 0.02), (0.55, 0.5, 0.06), "window_glass"),
         ],
     )
     kit.add_prefab(
         "building_part_door",
         [
-            _box("wall_l", (-1.25, 1.5, 0), (0.55, 1.5, 0.12), "brick"),
-            _box("wall_r", (1.25, 1.5, 0), (0.55, 1.5, 0.12), "brick"),
-            _box("wall_top", (0, 2.55, 0), (0.7, 0.45, 0.12), "brick"),
-            _box("door", (0, 0.95, 0.02), (0.6, 0.95, 0.06), "door_wood"),
+            _box("wall_l", (-1.25, 1.5, 0), (0.55, 1.5, 0.14), "stone_wall"),
+            _box("wall_r", (1.25, 1.5, 0), (0.55, 1.5, 0.14), "stone_wall"),
+            _box("wall_top", (0, 2.55, 0), (0.7, 0.45, 0.14), "stone_wall"),
+            _box("door", (0, 0.95, 0.03), (0.55, 0.95, 0.07), "door_wood"),
+            _box("hinge", (0, 1.6, 0.11), (0.5, 0.08, 0.03), "iron"),
         ],
     )
     kit.add_prefab(
         "building_part_roof",
-        [_box("roof", (0, 0.12, 0), (2.0, 0.12, 2.0), "roof_dark")],
+        [_box("roof", (0, 0.12, 0), (2.05, 0.12, 2.05), "slate_roof")],
     )
 
-    # ---- assembled buildings ----
+    # ---- assembled medieval buildings ----
     kit.add_prefab(
-        "building_small",
-        _building_nodes(half_x=2.0, half_z=2.0, height=3.4, wall_material="brick"),
+        "house_small",
+        _house_nodes(
+            half_x=2.0, half_z=2.0, height=3.2,
+            wall_material="plaster", roof_material="thatch", timber=True,
+        ),
     )
     kit.add_prefab(
-        "building_tall",
-        _building_nodes(half_x=2.0, half_z=2.0, height=6.2, wall_material="concrete"),
+        "house_timber",
+        _house_nodes(
+            half_x=2.0, half_z=2.0, height=4.6,
+            wall_material="plaster", roof_material="slate_roof", timber=True,
+        ),
     )
     kit.add_prefab(
-        "building_shop",
-        _building_nodes(half_x=2.2, half_z=2.0, height=3.2, wall_material="brick_alt"),
+        "house_stone",
+        _house_nodes(
+            half_x=2.1, half_z=2.0, height=4.0,
+            wall_material="stone_wall", roof_material="slate_roof", timber=False,
+        ),
     )
+    kit.add_prefab(
+        "tavern",
+        _house_nodes(
+            half_x=2.3, half_z=2.0, height=4.8,
+            wall_material="plaster", roof_material="thatch", timber=True,
+        ),
+    )
+    kit.add_prefab("guard_tower", _watchtower_nodes(half=2.0, height=7.2))
 
     # ---- street decorations ----
     kit.add_prefab(
-        "lamp_post",
+        "torch_post",
         [
-            _box("base", (0, 0.1, 0), (0.25, 0.1, 0.25), "metal"),
-            _box("pole", (0, 1.9, 0), (0.08, 1.8, 0.08), "metal"),
-            _box("arm", (0.35, 3.65, 0), (0.45, 0.06, 0.06), "metal"),
-            _box("lamp", (0.75, 3.5, 0), (0.24, 0.12, 0.24), "lamp_emissive"),
+            _box("foot", (0, 0.12, 0), (0.22, 0.12, 0.22), "stone_dark"),
+            _box("pole", (0, 1.5, 0), (0.08, 1.45, 0.08), "timber"),
+            _box("bracket", (0.18, 2.85, 0), (0.26, 0.06, 0.06), "iron"),
+            _box("bowl", (0.4, 2.86, 0), (0.22, 0.08, 0.22), "iron"),
+            _box("flame", (0.4, 3.08, 0), (0.15, 0.2, 0.15), "torch_emissive"),
         ],
     )
     kit.add_prefab(
-        "bench",
+        "well",
         [
-            _box("seat", (0, 0.5, 0), (1.0, 0.08, 0.35), "wood"),
-            _box("back", (0, 0.88, -0.3), (1.0, 0.32, 0.08), "wood"),
-            _box("leg_l", (-0.8, 0.25, 0), (0.08, 0.25, 0.28), "metal"),
-            _box("leg_r", (0.8, 0.25, 0), (0.08, 0.25, 0.28), "metal"),
+            _box("ring_w", (-0.62, 0.45, 0), (0.2, 0.45, 0.78), "stone_wall"),
+            _box("ring_e", (0.62, 0.45, 0), (0.2, 0.45, 0.78), "stone_wall"),
+            _box("ring_n", (0, 0.45, -0.62), (0.42, 0.45, 0.2), "stone_wall"),
+            _box("ring_s", (0, 0.45, 0.62), (0.42, 0.45, 0.2), "stone_wall"),
+            _box("water", (0, 0.22, 0), (0.46, 0.06, 0.46), "water_dark"),
+            _box("post_l", (-0.72, 1.35, 0), (0.07, 1.0, 0.07), "timber"),
+            _box("post_r", (0.72, 1.35, 0), (0.07, 1.0, 0.07), "timber"),
+            _box("beam", (0, 2.3, 0), (0.9, 0.07, 0.07), "timber"),
+            _box("roof", (0, 2.55, 0), (0.95, 0.1, 0.7), "thatch"),
         ],
     )
     kit.add_prefab(
-        "planter",
+        "barrel",
         [
-            _box("planter", (0, 0.25, 0), (0.8, 0.25, 0.5), "concrete"),
-            _box("soil", (0, 0.52, 0), (0.7, 0.04, 0.4), "sand_dark"),
-            _box("trunk", (0, 1.05, 0), (0.09, 0.55, 0.09), "tree_trunk"),
-            _sphere("leaves", (0, 1.95, 0), 0.62, "tree_leaf"),
+            _capsule("body", (0, 0.55, 0), 0.3, 0.25, "wood"),
+            _box("hoop_top", (0, 0.72, 0), (0.31, 0.04, 0.31), "iron"),
+            _box("hoop_bottom", (0, 0.36, 0), (0.31, 0.04, 0.31), "iron"),
         ],
     )
     kit.add_prefab(
-        "trash_can",
+        "crate",
         [
-            _box("body", (0, 0.38, 0), (0.2, 0.38, 0.2), "metal"),
-            _box("lid", (0, 0.8, 0), (0.23, 0.05, 0.23), "roof_dark"),
+            _box("body", (0, 0.45, 0), (0.45, 0.45, 0.45), "wood"),
+            _box("brace", (0, 0.45, 0.46), (0.38, 0.07, 0.03), "timber"),
+            _box("brace_v", (0, 0.45, 0.47), (0.07, 0.38, 0.02), "timber"),
+        ],
+    )
+    kit.add_prefab(
+        "market_stall",
+        [
+            _box("table", (0, 0.8, 0), (1.2, 0.14, 0.55), "wood"),
+            _box("post_lf", (-1.1, 0.8, 0.45), (0.06, 0.8, 0.06), "timber"),
+            _box("post_rf", (1.1, 0.8, 0.45), (0.06, 0.8, 0.06), "timber"),
+            _box("post_lb", (-1.1, 0.8, -0.45), (0.06, 0.8, 0.06), "timber"),
+            _box("post_rb", (1.1, 0.8, -0.45), (0.06, 0.8, 0.06), "timber"),
+            _box("canopy", (0, 1.75, 0), (1.3, 0.08, 0.7), "banner_red"),
+            _box("goods", (0, 1.0, 0), (0.8, 0.12, 0.35), "hay"),
+        ],
+    )
+    kit.add_prefab(
+        "banner_pole",
+        [
+            _box("base", (0, 0.15, 0), (0.22, 0.15, 0.22), "stone_dark"),
+            _box("pole", (0, 2.2, 0), (0.06, 2.05, 0.06), "timber"),
+            _box("banner", (0.42, 3.5, 0), (0.42, 0.38, 0.04), "banner_red"),
+            _box("emblem", (0.42, 3.5, 0.05), (0.16, 0.16, 0.02), "gold"),
+        ],
+    )
+    kit.add_prefab(
+        "hay_bale",
+        [
+            _box("hay", (0, 0.4, 0), (0.6, 0.4, 0.4), "hay"),
+            _box("strap", (0, 0.4, 0), (0.06, 0.42, 0.42), "timber"),
+        ],
+    )
+    kit.add_prefab(
+        "wooden_fence",
+        [
+            _box("post_l", (-0.95, 0.55, 0), (0.08, 0.55, 0.08), "timber"),
+            _box("post_r", (0.95, 0.55, 0), (0.08, 0.55, 0.08), "timber"),
+            _box("rail_top", (0, 0.85, 0), (0.95, 0.06, 0.05), "wood"),
+            _box("rail_low", (0, 0.45, 0), (0.95, 0.06, 0.05), "wood"),
         ],
     )
 
     # ---- sign boards ----
     kit.add_prefab(
-        "street_sign",
+        "tavern_sign",
         [
-            _box("pole", (0, 1.4, 0), (0.06, 1.4, 0.06), "metal"),
-            _box("board", (0, 2.65, 0), (0.55, 0.2, 0.05), "sign_green"),
-            _box("arrow", (0.15, 2.65, 0.06), (0.2, 0.06, 0.02), "sign_yellow"),
+            _box("bracket", (0, 3.75, -0.35), (0.06, 0.06, 0.42), "iron"),
+            _box("board", (0, 3.55, 0.05), (0.85, 0.34, 0.07), "sign_wood"),
+            _box("emblem", (0, 3.55, 0.12), (0.2, 0.2, 0.04), "gold"),
+            _box("cup", (0, 3.55, 0.14), (0.08, 0.14, 0.03), "sign_red"),
         ],
     )
     kit.add_prefab(
-        "shop_sign",
+        "merchant_sign",
         [
-            _box("bracket", (0, 3.6, -0.35), (0.08, 0.08, 0.4), "metal"),
-            _box("board", (0, 3.55, 0.05), (1.05, 0.32, 0.08), "sign_red"),
-            _box("stripe", (0, 3.55, 0.13), (0.75, 0.08, 0.02), "sign_yellow"),
+            _box("bracket", (0, 3.4, -0.32), (0.06, 0.06, 0.38), "iron"),
+            _box("board", (0, 3.25, 0.05), (0.78, 0.3, 0.07), "sign_red"),
+            _box("stripe", (0, 3.25, 0.12), (0.58, 0.08, 0.02), "sign_gold"),
+        ],
+    )
+    kit.add_prefab(
+        "road_sign",
+        [
+            _box("post", (0, 1.35, 0), (0.06, 1.35, 0.06), "timber"),
+            _box("board", (0.28, 2.55, 0), (0.58, 0.2, 0.05), "sign_wood"),
+            _box("arrow", (0.85, 2.55, 0), (0.18, 0.12, 0.045), "sign_wood", rotation=(0.0, 0.0, 0.7071, 0.7071)),
+        ],
+    )
+    kit.add_prefab(
+        "quest_board",
+        [
+            _box("post_l", (-0.9, 0.8, 0), (0.07, 0.8, 0.07), "timber"),
+            _box("post_r", (0.9, 0.8, 0), (0.07, 0.8, 0.07), "timber"),
+            _box("board", (0, 1.55, 0), (1.05, 0.65, 0.08), "sign_wood"),
+            _box("notice_a", (-0.45, 1.55, 0.09), (0.22, 0.28, 0.02), "parchment"),
+            _box("notice_b", (0.15, 1.55, 0.09), (0.28, 0.2, 0.02), "parchment"),
+            _box("notice_c", (0.62, 1.55, 0.09), (0.16, 0.24, 0.02), "parchment"),
+            _box("roof", (0, 2.32, 0), (1.15, 0.07, 0.24), "thatch"),
         ],
     )
 
-    # ---- road blocks ----
+    # ---- medieval road blocks ----
     kit.add_prefab(
-        "barricade",
+        "wood_barricade",
         [
-            _box("board", (0, 0.9, 0), (1.1, 0.2, 0.08), "road_orange"),
-            _box("stripe", (0, 0.9, 0.09), (0.7, 0.07, 0.02), "road_white"),
-            _box("leg_l", (-0.85, 0.45, 0), (0.08, 0.45, 0.22), "road_white"),
-            _box("leg_r", (0.85, 0.45, 0), (0.08, 0.45, 0.22), "road_white"),
+            _box("post_l", (-0.85, 0.55, 0), (0.09, 0.55, 0.09), "timber"),
+            _box("post_r", (0.85, 0.55, 0), (0.09, 0.55, 0.09), "timber"),
+            _box("plank_top", (0, 0.95, 0), (1.05, 0.16, 0.07), "wood"),
+            _box("plank_mid", (0, 0.6, 0), (0.95, 0.12, 0.06), "wood"),
+            _box("spike_l", (-0.55, 0.8, 0.09), (0.06, 0.24, 0.04), "iron", rotation=(0.0, 0.0, 0.7071, 0.7071)),
+            _box("spike_r", (0.55, 0.8, 0.09), (0.06, 0.24, 0.04), "iron", rotation=(0.0, 0.0, 0.7071, -0.7071)),
         ],
     )
     kit.add_prefab(
-        "traffic_cone",
+        "spike_barrier",
         [
-            _capsule("cone", (0, 0.43, 0), 0.17, 0.25, "road_orange"),
-            _box("band", (0, 0.46, 0), (0.2, 0.04, 0.2), "road_white"),
-            _box("foot", (0, 0.03, 0), (0.28, 0.03, 0.28), "road_orange"),
+            _box("log", (0, 0.35, 0), (1.15, 0.16, 0.18), "timber"),
+            _box("spike_l", (-0.65, 0.65, 0.0), (0.06, 0.28, 0.06), "iron"),
+            _box("spike_m", (0.0, 0.68, 0.0), (0.06, 0.3, 0.06), "iron"),
+            _box("spike_r", (0.65, 0.65, 0.0), (0.06, 0.28, 0.06), "iron"),
         ],
     )
     kit.add_prefab(
-        "road_block",
+        "stone_barricade",
         [
-            _box("block", (0, 0.45, 0), (1.8, 0.45, 0.45), "concrete"),
-            _box("stripe", (0, 0.75, 0.46), (1.3, 0.12, 0.03), "road_orange"),
+            _box("block", (0, 0.45, 0), (1.5, 0.45, 0.45), "stone_wall"),
+            _box("cap", (0, 0.95, 0), (1.6, 0.12, 0.52), "stone_dark"),
+            _box("notch_l", (-0.9, 1.15, 0), (0.28, 0.16, 0.5), "stone_dark"),
+            _box("notch_r", (0.9, 1.15, 0), (0.28, 0.16, 0.5), "stone_dark"),
         ],
     )
-    kit.add_prefab(
-        "road_stripe",
-        [_box("stripe", (0, 0.012, 0), (0.55, 0.012, 0.12), "road_white")],
-    )
+
+    # ---- flat medieval ground / paths ----
     kit.add_prefab(
         "ground_tile",
         [
@@ -271,18 +445,22 @@ def build_city_kit() -> MapKit:
                     "shape": {
                         "kind": "box",
                         "half_extents": (12.0, 0.25, 12.0),
-                        "material": "asphalt",
+                        "material": "cobblestone",
                         "cast_shadow": False,
                     }
                 },
             )
         ],
     )
+    kit.add_prefab(
+        "cobble_stripe",
+        [_box("stripe", (0, 0.012, 0), (0.55, 0.012, 0.12), "path_stone")],
+    )
     return kit
 
 
 def build_city_definition() -> MapDefinition:
-    """Assemble the city block chunks using kit prefab placements."""
+    """Assemble the medieval quarter chunks using kit prefab placements."""
     kit = build_city_kit()
     chunks_bounds = {
         "nw": (-24.0, -1.0, -24.0, 0.0, 12.0, 0.0),
@@ -318,85 +496,79 @@ def build_city_definition() -> MapDefinition:
             node["repeat"] = repeat
         nodes_by_chunk[chunk_for(position)].append(node)
 
-    # Ground tile per chunk (flat city plane).
     for chunk_id, center in centers.items():
-        place("ground_tile", center, repeat=None)
+        place("ground_tile", center)
 
-    # Buildings on the four blocks.
-    place("building_shop", (-12.0, 0.0, -12.0))
-    place("building_tall", (-19.0, 0.0, -18.0))
-    place("building_small", (-5.0, 0.0, -18.0))
-    place("building_tall", (12.0, 0.0, -12.0))
-    place("building_small", (19.0, 0.0, -18.0))
-    place("building_shop", (5.0, 0.0, -18.0))
-    place("building_shop", (-12.0, 0.0, 12.0))
-    place("building_small", (-19.0, 0.0, 18.0))
-    place("building_tall", (-5.0, 0.0, 18.0))
-    place("building_small", (12.0, 0.0, 12.0))
-    place("building_tall", (19.0, 0.0, 18.0))
-    place("building_shop", (5.0, 0.0, 18.0))
+    # Medieval buildings on the four blocks.
+    place("tavern", (-12.0, 0.0, -12.0))
+    place("guard_tower", (-19.0, 0.0, -18.0))
+    place("house_timber", (-5.0, 0.0, -18.0))
+    place("house_stone", (12.0, 0.0, -12.0))
+    place("house_small", (19.0, 0.0, -18.0))
+    place("house_timber", (5.0, 0.0, -18.0))
+    place("house_timber", (-12.0, 0.0, 12.0))
+    place("house_small", (-19.0, 0.0, 18.0))
+    place("house_stone", (-5.0, 0.0, 18.0))
+    place("house_small", (12.0, 0.0, 12.0))
+    place("guard_tower", (19.0, 0.0, 18.0))
+    place("tavern", (5.0, 0.0, 18.0))
 
-    # Shop sign boards mounted on shop fronts.
-    place("shop_sign", (-12.0, 0.0, -9.85))
-    place("shop_sign", (5.0, 0.0, -15.85))
-    place("shop_sign", (-12.0, 0.0, 9.85), rotation=(0.0, 1.0, 0.0, 0.0))
-    place("shop_sign", (5.0, 0.0, 15.85), rotation=(0.0, 1.0, 0.0, 0.0))
+    # Hanging signs on the tavern/shop fronts.
+    place("tavern_sign", (-12.0, 0.0, -9.85))
+    place("tavern_sign", (5.0, 0.0, 15.85), rotation=(0.0, 1.0, 0.0, 0.0))
+    place("merchant_sign", (5.0, 0.0, -15.85))
+    place("merchant_sign", (-12.0, 0.0, 9.85), rotation=(0.0, 1.0, 0.0, 0.0))
 
-    # Street lamps along the central east-west road.
+    # Torch posts along the central lane.
     for x in (-18.0, -9.0, 0.0, 9.0, 18.0):
-        place("lamp_post", (x, 0.0, -4.2))
-        place("lamp_post", (x, 0.0, 4.2), rotation=(0.0, 1.0, 0.0, 0.0))
+        place("torch_post", (x, 0.0, -4.2))
+        place("torch_post", (x, 0.0, 4.2), rotation=(0.0, 1.0, 0.0, 0.0))
 
-    # Road center line stripes (using repeat, kept inside one chunk each).
+    # Cobble path markers.
     place(
-        "road_stripe",
+        "cobble_stripe",
         (-20.0, 0.0, 0.0),
         repeat={"count": 4, "step": [4.0, 0.0, 0.0]},
     )
     place(
-        "road_stripe",
+        "cobble_stripe",
         (4.0, 0.0, 0.0),
         repeat={"count": 5, "step": [4.0, 0.0, 0.0]},
     )
 
-    # Street decorations near sidewalk corners / building fronts.
-    for position in (
-        (-15.5, 0.0, -7.0),
-        (-8.0, 0.0, -7.0),
-        (8.0, 0.0, -7.0),
-        (15.5, 0.0, -7.0),
-        (-15.5, 0.0, 7.0),
-        (-8.0, 0.0, 7.0),
-        (8.0, 0.0, 7.0),
-        (15.5, 0.0, 7.0),
-    ):
-        place("planter", position)
-    for position in (
-        (-14.0, 0.0, -8.0),
-        (14.0, 0.0, -8.0),
-        (-14.0, 0.0, 8.0),
-        (14.0, 0.0, 8.0),
-    ):
-        place("bench", position)
-    place("trash_can", (-9.0, 0.0, -8.0))
-    place("trash_can", (9.0, 0.0, 8.0))
+    # Town square centrepiece: well.
+    place("well", (0.0, 0.0, 0.0))
 
-    # Street signs at the central intersection corners.
+    # Market stalls, barrels, crates, hay and banners.
+    place("market_stall", (-7.0, 0.0, 7.5))
+    place("market_stall", (7.0, 0.0, 7.5), rotation=(0.0, 1.0, 0.0, 0.0))
+    place("market_stall", (-7.0, 0.0, -7.5), rotation=(0.0, 1.0, 0.0, 0.0))
+    for pos in ((9.0, 0.0, 8.5), (9.8, 0.0, 8.5), (10.5, 0.0, 8.2)):
+        place("barrel", pos)
+    for pos in ((-9.0, 0.0, -8.5), (-8.2, 0.0, -8.9), (8.6, 0.0, -8.5)):
+        place("crate", pos)
+    place("hay_bale", (13.5, 0.0, -8.5))
+    place("hay_bale", (14.5, 0.0, -8.2))
+    for pos in ((-14.0, 0.0, -8.0), (14.0, 0.0, -8.0), (-14.0, 0.0, 8.0), (14.0, 0.0, 8.0)):
+        place("banner_pole", pos)
+
+    # Sign posts and notice board.
     for position in ((-3.2, 0.0, -3.2), (3.2, 0.0, -3.2), (-3.2, 0.0, 3.2), (3.2, 0.0, 3.2)):
-        place("street_sign", position)
+        place("road_sign", position)
+    place("quest_board", (-5.5, 0.0, -5.5))
 
-    # Road blocks and traffic cones.
-    place("barricade", (-22.0, 0.0, -2.2))
-    place("barricade", (22.0, 0.0, 2.2), rotation=(0.0, 1.0, 0.0, 0.0))
-    place("road_block", (-10.0, 0.0, 2.6))
-    place("road_block", (10.0, 0.0, -2.6))
-    for position in (
-        (2.2, 0.0, 2.6),
-        (-2.2, 0.0, -2.6),
-        (7.0, 0.0, 2.2),
-        (-7.0, 0.0, -2.2),
-    ):
-        place("traffic_cone", position)
+    # Wooden fences around small plots.
+    place("wooden_fence", (-15.5, 0.0, -7.0))
+    place("wooden_fence", (15.5, 0.0, 7.0))
+    place("wooden_fence", (-8.0, 0.0, 15.0))
+
+    # Medieval road blocks.
+    place("wood_barricade", (-22.0, 0.0, -2.2))
+    place("wood_barricade", (22.0, 0.0, 2.2), rotation=(0.0, 1.0, 0.0, 0.0))
+    place("stone_barricade", (-10.0, 0.0, 2.6))
+    place("stone_barricade", (10.0, 0.0, -2.6))
+    for position in ((2.2, 0.0, 2.6), (-2.2, 0.0, -2.6)):
+        place("spike_barrier", position)
 
     chunks = {
         chunk_id: ChunkDefinition(
@@ -406,7 +578,7 @@ def build_city_definition() -> MapDefinition:
         )
         for chunk_id, bounds in chunks_bounds.items()
     }
-    return MapDefinition(map_id="city_block", chunks=chunks, kit=kit)
+    return MapDefinition(map_id="medieval_quarter", chunks=chunks, kit=kit)
 
 
 # --------------------------------------------------------------------------- #
@@ -416,31 +588,37 @@ def build_city_definition() -> MapDefinition:
 
 def city_materials() -> dict[str, RendererMaterial]:
     return {
-        "asphalt": RendererMaterial("asphalt", base_color=(0.07, 0.075, 0.085, 1.0), roughness=0.92),
-        "concrete": RendererMaterial("concrete", base_color=(0.55, 0.55, 0.53, 1.0), roughness=0.85),
-        "brick": RendererMaterial("brick", base_color=(0.55, 0.25, 0.18, 1.0), roughness=0.82),
-        "brick_alt": RendererMaterial("brick_alt", base_color=(0.62, 0.42, 0.28, 1.0), roughness=0.8),
-        "roof_dark": RendererMaterial("roof_dark", base_color=(0.16, 0.16, 0.18, 1.0), roughness=0.7),
-        "wood": RendererMaterial("wood", base_color=(0.35, 0.22, 0.12, 1.0), roughness=0.82),
-        "door_wood": RendererMaterial("door_wood", base_color=(0.28, 0.16, 0.08, 1.0), roughness=0.78),
+        "cobblestone": RendererMaterial("cobblestone", base_color=(0.28, 0.27, 0.25, 1.0), roughness=0.95),
+        "path_stone": RendererMaterial("path_stone", base_color=(0.40, 0.38, 0.34, 1.0), roughness=0.9),
+        "stone_wall": RendererMaterial("stone_wall", base_color=(0.48, 0.47, 0.44, 1.0), roughness=0.9),
+        "stone_dark": RendererMaterial("stone_dark", base_color=(0.30, 0.29, 0.27, 1.0), roughness=0.88),
+        "plaster": RendererMaterial("plaster", base_color=(0.72, 0.68, 0.58, 1.0), roughness=0.9),
+        "timber": RendererMaterial("timber", base_color=(0.22, 0.13, 0.07, 1.0), roughness=0.85),
+        "thatch": RendererMaterial("thatch", base_color=(0.55, 0.43, 0.20, 1.0), roughness=0.95),
+        "slate_roof": RendererMaterial("slate_roof", base_color=(0.17, 0.20, 0.24, 1.0), roughness=0.72),
+        "wood": RendererMaterial("wood", base_color=(0.35, 0.22, 0.12, 1.0), roughness=0.85),
+        "door_wood": RendererMaterial("door_wood", base_color=(0.24, 0.13, 0.06, 1.0), roughness=0.82),
+        "iron": RendererMaterial("iron", base_color=(0.35, 0.36, 0.38, 1.0), metallic=0.8, roughness=0.4),
+        "gold": RendererMaterial("gold", base_color=(0.82, 0.64, 0.24, 1.0), metallic=0.9, roughness=0.2),
         "window_glass": RendererMaterial(
-            "window_glass", base_color=(0.10, 0.22, 0.32, 1.0), metallic=0.45, roughness=0.12
+            "window_glass",
+            base_color=(0.16, 0.13, 0.08, 1.0),
+            roughness=0.45,
+            emissive=(0.65, 0.32, 0.08),
         ),
-        "metal": RendererMaterial("metal", base_color=(0.58, 0.60, 0.64, 1.0), metallic=0.9, roughness=0.25),
-        "sand_dark": RendererMaterial("sand_dark", base_color=(0.28, 0.22, 0.16, 1.0), roughness=0.8),
-        "tree_trunk": RendererMaterial("tree_trunk", base_color=(0.22, 0.14, 0.08, 1.0), roughness=0.85),
-        "tree_leaf": RendererMaterial("tree_leaf", base_color=(0.18, 0.42, 0.18, 1.0), roughness=0.9),
-        "lamp_emissive": RendererMaterial(
-            "lamp_emissive",
+        "torch_emissive": RendererMaterial(
+            "torch_emissive",
             shading_model=ShadingModel.UNLIT,
-            base_color=(0.05, 0.04, 0.02, 1.0),
-            emissive=(1.6, 1.2, 0.5),
+            base_color=(0.06, 0.03, 0.01, 1.0),
+            emissive=(1.8, 0.7, 0.15),
         ),
-        "sign_green": RendererMaterial("sign_green", base_color=(0.08, 0.45, 0.22, 1.0), roughness=0.5),
-        "sign_red": RendererMaterial("sign_red", base_color=(0.65, 0.10, 0.08, 1.0), roughness=0.5),
-        "sign_yellow": RendererMaterial("sign_yellow", base_color=(0.85, 0.70, 0.12, 1.0), roughness=0.5),
-        "road_orange": RendererMaterial("road_orange", base_color=(0.90, 0.36, 0.06, 1.0), roughness=0.7),
-        "road_white": RendererMaterial("road_white", base_color=(0.90, 0.90, 0.88, 1.0), roughness=0.7),
+        "banner_red": RendererMaterial("banner_red", base_color=(0.48, 0.08, 0.07, 1.0), roughness=0.9),
+        "sign_wood": RendererMaterial("sign_wood", base_color=(0.38, 0.25, 0.12, 1.0), roughness=0.82),
+        "sign_red": RendererMaterial("sign_red", base_color=(0.60, 0.10, 0.08, 1.0), roughness=0.75),
+        "sign_gold": RendererMaterial("sign_gold", base_color=(0.82, 0.64, 0.24, 1.0), metallic=0.6, roughness=0.4),
+        "parchment": RendererMaterial("parchment", base_color=(0.82, 0.76, 0.60, 1.0), roughness=0.9),
+        "hay": RendererMaterial("hay", base_color=(0.62, 0.52, 0.22, 1.0), roughness=0.95),
+        "water_dark": RendererMaterial("water_dark", base_color=(0.04, 0.07, 0.10, 1.0), roughness=0.1, metallic=0.3),
     }
 
 
@@ -493,7 +671,7 @@ def _actions() -> ActionSet:
 
 
 def build_city_demo(*, headless: bool = False, width: int = 960, height: int = 540):
-    app = engine.Application(engine.AppConfig(name="city-demo", headless=headless))
+    app = engine.Application(engine.AppConfig(name="medieval-demo", headless=headless))
     actions = _actions()
 
     app.start_input()
@@ -567,7 +745,7 @@ def build_city_demo(*, headless: bool = False, width: int = 960, height: int = 5
             ),
             collider,
         )
-        material = materials.get(value["material"], materials["concrete"])
+        material = materials.get(value["material"], materials["stone_wall"])
         renderer.register_entity(
             entity,
             mesh,
@@ -610,8 +788,8 @@ def build_city_demo(*, headless: bool = False, width: int = 960, height: int = 5
     renderer.register_scene_light(
         RenderLight(
             kind="point",
-            position=(0.0, 4.0, 0.0),
-            color=(1.0, 0.8, 0.55),
+            position=(0.0, 3.5, 0.0),
+            color=(1.0, 0.72, 0.4),
             intensity=4.0,
             radius=16.0,
             cast_shadow=False,
@@ -672,7 +850,7 @@ def run(*, headless: bool = False, frames: int | None = None, width: int = 960, 
 
 
 def main(argv=None) -> None:
-    parser = argparse.ArgumentParser(description="PyMordial modular city block demo")
+    parser = argparse.ArgumentParser(description="PyMordial modular medieval quarter demo")
     parser.add_argument("--headless", action="store_true")
     parser.add_argument("--frames", type=int, default=None)
     parser.add_argument("--width", type=int, default=960)

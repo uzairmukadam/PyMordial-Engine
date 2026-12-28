@@ -6,36 +6,44 @@ from core_demo.city_demo import build_city_definition, run
 def test_city_kit_contains_required_modular_categories():
     definition = build_city_definition()
     assert definition.kit is not None
+    assert definition.map_id == "medieval_quarter"
     names = set(definition.kit.prefab_names())
     # building parts / buildings
     assert "building_part_wall" in names
+    assert "building_part_timber" in names
     assert "building_part_window" in names
     assert "building_part_door" in names
     assert "building_part_roof" in names
-    assert "building_small" in names
-    assert "building_tall" in names
-    assert "building_shop" in names
+    assert "house_small" in names
+    assert "house_timber" in names
+    assert "house_stone" in names
+    assert "tavern" in names
+    assert "guard_tower" in names
     # street decorations
-    assert "lamp_post" in names
-    assert "bench" in names
-    assert "planter" in names
-    assert "trash_can" in names
+    assert "torch_post" in names
+    assert "well" in names
+    assert "barrel" in names
+    assert "crate" in names
+    assert "market_stall" in names
+    assert "banner_pole" in names
     # sign boards
-    assert "street_sign" in names
-    assert "shop_sign" in names
+    assert "tavern_sign" in names
+    assert "merchant_sign" in names
+    assert "road_sign" in names
+    assert "quest_board" in names
     # road blocks
-    assert "barricade" in names
-    assert "traffic_cone" in names
-    assert "road_block" in names
+    assert "wood_barricade" in names
+    assert "spike_barrier" in names
+    assert "stone_barricade" in names
     assert "ground_tile" in names
 
     # Prefab expansion produces concrete scene nodes for a chunk.
     scene = definition.load_chunk_scene("nw")
     assert len(scene.nodes) > 0
-    # Ground tile is a large flat box.
+    # Ground tile is a large flat cobblestone box.
     assert any(
         node.components.get("shape", {}).get("kind") == "box"
-        and node.components.get("shape", {}).get("material") == "asphalt"
+        and node.components.get("shape", {}).get("material") == "cobblestone"
         for node in scene.nodes
     )
 

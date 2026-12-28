@@ -188,11 +188,13 @@ streamer.add_trigger(trigger, anchor)       # anchor optional -> policy anchors
   `is_loaded` and `chunk(chunk_id)`.
 
 The `core-demo` project builds its palace geometry as 16x16 inline map chunks
-streamed with a `RadiusPolicy`. It also contains a modular-kit **city block**
-demo (`python -m core_demo.city_demo`): a flat city plane with kit prefabs for
-building parts/buildings, street decorations, sign boards and road blocks,
-placed via prefab references/repeats and streamed across four chunks. The F3
-debug menu shows active maps, loaded and loading chunks.
+streamed with a `RadiusPolicy`. It also contains a modular-kit **medieval
+quarter** demo (`python -m core_demo.city_demo`): a flat cobblestone plane with
+kit prefabs for medieval building parts/buildings (timber houses, tavern,
+guard tower), street decorations (torches, well, market stall, barrels), sign
+boards and medieval road blocks, placed via prefab references/repeats and
+streamed across four chunks. The F3 debug menu shows active maps, loaded and
+loading chunks.
 
 ## Modular kits example
 
