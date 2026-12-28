@@ -380,6 +380,20 @@ class TransformStorage:
         """
         return self._matrices[: len(self._slots)]
 
+    def slot_of(self, entity: Entity) -> Optional[int]:
+        """Return the dense slot for an entity with a transform, or None."""
+        return self._index_to_slot.get(entity.index)
+
+    def mark_slots_dirty(self, slots) -> None:
+        """Mark dense transform slots dirty after direct array mutation."""
+        n = len(self._slots)
+        if n == 0:
+            return
+        indices = np.asarray(slots, dtype=np.intp)
+        if indices.size == 0:
+            return
+        self._dirty[indices[(indices >= 0) & (indices < n)]] = True
+
     def active_entity_slots(self) -> list[int]:
         """Return entity indices in dense slot order (read-only view)."""
         return self._slots

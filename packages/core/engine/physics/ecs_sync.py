@@ -122,6 +122,7 @@ class PhysicsSync:
         positions: np.ndarray,
         rotations: np.ndarray,
         entity_indices: list[int],
+        mark_dirty=None,
     ) -> int:
         """Fast Physics->ECS sync for dynamic bodies (scalar writes)."""
         device = self._device
@@ -143,6 +144,8 @@ class PhysicsSync:
         row_arr = np.fromiter(rows, dtype=np.intp, count=len(rows))
         positions[row_arr] = np.asarray(pos_list, dtype=np.float32)
         rotations[row_arr] = np.asarray(rot_list, dtype=np.float32)
+        if mark_dirty is not None:
+            mark_dirty(row_arr)
         return len(body_list)
 
     # ------------------------------------------------------------------ batch sync
@@ -188,12 +191,14 @@ class PhysicsSync:
         rotations: np.ndarray,
         entity_slots: list[int],
         entity_to_slot: dict[int, int],
+        mark_dirty=None,
     ) -> int:
         """Write physics-owned dynamic body transforms to ECS.
 
         Returns the number of ECS transforms updated.
         """
         count = 0
+        dirty_slots: list[int] = []
         for entity_index in entity_slots:
             entry = self._entity_bodies.get(entity_index)
             if entry is None:
@@ -214,7 +219,10 @@ class PhysicsSync:
                 continue
             positions[slot] = np.array(pos, dtype=np.float32)
             rotations[slot] = np.array(rot, dtype=np.float32)
+            dirty_slots.append(slot)
             count += 1
+        if mark_dirty is not None and dirty_slots:
+            mark_dirty(dirty_slots)
         return count
 
     def clear(self) -> None:

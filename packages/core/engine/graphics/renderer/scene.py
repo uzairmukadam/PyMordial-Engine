@@ -83,8 +83,15 @@ class RenderScene:
         self.instances.clear()
         cache = self._instance_cache
         live_keys: list[int] = []
+        # Compose dirty transform matrices once in bulk, then copy cached
+        # matrix rows instead of recomputing quaternion math per entity.
+        ecs.refresh_transforms()
+        matrices = ecs.matrices_view()
         for entity, registration in registrations.items():
             if not ecs.is_alive(entity) or not ecs.has_transform(entity):
+                continue
+            slot = ecs.transform_slot(entity)
+            if slot is None:
                 continue
             key = entity.index
             instance = cache.get(key)
@@ -100,7 +107,7 @@ class RenderScene:
                 instance.entity = entity
                 instance.mesh = registration["mesh"]
                 instance.material = registration["material"]
-            ecs.write_transform_matrix(entity, instance.transform)
+            instance.transform[:] = matrices[slot].reshape(4, 4)
             instance.skinned = bool(registration.get("skinned", False))
             instance.skin_palette = registration.get("skin_palette")
             instance.cast_shadow = bool(registration.get("cast_shadow", True))

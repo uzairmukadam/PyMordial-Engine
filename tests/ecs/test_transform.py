@@ -72,6 +72,22 @@ def test_trs_translation_only():
     assert m[2, 3] == 3.0
 
 
+def test_direct_batch_write_requires_dirty_mark():
+    world = World()
+    e = world.create_entity()
+    world.set_trs(e, [1, 2, 3], [0, 0, 0, 1], [1, 1, 1])
+    world.refresh_transforms()
+    slot = world.transform_slot(e)
+    assert slot is not None
+    # Physics-style direct write into the contiguous position buffer.
+    world.positions_view()[slot] = (4.0, 5.0, 6.0)
+    assert world.refresh_transforms() == 0
+    assert np.allclose(world.matrices_view()[slot].reshape(4, 4)[:3, 3], [1, 2, 3])
+    world.mark_transform_slots_dirty([slot])
+    assert world.refresh_transforms() == 1
+    assert np.allclose(world.matrices_view()[slot].reshape(4, 4)[:3, 3], [4, 5, 6])
+
+
 def test_batch_scalar_equivalence():
     world = World()
     ents = [world.create_entity() for _ in range(3)]

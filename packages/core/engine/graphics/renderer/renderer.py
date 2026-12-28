@@ -2592,45 +2592,50 @@ void main() {
                     bounds_array[index] = [float(v) for v in existing]
                 except Exception:
                     pass
-        groups: dict[object, tuple[list[int], np.ndarray, np.ndarray]] = {}
+        # Gather per-instance local AABBs and transform them in one batch.
+        local_centers = np.zeros((count, 3), dtype=np.float32)
+        local_halves = np.zeros((count, 3), dtype=np.float32)
+        has_local = np.zeros(count, dtype=bool)
+        local_cache: dict[object, tuple[np.ndarray, np.ndarray]] = {}
+        mesh_bounds = self._mesh_local_bounds
         for index, instance in enumerate(instances):
-            local = self._mesh_local_bounds.get(instance.mesh)
-            if local is None:
-                continue
-            entry = groups.get(instance.mesh)
-            if entry is None:
+            cached = local_cache.get(instance.mesh)
+            if cached is None:
+                local = mesh_bounds.get(instance.mesh)
+                if local is None:
+                    continue
                 (lx0, ly0, lz0), (lx1, ly1, lz1) = local
-                local_center = np.array(
-                    (
-                        (lx0 + lx1) * 0.5,
-                        (ly0 + ly1) * 0.5,
-                        (lz0 + lz1) * 0.5,
+                cached = (
+                    np.array(
+                        ((lx0 + lx1) * 0.5, (ly0 + ly1) * 0.5, (lz0 + lz1) * 0.5),
+                        dtype=np.float32,
                     ),
-                    dtype=np.float32,
-                )
-                local_half = np.array(
-                    (
-                        (lx1 - lx0) * 0.5,
-                        (ly1 - ly0) * 0.5,
-                        (lz1 - lz0) * 0.5,
+                    np.array(
+                        ((lx1 - lx0) * 0.5, (ly1 - ly0) * 0.5, (lz1 - lz0) * 0.5),
+                        dtype=np.float32,
                     ),
-                    dtype=np.float32,
                 )
-                entry = ([], local_center, local_half)
-                groups[instance.mesh] = entry
-            entry[0].append(index)
-        for indices, local_center, local_half in groups.values():
-            transforms = np.stack(
-                [np.asarray(instances[i].transform, dtype=np.float32) for i in indices]
-            )
-            rotation = transforms[:, :3, :3]
-            translation = transforms[:, :3, 3]
+                local_cache[instance.mesh] = cached
+            local_centers[index] = cached[0]
+            local_halves[index] = cached[1]
+            has_local[index] = True
+        if has_local.any():
+            transforms = np.empty((count, 4, 4), dtype=np.float32)
+            for index, instance in enumerate(instances):
+                transforms[index] = instance.transform
+            rows = np.flatnonzero(has_local)
+            selected = transforms[rows]
+            rotation = selected[:, :3, :3]
+            translation = selected[:, :3, 3]
             # World AABB of a transformed AABB (no 8-corner expansion).
-            centers = np.einsum("nij,j->ni", rotation, local_center) + translation
-            halves = np.einsum("nij,j->ni", np.abs(rotation), local_half)
-            bounds_array[np.asarray(indices, dtype=np.int64)] = np.concatenate(
-                (centers, halves), axis=1
+            centers = (
+                np.einsum("nij,nj->ni", rotation, local_centers[rows]) + translation
             )
+            halves = np.einsum(
+                "nij,nj->ni", np.abs(rotation), local_halves[rows]
+            )
+            bounds_array[rows, :3] = centers
+            bounds_array[rows, 3:6] = halves
         for index, instance in enumerate(instances):
             row = bounds_array[index]
             if np.isfinite(row).all():

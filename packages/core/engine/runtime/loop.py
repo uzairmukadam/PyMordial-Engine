@@ -171,6 +171,7 @@ class EngineLoop:
             world.positions_view(),
             world.rotations_view(),
             world.active_transform_entity_indices(),
+            mark_dirty=world.mark_transform_slots_dirty,
         )
 
 

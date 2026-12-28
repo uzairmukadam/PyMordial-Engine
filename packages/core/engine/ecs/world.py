@@ -191,6 +191,14 @@ class World:
         """Write the entity's local transform matrix into ``out`` (no copies)."""
         return self._transforms.write_matrix(entity, out)
 
+    def transform_slot(self, entity: Entity) -> int | None:
+        """Return the dense transform-storage slot for an entity, or None."""
+        return self._transforms.slot_of(entity)
+
+    def mark_transform_slots_dirty(self, slots) -> None:
+        """Mark dense transform slots dirty after direct array mutation."""
+        self._transforms.mark_slots_dirty(slots)
+
     def set_position(self, entity: Entity, position) -> None:
         self._transforms.set_position(entity, position)
 
