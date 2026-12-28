@@ -193,15 +193,7 @@ def build_town_demo(*, headless: bool = False, width: int = 960, height: int = 5
     character_module.add_character(character)
 
     renderer_settings = RendererSettings(
-        shadow=ShadowSettings(
-            enabled=False,
-            resolution=1024,
-            cascade_count=2,
-            cascade_splits=(32.0,),
-            cascade_resolutions=(1024, 1024),
-            update_intervals=(1, 1),
-            max_distance=140.0,
-        )
+        shadow=ShadowSettings.from_preset("high")
     )
     renderer = FirstPartyRenderer(gfx, app.ecs, renderer_settings)
     renderer.initialize()
@@ -282,7 +274,7 @@ def build_town_demo(*, headless: bool = False, width: int = 960, height: int = 5
             color=(1.0, 0.72, 0.4),
             intensity=4.0,
             radius=18.0,
-            cast_shadow=False,
+            cast_shadow=True,
         )
     )
 

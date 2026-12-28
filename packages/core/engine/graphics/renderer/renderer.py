@@ -112,6 +112,8 @@ uniform vec4 u_CascadeTexel;
 uniform vec4 u_CascadeDepthNear;
 uniform vec4 u_CascadeDepthSpan;
 uniform vec4 u_CascadeWorldTexel;
+uniform vec4 u_CascadeBiasScale;
+uniform vec4 u_CascadeNormalOffsetScale;
 uniform int u_CascadeCount;
 uniform float u_CascadeBlend;
 uniform int u_FilterMode;
@@ -237,6 +239,20 @@ bool shadowUvValid(vec2 uv) {
 
 bool shadowDepthValid(float depth) {
     return depth >= 0.0 && depth <= 1.0;
+}
+
+float cascadeBiasScale(int index) {
+    if (index <= 0) return u_CascadeBiasScale.x;
+    if (index == 1) return u_CascadeBiasScale.y;
+    if (index == 2) return u_CascadeBiasScale.z;
+    return u_CascadeBiasScale.w;
+}
+
+float cascadeNormalOffsetScale(int index) {
+    if (index <= 0) return u_CascadeNormalOffsetScale.x;
+    if (index == 1) return u_CascadeNormalOffsetScale.y;
+    if (index == 2) return u_CascadeNormalOffsetScale.z;
+    return u_CascadeNormalOffsetScale.w;
 }
 
 float cascadeDepthNear(int index) {
@@ -461,14 +477,17 @@ float cascadeVisibility(int index, vec3 worldPosition, float bias) {
     return sampleCascade(u_ShadowMap3, u_ShadowMatrix3, u_CascadeTexel.w, worldPosition, bias, 3);
 }
 
+float directionalBias(int index, float ndl) {
+    float scale = cascadeBiasScale(index);
+    float base = u_ShadowBias * scale;
+    return max(base * (1.0 - ndl), base * 0.3333);
+}
+
 float shadowVisibility(vec3 worldPosition, vec3 normal) {
     g_CascadeIndex = 0;
     g_CascadeBlend = 0.0;
     if (u_ShadowEnabled == 0 || u_ReceiveShadow == 0) return 1.0;
-    vec3 wp = worldPosition + normal * u_ShadowNormalOffset;
-    float ndl = max(dot(normal, normalize(-u_DirectionalDirection)), 0.0);
-    float bias = max(u_ShadowBias * (1.0 - ndl), u_ShadowBias * 0.3333);
-    float depth = dot(wp - u_CameraPosition, u_CameraForward);
+    float depth = dot(worldPosition - u_CameraPosition, u_CameraForward);
     int count = max(u_CascadeCount, 1);
     int index = 0;
     if (count > 1 && depth > u_CascadeSplits.x) index = 1;
@@ -476,14 +495,21 @@ float shadowVisibility(vec3 worldPosition, vec3 normal) {
     if (count > 3 && depth > u_CascadeSplits.z) index = 3;
     if (index >= count) return 1.0;
     g_CascadeIndex = index;
-    float visibility = cascadeVisibility(index, wp, bias);
+    vec3 wp = worldPosition + normal * (u_ShadowNormalOffset * cascadeNormalOffsetScale(index));
+    float ndl = max(dot(normal, normalize(-u_DirectionalDirection)), 0.0);
+    float visibility = cascadeVisibility(index, wp, directionalBias(index, ndl));
     if (index + 1 < count && u_CascadeBlend > 0.0) {
         float boundary = (index == 0) ? u_CascadeSplits.x
                        : (index == 1 ? u_CascadeSplits.y : u_CascadeSplits.z);
         float start = boundary * (1.0 - u_CascadeBlend);
         if (depth > start) {
             float t = clamp((depth - start) / max(boundary - start, 1e-4), 0.0, 1.0);
-            visibility = mix(visibility, cascadeVisibility(index + 1, wp, bias), t);
+            int nextIndex = index + 1;
+            vec3 nextWp = worldPosition + normal * (
+                u_ShadowNormalOffset * cascadeNormalOffsetScale(nextIndex)
+            );
+            float nextBias = directionalBias(nextIndex, ndl);
+            visibility = mix(visibility, cascadeVisibility(nextIndex, nextWp, nextBias), t);
             g_CascadeBlend = t;
         }
     }
@@ -582,6 +608,35 @@ uniform sampler2D u_PointShadow2;
 uniform sampler2D u_PointShadow3;
 uniform sampler2D u_PointShadow4;
 uniform sampler2D u_PointShadow5;
+uniform int u_SpotShadowLightIndex0;
+uniform int u_SpotShadowLightIndex1;
+uniform int u_SpotShadowLightIndex2;
+uniform int u_SpotShadowLightIndex3;
+uniform mat4 u_SpotShadowMatrix0;
+uniform mat4 u_SpotShadowMatrix1;
+uniform mat4 u_SpotShadowMatrix2;
+uniform mat4 u_SpotShadowMatrix3;
+uniform sampler2D u_SpotShadow0;
+uniform sampler2D u_SpotShadow1;
+uniform sampler2D u_SpotShadow2;
+uniform sampler2D u_SpotShadow3;
+uniform float u_SpotShadowBias;
+uniform float u_SpotShadowNormalOffset;
+uniform float u_SpotShadowTexel;
+
+float sampleSpotShadow(
+    sampler2D shadowMap, mat4 shadowMatrix, vec3 world_pos, vec3 normal, float bias
+) {
+    vec3 wp = world_pos + normal * u_SpotShadowNormalOffset;
+    vec4 lp = shadowMatrix * vec4(wp, 1.0);
+    if (lp.w <= 1e-6) return 1.0;
+    vec3 p = lp.xyz / lp.w;
+    p = p * 0.5 + 0.5;
+    if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 ||
+        p.z < 0.0 || p.z > 1.0) return 1.0;
+    if (u_FilterMode == 0) return hardShadow(shadowMap, p, bias);
+    return pcfShadow(shadowMap, p, u_SpotShadowTexel, bias);
+}
 
 float pointShadowFactor(vec3 world_pos, vec3 normal, vec3 light_pos) {
     vec3 sample_pos = world_pos + normal * u_PointShadowNormalOffset;
@@ -714,7 +769,21 @@ void main() {
                 float window = pow(clamp(1.0 - d / radius, 0.0, 1.0), 2.0);
                 float atten = window / max(d2, 0.01);
                 vec4 ci = u_SpotColorIntensity[i];
-                result += pbr(n, v, l, ci.rgb * ci.a * atten * spot, albedo, metallic, roughness);
+                float spot_visibility = 1.0;
+                float spot_bias = max(
+                    u_SpotShadowBias * (1.0 - max(dot(n, l), 0.0)),
+                    u_SpotShadowBias * 0.3333
+                );
+                if (i == u_SpotShadowLightIndex0) {
+                    spot_visibility = sampleSpotShadow(u_SpotShadow0, u_SpotShadowMatrix0, world_pos, n, spot_bias);
+                } else if (i == u_SpotShadowLightIndex1) {
+                    spot_visibility = sampleSpotShadow(u_SpotShadow1, u_SpotShadowMatrix1, world_pos, n, spot_bias);
+                } else if (i == u_SpotShadowLightIndex2) {
+                    spot_visibility = sampleSpotShadow(u_SpotShadow2, u_SpotShadowMatrix2, world_pos, n, spot_bias);
+                } else if (i == u_SpotShadowLightIndex3) {
+                    spot_visibility = sampleSpotShadow(u_SpotShadow3, u_SpotShadowMatrix3, world_pos, n, spot_bias);
+                }
+                result += pbr(n, v, l, ci.rgb * ci.a * atten * spot, albedo, metallic, roughness) * spot_visibility;
             }
         }
     }
@@ -856,6 +925,15 @@ uniform mat4 u_Model;
 uniform mat4 u_LightViewProjection;
 void main() {
     gl_Position=u_LightViewProjection*u_Model*vec4(position,1.0);
+}
+"""
+
+SHADOW_STATIC_VERTEX = """
+#version 450 core
+in vec3 position;
+uniform mat4 u_LightViewProjection;
+void main() {
+    gl_Position=u_LightViewProjection*vec4(position,1.0);
 }
 """
 
@@ -1271,9 +1349,14 @@ class FirstPartyRenderer:
         self._mesh_local_bounds: dict[object, tuple] = {}
         self._bounds_array: np.ndarray | None = None
         self._batched_surface_program = None
+        self._shadow_static_program = None
         self._static_batch_mesh = None
         self._static_batch_index_count = 0
         self._static_batch_layout = None
+        self._static_shadow_mesh = None
+        self._static_shadow_index_count = 0
+        self._static_shadow_layout = None
+        self._static_shadow_serial = 0
         self._batched_entities: set[object] = set()
         self._batched_instances: list = []
         self._static_batch_snapshots: np.ndarray | None = None
@@ -1286,6 +1369,13 @@ class FirstPartyRenderer:
         self._point_shadow_targets: list = []
         self._point_shadow_matrices: list[np.ndarray] = []
         self._point_shadow_light_index: int = -1
+        self._point_shadow_cache: dict[int, tuple] = {}
+        self._spot_shadow_targets: list = []
+        self._spot_shadow_matrices: list[np.ndarray] = []
+        self._spot_shadow_light_indices: list[int] = []
+        self._spot_shadow_cache: dict[int, tuple] = {}
+        self._spot_shadow_resolution: int = 0
+        self._point_shadow_resolution: int = 0
         self._cascade_matrices: list[np.ndarray] = []
         self._cascade_splits: tuple[float, ...] = ()
         self._cascade_resolutions: tuple[int, ...] = ()
@@ -1450,6 +1540,15 @@ class FirstPartyRenderer:
         self._unlit_program=self._compile("renderer_unlit",UNLIT_VERTEX,UNLIT_FRAGMENT)
         self._skinned_program=self._compile("renderer_skinned",SKINNED_VERTEX,PBR_FRAGMENT)
         self._shadow_program=self._compile("renderer_shadow",SHADOW_VERTEX,SHADOW_FRAGMENT)
+        self._shadow_static_program=self._compile(
+            "renderer_shadow_static", SHADOW_STATIC_VERTEX, SHADOW_FRAGMENT
+        )
+        self._static_shadow_layout = VertexLayout(
+            attributes=(
+                VertexAttribute(name="position", format=VertexFormat.FLOAT3, slot=0, offset=0),
+            ),
+            stride=12,
+        )
         self._post_program=self._compile("renderer_post",
             """
 #version 450 core
@@ -1653,8 +1752,9 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
             for resolution in resolutions
         ]
         self._shadow_target = self._shadow_targets[0] if self._shadow_targets else None
-        # Point-light cube shadow maps: six 90-degree faces.
-        point_shadow_resolution = 256
+        point_shadow_resolution = int(self.settings.shadow.point_shadow_resolution)
+        self._point_shadow_resolution = point_shadow_resolution
+        point_shadow_lights = max(0, min(1, int(self.settings.shadow.max_shadowed_point_lights)))
         self._point_shadow_targets = [
             self.graphics.create_render_target(
                 point_shadow_resolution,
@@ -1662,11 +1762,34 @@ in vec3 vNormal; in vec2 vUV; layout(location=0) out vec4 out_Color; void main()
                 TextureFormat.RGBA8_UNORM,
                 TextureFormat.DEPTH32_FLOAT,
             )
-            for _ in range(6)
+            for _ in range(6 * point_shadow_lights)
+        ]
+        spot_shadow_resolution = int(self.settings.shadow.spot_shadow_resolution)
+        self._spot_shadow_resolution = spot_shadow_resolution
+        spot_shadow_lights = max(0, min(4, int(self.settings.shadow.max_shadowed_spot_lights)))
+        self._spot_shadow_targets = [
+            self.graphics.create_render_target(
+                spot_shadow_resolution,
+                spot_shadow_resolution,
+                TextureFormat.RGBA8_UNORM,
+                TextureFormat.DEPTH32_FLOAT,
+            )
+            for _ in range(spot_shadow_lights)
         ]
         # RGBA8 color (4 bytes) + DEPTH32F (4 bytes) per pixel.
         self._shadow_memory_bytes = sum(int(r) * int(r) * 8 for r in resolutions)
-        self._shadow_memory_bytes += len(self._point_shadow_targets) * point_shadow_resolution * point_shadow_resolution * 8
+        self._shadow_memory_bytes += (
+            len(self._point_shadow_targets)
+            * point_shadow_resolution
+            * point_shadow_resolution
+            * 8
+        )
+        self._shadow_memory_bytes += (
+            len(self._spot_shadow_targets)
+            * spot_shadow_resolution
+            * spot_shadow_resolution
+            * 8
+        )
         self._hdr_target=self.graphics.create_render_target(
             self._render_width,
             self._render_height,
@@ -1761,6 +1884,20 @@ void main() {
         self._point_shadow_targets = []
         self._point_shadow_matrices = []
         self._point_shadow_light_index = -1
+        self._point_shadow_cache.clear()
+        for target in self._spot_shadow_targets:
+            self.graphics.destroy_render_target(target)
+        self._spot_shadow_targets = []
+        self._spot_shadow_matrices = []
+        self._spot_shadow_light_indices = []
+        self._spot_shadow_cache.clear()
+        if self._static_shadow_mesh is not None:
+            try:
+                self.graphics.device.destroy_mesh(self._static_shadow_mesh)
+            except Exception:
+                pass
+            self._static_shadow_mesh = None
+            self._static_shadow_index_count = 0
         self._shadow_target = None
         self._shadow_memory_bytes = 0
         self._cascade_matrices = []
@@ -2513,6 +2650,9 @@ void main() {
         self._static_instance_bounds.clear()
         vertex_blocks = []
         index_blocks = []
+        shadow_vertex_blocks = []
+        shadow_index_blocks = []
+        shadow_vertex_offset = 0
         batched: set[object] = set()
         batched_instances: list = []
         snapshot_list: list[np.ndarray] = []
@@ -2573,6 +2713,10 @@ void main() {
                 idx = np.asarray(indices, dtype=np.uint32)
             index_blocks.append(idx + np.uint32(vertex_offset))
             vertex_offset += len(positions)
+            if getattr(instance, "cast_shadow", False):
+                shadow_vertex_blocks.append(world_positions)
+                shadow_index_blocks.append(idx + np.uint32(shadow_vertex_offset))
+                shadow_vertex_offset += len(world_positions)
             batched.add(entity)
             batched_instances.append(instance)
             snapshot_list.append(transform.copy())
@@ -2588,6 +2732,27 @@ void main() {
                 pass
             self._static_batch_mesh = None
         self._static_batch_index_count = 0
+        if self._static_shadow_mesh is not None:
+            try:
+                device.destroy_mesh(self._static_shadow_mesh)
+            except Exception:
+                pass
+            self._static_shadow_mesh = None
+        self._static_shadow_index_count = 0
+        self._static_shadow_serial += 1
+        if shadow_vertex_blocks and self._static_shadow_layout is not None:
+            shadow_vertices = np.concatenate(shadow_vertex_blocks, axis=0).astype(np.float32)
+            shadow_indices = np.concatenate(shadow_index_blocks, axis=0).astype(np.uint32)
+            shadow_mesh = device.create_mesh(
+                vertex_layout=self._static_shadow_layout,
+                vertex_count=len(shadow_vertices),
+                index_count=len(shadow_indices),
+                topology=PrimitiveTopology.TRIANGLES,
+            )
+            device.update_mesh_vertices(shadow_mesh, shadow_vertices.tobytes())
+            device.update_mesh_indices(shadow_mesh, shadow_indices.tobytes())
+            self._static_shadow_mesh = shadow_mesh
+            self._static_shadow_index_count = len(shadow_indices)
         self._batched_entities = batched
         self._batched_instances = batched_instances
         self._static_batch_snapshots = (
@@ -2987,22 +3152,134 @@ void main() {
         )
         return m
 
+    def _select_shadowed_light_indices(
+        self, lights: list, budget: int, camera_position
+    ) -> list[int]:
+        limit = int(budget)
+        if limit <= 0:
+            return []
+        cam = np.asarray(camera_position, dtype=np.float32)
+        scored: list[tuple[float, int]] = []
+        for index, light in enumerate(lights):
+            if not getattr(light, "cast_shadow", False):
+                continue
+            pos = np.asarray(getattr(light, "position", (0.0, 0.0, 0.0)), dtype=np.float32)
+            intensity = max(float(getattr(light, "intensity", 1.0)), 0.0)
+            radius = max(float(getattr(light, "radius", 10.0)), 0.1)
+            distance = float(np.linalg.norm(pos - cam))
+            score = intensity * radius / (1.0 + distance * distance)
+            scored.append((score, index))
+        scored.sort(reverse=True)
+        return [index for _score, index in scored[:limit]]
+
+    def _dynamic_shadow_casters(self):
+        shadow_instances = self.scene.instances or []
+        casters = [
+            instance
+            for instance in shadow_instances
+            if getattr(instance, "cast_shadow", False)
+            and instance.entity not in self._batched_entities
+        ]
+        centers = []
+        halves = []
+        has_bounds = []
+        for instance in casters:
+            bounds = getattr(instance, "bounds", None)
+            if isinstance(bounds, (tuple, list)) and len(bounds) == 6:
+                centers.append((float(bounds[0]), float(bounds[1]), float(bounds[2])))
+                halves.append((float(bounds[3]), float(bounds[4]), float(bounds[5])))
+                has_bounds.append(True)
+            else:
+                centers.append((0.0, 0.0, 0.0))
+                halves.append((0.0, 0.0, 0.0))
+                has_bounds.append(False)
+        return (
+            casters,
+            np.asarray(centers, dtype=np.float32),
+            np.asarray(halves, dtype=np.float32),
+            has_bounds,
+        )
+
+    @staticmethod
+    def _shadow_caster_signature(casters: list) -> tuple:
+        parts: list[float] = []
+        for caster in casters:
+            transform = np.asarray(caster.transform, dtype=np.float32)
+            parts.extend(float(v) for v in transform.reshape(-1))
+        return tuple(parts)
+
+    def _render_shadow_geometry(
+        self,
+        target,
+        light_vp: np.ndarray,
+        casters: list,
+        centers: np.ndarray,
+        halves: np.ndarray,
+        has_bounds: list,
+    ) -> int:
+        device = self.graphics.device
+        device.begin_pass(target, clear=True)
+        draw_count = 0
+        if (
+            self._static_shadow_mesh is not None
+            and self._static_shadow_index_count > 0
+            and self._shadow_static_program is not None
+        ):
+            device.set_uniform(
+                self._shadow_static_program, "u_LightViewProjection", light_vp
+            )
+            device.draw_indexed(
+                mesh=self._static_shadow_mesh,
+                program=self._shadow_static_program,
+                index_count=self._static_shadow_index_count,
+                instance_count=1,
+            )
+            draw_count += 1
+        if casters:
+            mask = self._bounds_visible_mask(
+                centers, halves, self._frustum_planes(light_vp)
+            )
+        else:
+            mask = []
+        for caster_index, caster in enumerate(casters):
+            if has_bounds[caster_index] and not bool(mask[caster_index]):
+                continue
+            index_count = device.mesh_index_count(caster.mesh)
+            if index_count <= 0:
+                continue
+            device.set_uniform(self._shadow_program, "u_Model", caster.transform)
+            device.set_uniform(
+                self._shadow_program, "u_LightViewProjection", light_vp
+            )
+            device.draw_indexed(
+                mesh=caster.mesh,
+                program=self._shadow_program,
+                index_count=index_count,
+            )
+            draw_count += 1
+        device.end_pass()
+        return draw_count
+
     def _setup_point_shadows(self, view: RenderView) -> None:
-        """Render a cube depth shadow map for the first shadowed point light."""
+        """Render a cube shadow map for the most important shadowed point light."""
         self._point_shadow_light_index = -1
         self._point_shadow_matrices = []
-        if not self.settings.shadow.enabled:
+        settings = self.settings.shadow
+        if not settings.enabled:
             return
         if not self._point_shadow_targets or self._shadow_program is None:
             return
-        points = [light for light in view.lights if light.kind == "point"]
-        shadow_index = -1
-        for index, light in enumerate(points):
-            if getattr(light, "cast_shadow", False):
-                shadow_index = index
-                break
-        if shadow_index < 0:
+        budget = min(1, int(settings.max_shadowed_point_lights))
+        if budget <= 0:
             return
+        points = [light for light in view.lights if light.kind == "point"]
+        camera_position = getattr(view.camera, "position", (0.0, 0.0, 0.0))
+        selected = self._select_shadowed_light_indices(
+            points, budget, camera_position
+        )
+        if not selected:
+            return
+        shadow_index = selected[0]
         light = points[shadow_index]
         position = np.asarray(light.position, dtype=np.float32)
         far = max(1.0, float(getattr(light, "radius", 10.0)))
@@ -3022,25 +3299,14 @@ void main() {
         ]
         self._point_shadow_matrices = matrices
         self._point_shadow_light_index = shadow_index
-        casters = self.scene.instances or view.visible_instances
-        point_centers = []
-        point_halves = []
-        point_has_bounds = []
-        for instance in casters:
-            bounds = getattr(instance, "bounds", None)
-            if bounds is not None:
-                try:
-                    point_centers.append((float(bounds[0]), float(bounds[1]), float(bounds[2])))
-                    point_halves.append((float(bounds[3]), float(bounds[4]), float(bounds[5])))
-                    point_has_bounds.append(True)
-                    continue
-                except Exception:
-                    pass
-            point_centers.append((0.0, 0.0, 0.0))
-            point_halves.append((0.0, 0.0, 0.0))
-            point_has_bounds.append(False)
-        point_centers_arr = np.asarray(point_centers, dtype=np.float32)
-        point_halves_arr = np.asarray(point_halves, dtype=np.float32)
+        casters, centers, halves, has_bounds = self._dynamic_shadow_casters()
+        caster_signature = self._shadow_caster_signature(casters)
+        signature = (
+            float(position[0]), float(position[1]), float(position[2]),
+            far, int(self._static_shadow_serial), caster_signature,
+        )
+        if self._point_shadow_cache.get(0) == signature:
+            return
         device = self.graphics.device
         # Render both faces: an enclosing opaque mesh must occlude a light
         # placed inside it, and from the light's view those are back faces.
@@ -3049,34 +3315,71 @@ void main() {
             set_cull(False)
         try:
             for target, matrix in zip(self._point_shadow_targets, matrices):
-                device.begin_pass(target, clear=True)
-                if casters:
-                    mask = self._bounds_visible_mask(
-                        point_centers_arr,
-                        point_halves_arr,
-                        self._frustum_planes(matrix),
-                    )
-                else:
-                    mask = []
-                for instance_index, instance in enumerate(casters):
-                    if not getattr(instance, "cast_shadow", False):
-                        continue
-                    if point_has_bounds[instance_index] and not bool(mask[instance_index]):
-                        continue
-                    index_count = device.mesh_index_count(instance.mesh)
-                    if index_count <= 0:
-                        continue
-                    device.set_uniform(self._shadow_program, "u_Model", instance.transform)
-                    device.set_uniform(self._shadow_program, "u_LightViewProjection", matrix)
-                    device.draw_indexed(
-                        mesh=instance.mesh,
-                        program=self._shadow_program,
-                        index_count=index_count,
-                    )
-                device.end_pass()
+                self._render_shadow_geometry(
+                    target, matrix, casters, centers, halves, has_bounds
+                )
+            self._point_shadow_cache[0] = signature
         finally:
             if callable(set_cull):
                 set_cull(True)
+
+    def _setup_spot_shadows(self, view: RenderView) -> None:
+        """Render cached spot shadow maps for the most important spot lights."""
+        self._spot_shadow_matrices = []
+        self._spot_shadow_light_indices = []
+        settings = self.settings.shadow
+        if not settings.enabled:
+            return
+        if not self._spot_shadow_targets or self._shadow_program is None:
+            return
+        budget = min(len(self._spot_shadow_targets), int(settings.max_shadowed_spot_lights))
+        if budget <= 0:
+            return
+        spots = [light for light in view.lights if light.kind == "spot"]
+        camera_position = getattr(view.camera, "position", (0.0, 0.0, 0.0))
+        selected = self._select_shadowed_light_indices(spots, budget, camera_position)
+        if not selected:
+            self._spot_shadow_cache.clear()
+            return
+        casters, centers, halves, has_bounds = self._dynamic_shadow_casters()
+        caster_signature = self._shadow_caster_signature(casters)
+        for slot, light_index in enumerate(selected):
+            light = spots[light_index]
+            position = np.asarray(light.position, dtype=np.float32)
+            direction = np.asarray(light.direction, dtype=np.float32)
+            if float(np.linalg.norm(direction)) < 1e-6:
+                direction = np.array([0.0, 0.0, -1.0], dtype=np.float32)
+            else:
+                direction = direction / float(np.linalg.norm(direction))
+            outer_angle = float(getattr(light, "outer_angle", 45.0))
+            fov = float(np.clip(outer_angle * 2.0, 1.0, 179.0))
+            far = max(1.0, float(getattr(light, "radius", 10.0)))
+            near = 0.05
+            up = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+            if abs(float(np.dot(direction, up))) > 0.99:
+                up = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+            projection = self._perspective_matrix(fov, 1.0, near, far)
+            matrix = (
+                projection @ self._look_at_matrix(position, direction, up)
+            ).astype(np.float32)
+            self._spot_shadow_matrices.append(matrix)
+            self._spot_shadow_light_indices.append(light_index)
+            signature = (
+                float(position[0]), float(position[1]), float(position[2]),
+                float(direction[0]), float(direction[1]), float(direction[2]),
+                fov, far, int(self._static_shadow_serial), caster_signature,
+            )
+            if self._spot_shadow_cache.get(slot) == signature:
+                continue
+            self._render_shadow_geometry(
+                self._spot_shadow_targets[slot],
+                matrix,
+                casters,
+                centers,
+                halves,
+                has_bounds,
+            )
+            self._spot_shadow_cache[slot] = signature
 
     def _compute_cascade_matrices(
         self,
@@ -3315,6 +3618,10 @@ void main() {
         device.set_uniform(
             program, "u_CascadeWorldTexel", tuple(world_texels)
         )
+        device.set_uniform(program, "u_CascadeBiasScale", settings.bias_scales())
+        device.set_uniform(
+            program, "u_CascadeNormalOffsetScale", settings.normal_offset_scales()
+        )
         device.set_uniform(program, "u_CascadeCount", int(max(count, 1)))
         device.set_uniform(program, "u_CascadeBlend", float(settings.cascade_blend))
         device.set_uniform(
@@ -3349,11 +3656,20 @@ void main() {
         settings.validate()
         new_resolutions = tuple(int(r) for r in settings.effective_resolutions())
         new_splits = tuple(float(s) for s in settings.effective_splits())
-        rebuild = (
-            self._initialized
-            and new_resolutions != tuple(self._cascade_resolutions)
+        new_spot_resolution = int(settings.spot_shadow_resolution)
+        new_point_resolution = int(settings.point_shadow_resolution)
+        new_spot_budget = max(0, min(4, int(settings.max_shadowed_spot_lights)))
+        new_point_budget = max(0, min(1, int(settings.max_shadowed_point_lights)))
+        rebuild = self._initialized and (
+            new_resolutions != tuple(self._cascade_resolutions)
+            or new_spot_resolution != self._spot_shadow_resolution
+            or new_point_resolution != self._point_shadow_resolution
+            or new_spot_budget != len(self._spot_shadow_targets)
+            or new_point_budget * 6 != len(self._point_shadow_targets)
         )
         new_targets: list = []
+        new_spot_targets: list = []
+        new_point_targets: list = []
         if rebuild:
             try:
                 for resolution in new_resolutions:
@@ -3365,19 +3681,54 @@ void main() {
                             TextureFormat.DEPTH32_FLOAT,
                         )
                     )
+                for _ in range(new_spot_budget):
+                    new_spot_targets.append(
+                        self.graphics.create_render_target(
+                            new_spot_resolution,
+                            new_spot_resolution,
+                            TextureFormat.RGBA8_UNORM,
+                            TextureFormat.DEPTH32_FLOAT,
+                        )
+                    )
+                for _ in range(new_point_budget * 6):
+                    new_point_targets.append(
+                        self.graphics.create_render_target(
+                            new_point_resolution,
+                            new_point_resolution,
+                            TextureFormat.RGBA8_UNORM,
+                            TextureFormat.DEPTH32_FLOAT,
+                        )
+                    )
             except Exception:
-                for target in new_targets:
+                for target in (*new_targets, *new_spot_targets, *new_point_targets):
                     self.graphics.destroy_render_target(target)
                 raise
 
         old_targets = list(self._shadow_targets)
+        old_spot_targets = list(self._spot_shadow_targets)
+        old_point_targets = list(self._point_shadow_targets)
         if rebuild:
             self._shadow_targets = new_targets
             self._shadow_target = new_targets[0] if new_targets else None
+            self._spot_shadow_targets = new_spot_targets
+            self._point_shadow_targets = new_point_targets
+            self._spot_shadow_resolution = new_spot_resolution
+            self._point_shadow_resolution = new_point_resolution
+            self._spot_shadow_cache.clear()
+            self._point_shadow_cache.clear()
             self._shadow_memory_bytes = sum(
                 resolution * resolution * 8 for resolution in new_resolutions
             )
-            for target in old_targets:
+            self._shadow_memory_bytes += (
+                len(new_spot_targets) * new_spot_resolution * new_spot_resolution * 8
+            )
+            self._shadow_memory_bytes += (
+                len(new_point_targets)
+                * new_point_resolution
+                * new_point_resolution
+                * 8
+            )
+            for target in (*old_targets, *old_spot_targets, *old_point_targets):
                 self.graphics.destroy_render_target(target)
 
         self.settings.shadow = settings
@@ -3545,6 +3896,43 @@ void main() {
                 device.bind_texture(target.depth_texture, unit=unit)
             device.set_uniform(prog, f"u_PointShadow{face_index}", unit)
 
+        # Spot shadow maps (selected/local, cached per light).
+        spot_indices = list(self._spot_shadow_light_indices[:4])
+        spot_matrices = list(self._spot_shadow_matrices[:4])
+        while len(spot_indices) < 4:
+            spot_indices.append(-1)
+            spot_matrices.append(identity)
+        fallback_spot_tex = None
+        if self._spot_shadow_targets:
+            fallback_spot_tex = self._spot_shadow_targets[0].depth_texture
+        elif self._shadow_targets:
+            fallback_spot_tex = self._shadow_targets[0].depth_texture
+        for slot in range(4):
+            device.set_uniform(prog, f"u_SpotShadowLightIndex{slot}", int(spot_indices[slot]))
+            device.set_uniform(prog, f"u_SpotShadowMatrix{slot}", spot_matrices[slot])
+            unit = 20 + slot
+            target = (
+                self._spot_shadow_targets[slot]
+                if slot < len(self._spot_shadow_targets)
+                else None
+            )
+            spot_tex = (
+                target.depth_texture
+                if target is not None and target.depth_texture is not None
+                else fallback_spot_tex
+            )
+            if spot_tex is not None:
+                device.bind_texture(spot_tex, unit=unit)
+            device.set_uniform(prog, f"u_SpotShadow{slot}", unit)
+        device.set_uniform(prog, "u_SpotShadowBias", float(self.settings.shadow.bias))
+        device.set_uniform(
+            prog,
+            "u_SpotShadowNormalOffset",
+            float(self.settings.shadow.normal_offset),
+        )
+        spot_res = max(int(self.settings.shadow.spot_shadow_resolution), 1)
+        device.set_uniform(prog, "u_SpotShadowTexel", 1.0 / max(spot_res - 1, 1))
+
         device.set_depth_state(False, False)
         device.draw_indexed(self._fullscreen_mesh, prog, index_count=3, instance_count=1)
         device.set_depth_state(True, True)
@@ -3656,53 +4044,18 @@ void main() {
                 matrices[0] if matrices else np.eye(4, dtype=np.float32)
             )
             draw_count = 0
-            casters_list = self.shadow_manager.shadow_casters()
-            caster_centers = []
-            caster_halves = []
-            caster_has_bounds = []
-            for caster in casters_list:
-                bounds = getattr(caster, "bounds", None)
-                if bounds is not None:
-                    try:
-                        caster_centers.append((float(bounds[0]), float(bounds[1]), float(bounds[2])))
-                        caster_halves.append((float(bounds[3]), float(bounds[4]), float(bounds[5])))
-                        caster_has_bounds.append(True)
-                        continue
-                    except Exception:
-                        pass
-                caster_centers.append((0.0, 0.0, 0.0))
-                caster_halves.append((0.0, 0.0, 0.0))
-                caster_has_bounds.append(False)
-            caster_centers_arr = np.asarray(caster_centers, dtype=np.float32)
-            caster_halves_arr = np.asarray(caster_halves, dtype=np.float32)
+            dynamic_casters, dyn_centers, dyn_halves, dyn_has_bounds = (
+                self._dynamic_shadow_casters()
+            )
             for target, light_vp in zip(self._shadow_targets, matrices):
-                self.graphics.device.begin_pass(target, clear=True)
-                if casters_list:
-                    mask = self._bounds_visible_mask(
-                        caster_centers_arr,
-                        caster_halves_arr,
-                        self._frustum_planes(light_vp),
-                    )
-                else:
-                    mask = []
-                for caster_index, caster in enumerate(casters_list):
-                    if caster_has_bounds[caster_index] and not bool(mask[caster_index]):
-                        continue
-                    self.graphics.device.set_uniform(
-                        self._shadow_program, "u_Model", caster.transform
-                    )
-                    self.graphics.device.set_uniform(
-                        self._shadow_program, "u_LightViewProjection", light_vp
-                    )
-                    index_count = self.graphics.device.mesh_index_count(caster.mesh)
-                    if index_count > 0:
-                        self.graphics.device.draw_indexed(
-                            mesh=caster.mesh,
-                            program=self._shadow_program,
-                            index_count=index_count,
-                        )
-                        draw_count += 1
-                self.graphics.device.end_pass()
+                draw_count += self._render_shadow_geometry(
+                    target,
+                    light_vp,
+                    dynamic_casters,
+                    dyn_centers,
+                    dyn_halves,
+                    dyn_has_bounds,
+                )
             self.shadow_system.mark_rendered(draw_count)
             self.shadow_manager.diagnostics.rendered = draw_count
             self.diagnostics.shadow_cascades = len(matrices)
@@ -3714,6 +4067,7 @@ void main() {
             self.diagnostics.shadow_memory_bytes = self._shadow_memory_bytes
             self.diagnostics.shadow_draw_calls = draw_count
 
+        self._setup_spot_shadows(view)
         self._setup_point_shadows(view)
 
         self.render_surface_data(view,vp)

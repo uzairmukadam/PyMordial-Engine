@@ -500,7 +500,7 @@ def build_demo(*, headless: bool = False, width: int = 960, height: int = 540):
 
     # --- Renderer and materials --------------------------------------------
     renderer = FirstPartyRenderer(
-        gfx, app.ecs, RendererSettings(shadow=ShadowSettings(enabled=False))
+        gfx, app.ecs, RendererSettings(shadow=ShadowSettings.from_preset("high"))
     )
     renderer.initialize()
     box_mesh = renderer.create_box_mesh()

@@ -25,6 +25,71 @@ class ShadowDiagnostics:
     invalidated: int = 0
 
 
+SHADOW_QUALITY_PRESETS: dict[str, dict[str, object]] = {
+    "off": {
+        "enabled": False,
+        "cascade_count": 1,
+        "cascade_splits": (),
+        "cascade_resolutions": (1024,),
+        "max_shadowed_spot_lights": 0,
+        "max_shadowed_point_lights": 0,
+    },
+    "low": {
+        "enabled": True,
+        "cascade_count": 1,
+        "cascade_splits": (),
+        "cascade_resolutions": (1024,),
+        "max_distance": 120.0,
+        "filter_mode": "pcf",
+        "pcf_kernel": 3,
+        "max_shadowed_spot_lights": 0,
+        "max_shadowed_point_lights": 0,
+        "spot_shadow_resolution": 256,
+        "point_shadow_resolution": 128,
+    },
+    "medium": {
+        "enabled": True,
+        "cascade_count": 2,
+        "cascade_splits": (32.0,),
+        "cascade_resolutions": (1024, 1024),
+        "max_distance": 140.0,
+        "filter_mode": "pcf",
+        "pcf_kernel": 3,
+        "max_shadowed_spot_lights": 2,
+        "max_shadowed_point_lights": 0,
+        "spot_shadow_resolution": 512,
+        "point_shadow_resolution": 256,
+    },
+    "high": {
+        "enabled": True,
+        "cascade_count": 4,
+        "cascade_splits": (16.0, 32.0, 64.0),
+        "cascade_resolutions": (2048, 2048, 1024, 1024),
+        "max_distance": 256.0,
+        "filter_mode": "pcf",
+        "pcf_kernel": 5,
+        "max_shadowed_spot_lights": 4,
+        "max_shadowed_point_lights": 1,
+        "spot_shadow_resolution": 512,
+        "point_shadow_resolution": 256,
+    },
+    "ultra": {
+        "enabled": True,
+        "cascade_count": 4,
+        "cascade_splits": (16.0, 32.0, 64.0),
+        "cascade_resolutions": (2048, 2048, 2048, 2048),
+        "max_distance": 512.0,
+        "filter_mode": "pcss",
+        "pcf_kernel": 5,
+        "pcss_samples": 16,
+        "max_shadowed_spot_lights": 4,
+        "max_shadowed_point_lights": 1,
+        "spot_shadow_resolution": 1024,
+        "point_shadow_resolution": 256,
+    },
+}
+
+
 @dataclass(slots=True)
 class ShadowSettings:
     """Typed shadow configuration owned by the ShadowManager.
@@ -51,6 +116,40 @@ class ShadowSettings:
     cascade_blend: float = 0.1
     # Configuration only for S3/S4 scheduling; S2 never defers updates.
     update_intervals: tuple[int, ...] = (1, 1, 2, 4)
+    max_shadowed_spot_lights: int = 4
+    max_shadowed_point_lights: int = 1
+    spot_shadow_resolution: int = 512
+    point_shadow_resolution: int = 256
+    cascade_bias_scale: tuple[float, ...] = (1.0, 1.35, 1.7, 2.1)
+    cascade_normal_offset_scale: tuple[float, ...] = (1.0, 1.25, 1.5, 1.75)
+
+    @classmethod
+    def from_preset(cls, name: str, **overrides) -> "ShadowSettings":
+        """Build settings from a named scalability preset."""
+        key = str(name).lower()
+        preset = SHADOW_QUALITY_PRESETS.get(key)
+        if preset is None:
+            raise ValueError(
+                f"unknown shadow quality preset '{name}'; "
+                f"expected one of {tuple(SHADOW_QUALITY_PRESETS)}"
+            )
+        values = dict(preset)
+        values.update(overrides)
+        if "resolution" in values:
+            values.setdefault("cascade_resolutions", (int(values["resolution"]),))
+        return cls(**values)
+
+    def bias_scales(self) -> tuple[float, float, float, float]:
+        values = tuple(float(v) for v in self.cascade_bias_scale)
+        if not values:
+            values = (1.0,)
+        return tuple(values[i] if i < len(values) else values[-1] for i in range(4))
+
+    def normal_offset_scales(self) -> tuple[float, float, float, float]:
+        values = tuple(float(v) for v in self.cascade_normal_offset_scale)
+        if not values:
+            values = (1.0,)
+        return tuple(values[i] if i < len(values) else values[-1] for i in range(4))
 
     def __post_init__(self) -> None:
         self.validate()
@@ -97,6 +196,24 @@ class ShadowSettings:
             raise ValueError("normal_offset must be finite and non-negative")
         if not math.isfinite(float(self.pcss_light_size)) or self.pcss_light_size <= 0.0:
             raise ValueError("pcss_light_size must be finite and positive")
+        if int(self.max_shadowed_spot_lights) < 0:
+            raise ValueError("max_shadowed_spot_lights must be non-negative")
+        if int(self.max_shadowed_point_lights) < 0:
+            raise ValueError("max_shadowed_point_lights must be non-negative")
+        if not _is_power_of_two(self.spot_shadow_resolution):
+            raise ValueError(
+                "spot_shadow_resolution must be a positive power of two >= 16"
+            )
+        if not _is_power_of_two(self.point_shadow_resolution):
+            raise ValueError(
+                "point_shadow_resolution must be a positive power of two >= 16"
+            )
+        for name in ("cascade_bias_scale", "cascade_normal_offset_scale"):
+            scales = tuple(getattr(self, name))
+            if not scales or any(
+                not math.isfinite(float(s)) or float(s) <= 0.0 for s in scales
+            ):
+                raise ValueError(f"{name} must contain finite positive values")
 
         if self.cascade_count == 1:
             return
