@@ -137,6 +137,10 @@ class Physics:
     def set_body_gravity_scale(self, handle: BodyHandle, scale: float) -> None:
         self._device.set_body_gravity_scale(handle, scale)
 
+    def set_body_rotation_locked(self, handle: BodyHandle, locked: bool) -> None:
+        """Lock or unlock all rotational degrees of freedom of a body."""
+        self._device.set_body_rotation_locked(handle, bool(locked))
+
     def wake_body(self, handle: BodyHandle) -> None:
         self._device.wake_body(handle)
 

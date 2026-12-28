@@ -321,6 +321,22 @@ def test_gravity_scale():
     physics.shutdown()
 
 
+def test_rotation_locked_body_keeps_orientation():
+    physics = Physics()
+    physics.start()
+    body = _make_body(physics, BodyType.DYNAMIC)
+    physics.set_body_angular_velocity(body, (0.0, 5.0, 0.0))
+    physics.set_body_rotation_locked(body, True)
+    for _ in range(60):
+        physics.step(1.0 / 60.0)
+    transform = physics.get_body_transform(body)
+    assert abs(transform[1][1]) < 1e-4
+    angvel = physics.get_body_angular_velocity(body)
+    assert angvel is not None
+    assert all(abs(v) < 1e-4 for v in angvel)
+    physics.shutdown()
+
+
 # --------------------------------------------------------------------------- #
 # Sleep / wake
 # --------------------------------------------------------------------------- #

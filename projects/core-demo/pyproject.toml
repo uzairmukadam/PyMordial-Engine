@@ -5,12 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pymordial-core-demo"
 version = "0.1.0"
-description = "Minimal Core + Input Actions + Camera + Level demo"
+description = "Core + Input Actions + Camera + Character + Level demo"
 requires-python = ">=3.11"
 dependencies = [
     "pymordial-core",
     "pymordial-module-input-actions",
     "pymordial-module-camera",
+    "pymordial-module-character",
     "pymordial-module-level",
 ]
 

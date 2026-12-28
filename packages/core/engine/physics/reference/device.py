@@ -149,6 +149,7 @@ class _Body:
         "awake",
         "ccd",
         "colliders",
+        "rotation_locked",
     )
 
     def __init__(self, handle: BodyHandle, desc: BodyDescription) -> None:
@@ -166,6 +167,7 @@ class _Body:
         self.awake = True
         self.ccd = False
         self.colliders: list[_Collider] = []
+        self.rotation_locked = False
 
 
 class _Collider:
@@ -403,7 +405,9 @@ class PurePhysicsBackend(PhysicsDevice):
             # Position.
             body.position += body.linear_velocity * dt
             # Angular integration (simple).
-            if np.linalg.norm(body.angular_velocity) > 1e-6:
+            if body.rotation_locked:
+                body.angular_velocity[:] = 0.0
+            elif np.linalg.norm(body.angular_velocity) > 1e-6:
                 angle = float(np.linalg.norm(body.angular_velocity)) * dt
                 axis = _normalize(body.angular_velocity)
                 dq = _quat_from_euler_y(angle)  # approximate around Y
@@ -560,6 +564,15 @@ class PurePhysicsBackend(PhysicsDevice):
         if body is None:
             return
         body.gravity_scale = float(scale)
+
+    def set_body_rotation_locked(self, handle: BodyHandle, locked: bool) -> None:
+        body = self._get_body(handle)
+        if body is None:
+            return
+        body.rotation_locked = bool(locked)
+        if locked:
+            body.angular_velocity[:] = 0.0
+        body.awake = True
 
     def wake_body(self, handle: BodyHandle) -> None:
         body = self._get_body(handle)

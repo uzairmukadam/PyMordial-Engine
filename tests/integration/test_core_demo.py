@@ -10,8 +10,10 @@ def test_core_demo_runs_headless():
     assert context["gfx"] is not None
     assert context["renderer"] is not None
     assert context["level"] is not None
-    assert context["level"].level_id == "demo"
+    assert context["level"].level_id == "arena"
     assert len(context["level"].spawn_points) == 1
+    assert context["character"] is not None
+    assert context["player"] is not None
 
 
 def test_pyramid_faces_wind_outward():

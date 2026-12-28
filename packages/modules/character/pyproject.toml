@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pymordial-module-character"
+version = "0.1.0"
+description = "Capsule-based character controller module for PyMordial"
+requires-python = ">=3.11"
+dependencies = ["pymordial-core"]
+
+[tool.setuptools.packages.find]
+include = ["pymordial_character*"]

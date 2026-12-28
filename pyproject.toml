@@ -14,6 +14,7 @@ members = [
     "packages/core",
     "packages/modules/input-actions",
     "packages/modules/camera",
+    "packages/modules/character",
     "packages/modules/level",
     "projects/core-demo",
 ]
@@ -25,6 +26,7 @@ pythonpath = [
     "packages/core",
     "packages/modules/input-actions",
     "packages/modules/camera",
+    "packages/modules/character",
     "packages/modules/level",
     "projects/core-demo",
 ]

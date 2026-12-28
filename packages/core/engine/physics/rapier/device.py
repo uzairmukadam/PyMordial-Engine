@@ -501,6 +501,18 @@ class RapierPhysicsBackend(PhysicsDevice):
             return
         body.gravity_scale = float(scale)
 
+    def set_body_rotation_locked(self, handle: BodyHandle, locked: bool) -> None:
+        rh = self._get_body_handle(handle)
+        if rh is None:
+            return
+        body = self._world.rigid_bodies.get(rh)
+        if body is None:
+            return
+        enabled = not bool(locked)
+        body.enabled_rotations = (enabled, enabled, enabled)
+        if locked:
+            body.angvel = _vec3(0.0, 0.0, 0.0)
+
     def wake_body(self, handle: BodyHandle) -> None:
         rh = self._get_body_handle(handle)
         if rh is None:
