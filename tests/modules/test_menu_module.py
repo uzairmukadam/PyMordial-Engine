@@ -96,7 +96,7 @@ def test_menu_renders_through_core_ui_renderer():
     texts = ui.get_texts()
     assert rects
     assert any(text.text == "PAUSE" for text in texts)
-    assert any("> Options" in text.text for text in texts)
+    assert any(text.text == "Options" for text in texts)
     assert any("Configure the game" == text.text for text in texts)
     rx, ry, _rw, _rh, _idx = menu._row_rects[0]
     assert menu.hit_test(rx + 4.0, ry + 2.0) == 0

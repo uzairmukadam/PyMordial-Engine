@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pymordial-masala-odyssey"
+version = "0.1.0"
+description = "Masala Odyssey - a Bollywood-inspired engine tech demo"
+requires-python = ">=3.11"
+dependencies = [
+    "pymordial-core",
+    "pymordial-module-input-actions",
+    "pymordial-module-camera",
+    "pymordial-module-character",
+    "pymordial-module-atmosphere",
+    "pymordial-module-map",
+    "pymordial-module-menu",
+]
+
+[tool.setuptools.packages.find]
+include = ["masala_odyssey*"]

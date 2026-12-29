@@ -12,8 +12,10 @@ explicit orthographic matrix mapping drawable/framebuffer pixels to NDC.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import base64
 from functools import lru_cache
 import math
+import zlib
 from typing import Iterable
 
 import numpy as np
@@ -81,100 +83,32 @@ class OverlaySubmission:
 
 
 # --------------------------------------------------------------------------- #
-# Built-in 5x7 bitmap font atlas
+# Modern proportional UI font atlas (Poppins SemiBold, OFL 1.1)
 # --------------------------------------------------------------------------- #
 
-_FONT_GLYPHS: dict[str, tuple[str, ...]] = {
-    " ": ("00000", "00000", "00000", "00000", "00000", "00000", "00000"),
-    "A": ("01110", "10001", "10001", "11111", "10001", "10001", "10001"),
-    "B": ("11110", "10001", "10001", "11110", "10001", "10001", "11110"),
-    "C": ("01110", "10001", "10000", "10000", "10000", "10001", "01110"),
-    "D": ("11110", "10001", "10001", "10001", "10001", "10001", "11110"),
-    "E": ("11111", "10000", "10000", "11110", "10000", "10000", "11111"),
-    "F": ("11111", "10000", "10000", "11110", "10000", "10000", "10000"),
-    "G": ("01110", "10001", "10000", "10111", "10001", "10001", "01111"),
-    "H": ("10001", "10001", "10001", "11111", "10001", "10001", "10001"),
-    "I": ("01110", "00100", "00100", "00100", "00100", "00100", "01110"),
-    "J": ("00111", "00010", "00010", "00010", "00010", "10010", "01100"),
-    "K": ("10001", "10010", "10100", "11000", "10100", "10010", "10001"),
-    "L": ("10000", "10000", "10000", "10000", "10000", "10000", "11111"),
-    "M": ("10001", "11011", "10101", "10101", "10001", "10001", "10001"),
-    "N": ("10001", "11001", "10101", "10011", "10001", "10001", "10001"),
-    "O": ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
-    "P": ("11110", "10001", "10001", "11110", "10000", "10000", "10000"),
-    "Q": ("01110", "10001", "10001", "10001", "10101", "10010", "01101"),
-    "R": ("11110", "10001", "10001", "11110", "10100", "10010", "10001"),
-    "S": ("01111", "10000", "10000", "01110", "00001", "00001", "11110"),
-    "T": ("11111", "00100", "00100", "00100", "00100", "00100", "00100"),
-    "U": ("10001", "10001", "10001", "10001", "10001", "10001", "01110"),
-    "V": ("10001", "10001", "10001", "10001", "10001", "01010", "00100"),
-    "W": ("10001", "10001", "10001", "10101", "10101", "10101", "01010"),
-    "X": ("10001", "10001", "01010", "00100", "01010", "10001", "10001"),
-    "Y": ("10001", "10001", "01010", "00100", "00100", "00100", "00100"),
-    "Z": ("11111", "00001", "00010", "00100", "01000", "10000", "11111"),
-    "0": ("01110", "10001", "10011", "10101", "11001", "10001", "01110"),
-    "1": ("00100", "01100", "00100", "00100", "00100", "00100", "01110"),
-    "2": ("01110", "10001", "00001", "00010", "00100", "01000", "11111"),
-    "3": ("11110", "00001", "00001", "01110", "00001", "00001", "11110"),
-    "4": ("00010", "00110", "01010", "10010", "11111", "00010", "00010"),
-    "5": ("11111", "10000", "11110", "00001", "00001", "10001", "01110"),
-    "6": ("00110", "01000", "10000", "11110", "10001", "10001", "01110"),
-    "7": ("11111", "00001", "00010", "00100", "01000", "01000", "01000"),
-    "8": ("01110", "10001", "10001", "01110", "10001", "10001", "01110"),
-    "9": ("01110", "10001", "10001", "01111", "00001", "00010", "01100"),
-    ".": ("00000", "00000", "00000", "00000", "00000", "00110", "00110"),
-    ",": ("00000", "00000", "00000", "00000", "00110", "00100", "01000"),
-    ":": ("00000", "00110", "00110", "00000", "00110", "00110", "00000"),
-    ";": ("00000", "00110", "00110", "00000", "00110", "00100", "01000"),
-    "/": ("00001", "00010", "00010", "00100", "01000", "01000", "10000"),
-    "\\": ("10000", "01000", "01000", "00100", "00010", "00010", "00001"),
-    "-": ("00000", "00000", "00000", "11111", "00000", "00000", "00000"),
-    "_": ("00000", "00000", "00000", "00000", "00000", "00000", "11111"),
-    "+": ("00000", "00100", "00100", "11111", "00100", "00100", "00000"),
-    "=": ("00000", "00000", "11111", "00000", "11111", "00000", "00000"),
-    "%": ("11001", "11010", "00010", "00100", "01000", "01011", "10011"),
-    "(": ("00010", "00100", "01000", "01000", "01000", "00100", "00010"),
-    ")": ("01000", "00100", "00010", "00010", "00010", "00100", "01000"),
-    "[": ("01110", "01000", "01000", "01000", "01000", "01000", "01110"),
-    "]": ("01110", "00010", "00010", "00010", "00010", "00010", "01110"),
-    "<": ("00010", "00100", "01000", "10000", "01000", "00100", "00010"),
-    ">": ("01000", "00100", "00010", "00001", "00010", "00100", "01000"),
-    "?": ("01110", "10001", "00001", "00010", "00100", "00000", "00100"),
-    "!": ("00100", "00100", "00100", "00100", "00100", "00000", "00100"),
-    "'": ("00100", "00100", "01000", "00000", "00000", "00000", "00000"),
-    '"': ("01010", "01010", "01010", "00000", "00000", "00000", "00000"),
-    "#": ("01010", "01010", "11111", "01010", "11111", "01010", "01010"),
-    "*": ("00000", "10101", "01110", "11111", "01110", "10101", "00000"),
-    "|": ("00100", "00100", "00100", "00100", "00100", "00100", "00100"),
-    "&": ("01100", "10010", "10100", "01000", "10101", "10010", "01101"),
-    "@": ("01110", "10001", "10111", "10101", "10111", "10000", "01110"),
-    "^": ("00100", "01010", "10001", "00000", "00000", "00000", "00000"),
-    "`": ("01000", "00100", "00010", "00000", "00000", "00000", "00000"),
-    "{": ("00110", "00100", "00100", "01000", "00100", "00100", "00110"),
-    "}": ("01100", "00100", "00100", "00010", "00100", "00100", "01100"),
-    "~": ("00000", "00000", "01001", "10110", "00000", "00000", "00000"),
-}
+from .font_data import (
+    FONT_ADVANCES,
+    FONT_ATLAS_DEFLATE_B64,
+    FONT_ATLAS_HEIGHT,
+    FONT_ATLAS_WIDTH,
+    FONT_CELL_HEIGHT,
+    FONT_CELL_WIDTH,
+    FONT_COLUMNS,
+    FONT_EM_SIZE,
+    FONT_LEFT_PAD,
+    FONT_LINE_HEIGHT,
+    FONT_TOP_PAD,
+)
 
-ATLAS_COLS = 16
-CELL_SIZE = 8
-ATLAS_WIDTH = ATLAS_COLS * CELL_SIZE
+ATLAS_WIDTH = FONT_ATLAS_WIDTH
+ATLAS_HEIGHT = FONT_ATLAS_HEIGHT
+ATLAS_COLS = FONT_COLUMNS
+CELL_SIZE = FONT_CELL_WIDTH
 FIRST_GLYPH = 32
 LAST_GLYPH = 126
 GLYPH_CELLS = LAST_GLYPH - FIRST_GLYPH + 1
-# Cell 0 is reserved as a solid white texel block for rectangles/panels.
 TOTAL_CELLS = GLYPH_CELLS + 1
-ATLAS_ROWS = math.ceil(TOTAL_CELLS / ATLAS_COLS)
-ATLAS_HEIGHT = ATLAS_ROWS * CELL_SIZE
-
-# Rendering metrics (pixels at scale 1).
-FONT_SCALE = 2
-GLYPH_W = 5
-GLYPH_H = 7
-CHAR_ADVANCE = (GLYPH_W + 1) * FONT_SCALE
-LINE_HEIGHT = (GLYPH_H + 2) * FONT_SCALE
-PANEL_PADDING = 8
-PANEL_GAP = 8
-PANEL_MARGIN = 12
+DEFAULT_FONT_SIZE = 16.0
 
 
 def _glyph_index(ch: str) -> int:
@@ -184,63 +118,72 @@ def _glyph_index(ch: str) -> int:
     return 1 + (code - FIRST_GLYPH)
 
 
+def _glyph_advance(ch: str) -> float:
+    code = ord(ch)
+    if code < FIRST_GLYPH or code > LAST_GLYPH:
+        code = ord("?")
+    return float(FONT_ADVANCES[code - FIRST_GLYPH])
+
+
 @lru_cache(maxsize=1)
 def build_bitmap_font_atlas() -> bytes:
-    """Build the RGBA8 bitmap font atlas (white RGB, alpha mask).
-
-    Cell 0 is fully opaque white (used for solid quads). Cells 1..95 contain
-    printable ASCII glyphs laid out row-major.
-    """
-    data = bytearray(ATLAS_WIDTH * ATLAS_HEIGHT * 4)
-    # Cell 0: solid white.
-    for y in range(CELL_SIZE):
-        for x in range(CELL_SIZE):
-            idx = (y * ATLAS_WIDTH + x) * 4
-            data[idx:idx + 4] = b"\xff\xff\xff\xff"
-
-    for code in range(FIRST_GLYPH, LAST_GLYPH + 1):
-        ch = chr(code)
-        if ch.islower():
-            ch = ch.upper()
-        rows = _FONT_GLYPHS.get(ch, _FONT_GLYPHS["?"])
-        cell = _glyph_index(chr(code))
-        col = cell % ATLAS_COLS
-        row = cell // ATLAS_COLS
-        ox = col * CELL_SIZE + 1
-        oy = row * CELL_SIZE
-        for gy, pattern in enumerate(rows):
-            for gx, bit in enumerate(pattern):
-                if bit != "1":
-                    continue
-                px = ox + gx
-                py = oy + gy
-                if px >= ATLAS_WIDTH or py >= ATLAS_HEIGHT:
-                    continue
-                idx = (py * ATLAS_WIDTH + px) * 4
-                data[idx:idx + 4] = b"\xff\xff\xff\xff"
-    return bytes(data)
+    """Build the RGBA8 font atlas (white RGB, alpha coverage)."""
+    raw = zlib.decompress(base64.b64decode(FONT_ATLAS_DEFLATE_B64), -zlib.MAX_WBITS)
+    expected = ATLAS_WIDTH * ATLAS_HEIGHT * 4
+    if len(raw) != expected:
+        raise ValueError("Font atlas data size mismatch")
+    return raw
 
 
-def glyph_uv(ch: str, atlas_width: int = ATLAS_WIDTH, atlas_height: int = ATLAS_HEIGHT) -> tuple[float, float, float, float]:
-    """Return (u0, v0, u1, v1) for a glyph's 5x7 pixel block."""
+def glyph_uv(
+    ch: str,
+    atlas_width: int = ATLAS_WIDTH,
+    atlas_height: int = ATLAS_HEIGHT,
+) -> tuple[float, float, float, float]:
+    """Return (u0, v0, u1, v1) for a glyph cell."""
     if ch == " ":
         return (0.0, 0.0, 0.0, 0.0)
-    cell = _glyph_index(ch.upper())
+    cell = _glyph_index(ch)
     col = cell % ATLAS_COLS
     row = cell // ATLAS_COLS
-    x0 = col * CELL_SIZE + 1
-    y0 = row * CELL_SIZE
+    x0 = col * FONT_CELL_WIDTH
+    y0 = row * FONT_CELL_HEIGHT
     return (
         x0 / atlas_width,
         y0 / atlas_height,
-        (x0 + GLYPH_W) / atlas_width,
-        (y0 + GLYPH_H) / atlas_height,
+        (x0 + FONT_CELL_WIDTH) / atlas_width,
+        (y0 + FONT_CELL_HEIGHT) / atlas_height,
     )
 
 
-def white_uv(atlas_width: int = ATLAS_WIDTH, atlas_height: int = ATLAS_HEIGHT) -> tuple[float, float]:
+def white_uv(
+    atlas_width: int = ATLAS_WIDTH,
+    atlas_height: int = ATLAS_HEIGHT,
+) -> tuple[float, float]:
     """Return the UV of the centre of the solid-white atlas cell."""
-    return (CELL_SIZE * 0.5 / atlas_width, CELL_SIZE * 0.5 / atlas_height)
+    return (
+        FONT_CELL_WIDTH * 0.5 / atlas_width,
+        FONT_CELL_HEIGHT * 0.5 / atlas_height,
+    )
+
+
+def font_scale(font_size: float) -> float:
+    return max(0.001, float(font_size) / FONT_EM_SIZE)
+
+
+def font_line_height(font_size: float = DEFAULT_FONT_SIZE) -> float:
+    return FONT_LINE_HEIGHT * font_scale(font_size)
+
+
+DEFAULT_LINE_HEIGHT = font_line_height(DEFAULT_FONT_SIZE)
+# Approximate average advance for panel-size estimation.
+CHAR_ADVANCE = 9.0
+LINE_HEIGHT = DEFAULT_LINE_HEIGHT
+# Backward-compatible default size name.
+FONT_SCALE = DEFAULT_FONT_SIZE
+PANEL_PADDING = 8
+PANEL_GAP = 8
+PANEL_MARGIN = 12
 
 
 def ortho_projection(width: int, height: int) -> np.ndarray:
@@ -344,25 +287,29 @@ def _append_text(
     y: float,
     text: str,
     color: tuple[float, float, float, float],
-    scale: int,
+    font_size: float,
     clip_w: int,
     clip_h: int,
     atlas_width: int = ATLAS_WIDTH,
     atlas_height: int = ATLAS_HEIGHT,
 ) -> float:
-    """Append a text run; returns the pixel width consumed."""
-    advance = (GLYPH_W + 1) * scale
-    gw = GLYPH_W * scale
-    gh = GLYPH_H * scale
+    """Append a proportional text run; returns the pixel width consumed."""
+    scale = font_scale(font_size)
+    cell_w = FONT_CELL_WIDTH * scale
+    cell_h = FONT_CELL_HEIGHT * scale
+    x_off = FONT_LEFT_PAD * scale
+    y_off = FONT_TOP_PAD * scale
     cursor = x
     for ch in text:
+        advance = _glyph_advance(ch) * scale
         if ch == " ":
             cursor += advance
             continue
         u0, v0, u1, v1 = glyph_uv(ch, atlas_width, atlas_height)
         _append_quad(
             vertices, indices,
-            cursor, y, cursor + gw, y + gh,
+            cursor - x_off, y - y_off,
+            cursor - x_off + cell_w, y - y_off + cell_h,
             u0, v0, u1, v1,
             color, clip_w, clip_h,
         )
@@ -370,8 +317,12 @@ def _append_text(
     return cursor - x
 
 
-def text_pixel_width(text: str, scale: int = FONT_SCALE) -> float:
-    return len(text) * (GLYPH_W + 1) * scale
+def text_pixel_width(text: str, font_size: float = DEFAULT_FONT_SIZE) -> float:
+    scale = font_scale(font_size)
+    total = 0.0
+    for ch in str(text):
+        total += _glyph_advance(ch)
+    return total * scale
 
 
 def _normalize_color(color: object) -> tuple[float, float, float, float]:
@@ -534,7 +485,7 @@ void main() {
             data=self.atlas_rgba,
         )
         if hasattr(device, "set_texture_filter"):
-            device.set_texture_filter(self.atlas_texture, linear=False)
+            device.set_texture_filter(self.atlas_texture, linear=True)
         layout = VertexLayout(
             attributes=(
                 VertexAttribute(name="position", format=VertexFormat.FLOAT2, slot=0, offset=0),
@@ -583,7 +534,7 @@ void main() {
             if title:
                 _append_text(
                     vertices, indices, text_x, text_y, title, color,
-                    FONT_SCALE, vw, vh, self.atlas_width, self.atlas_height,
+                    DEFAULT_FONT_SIZE, vw, vh, self.atlas_width, self.atlas_height,
                 )
             text_y += LINE_HEIGHT
             try:
@@ -609,7 +560,7 @@ void main() {
                 _append_text(
                     vertices, indices, text_x, text_y, str(line),
                     _SELECT_TEXT if selected else _TEXT_COLOR,
-                    FONT_SCALE, vw, vh, self.atlas_width, self.atlas_height,
+                    DEFAULT_FONT_SIZE, vw, vh, self.atlas_width, self.atlas_height,
                 )
                 text_y += LINE_HEIGHT
         return vertices, indices
@@ -737,10 +688,10 @@ void main() {
                 _append_rect(vertices, indices, x + w - bw, y + bw, bw, h - bw * 2.0, color, vw, vh, self.atlas_width, self.atlas_height)
         for text in texts:
             value = str(getattr(text, "text", "") or "")
-            scale = max(1, int(round(float(getattr(text, "font_size", 14.0)) / 8.0)))
+            font_size = float(getattr(text, "font_size", 14.0))
             lines = value.split("\n") if value else [""]
-            line_height = (GLYPH_H + 2) * scale
-            w = max((text_pixel_width(line, scale) for line in lines), default=0.0)
+            line_height = font_line_height(font_size)
+            w = max((text_pixel_width(line, font_size) for line in lines), default=0.0)
             h = max(1, len(lines)) * line_height
             x = float(getattr(text, "x", 0.0))
             y = float(getattr(text, "y", 0.0))
@@ -750,7 +701,7 @@ void main() {
             for line_index, line in enumerate(lines):
                 _append_text(
                     vertices, indices, x, y + line_index * line_height, line,
-                    color, scale, vw, vh, self.atlas_width, self.atlas_height,
+                    color, font_size, vw, vh, self.atlas_width, self.atlas_height,
                 )
         if indices:
             self._draw_geometry(vertices, indices, vw, vh, scissor=scissor)
@@ -911,7 +862,9 @@ __all__ = [
     "ATLAS_HEIGHT",
     "ATLAS_COLS",
     "CELL_SIZE",
+    "DEFAULT_FONT_SIZE",
     "FONT_SCALE",
     "CHAR_ADVANCE",
     "LINE_HEIGHT",
+    "font_line_height",
 ]

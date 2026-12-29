@@ -49,6 +49,7 @@ from .overlay import (
     white_uv,
     compute_panel_rects,
     text_pixel_width,
+    font_line_height,
 )
 from .volumetrics import (
     VolumeSourceType,
@@ -94,5 +95,5 @@ __all__ = [
     "UISettings", "UIRenderer", "UIAnchor", "UIRect", "UIText",
     "OverlayPanel", "OverlaySubmission", "OverlayRenderer",
     "ortho_projection", "build_bitmap_font_atlas", "glyph_uv", "white_uv",
-    "compute_panel_rects", "text_pixel_width",
+    "compute_panel_rects", "text_pixel_width", "font_line_height",
 ]

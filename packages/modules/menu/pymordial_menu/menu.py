@@ -6,28 +6,24 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from engine import Module, build_manifest
-from engine.graphics.renderer.overlay import GLYPH_H, text_pixel_width
+from engine.graphics.renderer.overlay import font_line_height, text_pixel_width
 from engine.graphics.renderer.ui import UIAnchor, UIRect, UIText
 from engine.input.types import Key, MouseButton
 
 
-def _text_scale(font_size: float) -> int:
-    return max(1, int(round(float(font_size) / 8.0)))
-
-
-def _truncate_text(text: str, max_width: float, scale: int) -> str:
-    if text_pixel_width(text, scale) <= max_width:
+def _truncate_text(text: str, max_width: float, font_size: float) -> str:
+    if text_pixel_width(text, font_size) <= max_width:
         return text
     suffix = "..."
     trimmed = text
-    while trimmed and text_pixel_width(trimmed + suffix, scale) > max_width:
+    while trimmed and text_pixel_width(trimmed + suffix, font_size) > max_width:
         trimmed = trimmed[:-1]
     return (trimmed.rstrip() + suffix) if trimmed else ""
 
 
-def _wrap_text(text: str, max_width: float, scale: int, max_lines: int = 2) -> str:
+def _wrap_text(text: str, max_width: float, font_size: float, max_lines: int = 2) -> str:
     if max_lines <= 1:
-        return _truncate_text(text, max_width, scale)
+        return _truncate_text(text, max_width, font_size)
     words = str(text).split()
     if not words:
         return ""
@@ -35,7 +31,7 @@ def _wrap_text(text: str, max_width: float, scale: int, max_lines: int = 2) -> s
     current = ""
     for word in words:
         candidate = word if not current else f"{current} {word}"
-        if text_pixel_width(candidate, scale) <= max_width:
+        if text_pixel_width(candidate, font_size) <= max_width:
             current = candidate
             continue
         if current:
@@ -47,10 +43,9 @@ def _wrap_text(text: str, max_width: float, scale: int, max_lines: int = 2) -> s
         lines.append(current)
     if not lines:
         return ""
-    consumed = " ".join(lines)
     # If there is remaining text, ellipsize the last visible line.
     if len(" ".join(lines).split()) < len(words):
-        lines[-1] = _truncate_text(lines[-1] + " ...", max_width, scale)
+        lines[-1] = _truncate_text(lines[-1] + " ...", max_width, font_size)
     return "\n".join(lines[:max_lines])
 
 
@@ -196,17 +191,17 @@ class Menu:
             )
         )
         content_w = max(1.0, panel_w - padding * 2.0)
-        title_scale = _text_scale(18.0)
-        item_scale = _text_scale(16.0)
-        desc_scale = _text_scale(14.0)
-        footer_scale = _text_scale(12.0)
-        title_text = _truncate_text(self.title, content_w, title_scale)
+        title_size = 18.0 * scale
+        item_size = 16.0 * scale
+        desc_size = 14.0 * scale
+        footer_size = 12.0 * scale
+        title_text = _truncate_text(self.title, content_w, title_size)
         ui.add_text(
             UIText(
                 panel_x + padding,
                 panel_y + padding,
                 title_text,
-                font_size=18.0,
+                font_size=title_size,
                 color=theme.title_color,
                 layer=11,
                 anchor=UIAnchor.TOP_LEFT,
@@ -235,23 +230,32 @@ class Menu:
                         anchor=UIAnchor.TOP_LEFT,
                     )
                 )
+                ui.add_rect(
+                    UIRect(
+                        row_x,
+                        row_y,
+                        4.0 * scale,
+                        item_h,
+                        color=theme.title_color,
+                        layer=12,
+                        anchor=UIAnchor.TOP_LEFT,
+                    )
+                )
             label = item.label
             if not item.enabled:
-                label = f"{label}  [LOCKED]"
-            elif selected:
-                label = f"> {label}"
+                label = f"{label}  (Locked)"
             color = (
                 theme.disabled_color
                 if not item.enabled
                 else (theme.selected_color if selected else theme.item_color)
             )
-            label = _truncate_text(label, max(1.0, row_w - 8.0 * scale), item_scale)
+            label = _truncate_text(label, max(1.0, row_w - 16.0 * scale), item_size)
             ui.add_text(
                 UIText(
-                    row_x + 8.0 * scale,
-                    row_y + 5.0 * scale,
+                    row_x + 12.0 * scale,
+                    row_y + (item_h - item_size) * 0.5 - 1.0 * scale,
                     label,
-                    font_size=16.0,
+                    font_size=item_size,
                     color=color,
                     layer=12,
                     anchor=UIAnchor.TOP_LEFT,
@@ -265,27 +269,27 @@ class Menu:
         current = self.current_item
         desc_text = current.description if current is not None else ""
         if len(desc_text) > 0:
-            desc_line_h = (GLYPH_H + 2) * desc_scale
+            desc_line_h = font_line_height(desc_size)
             max_desc_lines = max(1, int(desc_h // max(desc_line_h, 1)))
-            wrapped = _wrap_text(desc_text, content_w, desc_scale, max_desc_lines)
+            wrapped = _wrap_text(desc_text, content_w, desc_size, max_desc_lines)
             ui.add_text(
                 UIText(
                     panel_x + padding,
                     desc_y + 4.0 * scale,
                     wrapped,
-                    font_size=14.0,
+                    font_size=desc_size,
                     color=theme.description_color,
                     layer=12,
                     anchor=UIAnchor.TOP_LEFT,
                 )
             )
-        footer = _truncate_text(self.footer_text, content_w, footer_scale)
+        footer = _truncate_text(self.footer_text, content_w, footer_size)
         ui.add_text(
             UIText(
                 panel_x + padding,
                 panel_y + panel_h - padding - 14.0 * scale,
                 footer,
-                font_size=12.0,
+                font_size=footer_size,
                 color=theme.footer_color,
                 layer=12,
                 anchor=UIAnchor.TOP_LEFT,
