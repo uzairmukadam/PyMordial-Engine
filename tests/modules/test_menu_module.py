@@ -4,7 +4,17 @@ from types import SimpleNamespace
 
 from engine.graphics.renderer.ui import UIRenderer
 from engine.input.types import Key, MouseButton
-from pymordial_menu import Menu, MenuItem, MenuModule, MenuTheme
+from pymordial_menu import (
+    ChoiceItem,
+    InfoItem,
+    ListMenuStyle,
+    Menu,
+    MenuItem,
+    MenuModule,
+    MenuTheme,
+    SliderItem,
+    ToggleItem,
+)
 
 
 class _FakeInput:
@@ -97,9 +107,161 @@ def test_menu_renders_through_core_ui_renderer():
     assert rects
     assert any(text.text == "PAUSE" for text in texts)
     assert any(text.text == "Options" for text in texts)
-    assert any("Configure the game" == text.text for text in texts)
-    rx, ry, _rw, _rh, _idx = menu._row_rects[0]
+    assert not any("Configure the game" in text.text for text in texts)
+    rx, ry, _rw, _rh, _idx, _zone = menu._row_rects[0]
     assert menu.hit_test(rx + 4.0, ry + 2.0) == 0
+
+
+def test_control_items_adjust_values_and_display_values():
+    state = {"flag": False, "choice": "a", "scale": 0.5}
+    menu = Menu(
+        "SETTINGS",
+        [
+            ToggleItem(
+                "flag",
+                "Flag",
+                get=lambda: state["flag"],
+                set=lambda value: state.__setitem__("flag", bool(value)),
+            ),
+            ChoiceItem(
+                "choice",
+                "Choice",
+                options=("a", "b", "c"),
+                get=lambda: state["choice"],
+                set=lambda value: state.__setitem__("choice", value),
+            ),
+            SliderItem(
+                "scale",
+                "Scale",
+                minimum=0.5,
+                maximum=1.0,
+                step=0.25,
+                get=lambda: state["scale"],
+                set=lambda value: state.__setitem__("scale", float(value)),
+            ),
+            InfoItem("info", "Info", get=lambda: state["choice"]),
+        ],
+    )
+    module = MenuModule()
+    app = _FakeApp()
+    module.on_attach(app)
+    module.open(menu)
+
+    app.input.pressed = {Key.RETURN}
+    module.on_update(app, 1.0 / 60.0)
+    assert state["flag"] is True
+
+    app.input.pressed = {Key.DOWN}
+    module.on_update(app, 1.0 / 60.0)
+    app.input.pressed = {Key.RIGHT}
+    module.on_update(app, 1.0 / 60.0)
+    assert state["choice"] == "b"
+
+    app.input.pressed = {Key.LEFT}
+    module.on_update(app, 1.0 / 60.0)
+    assert state["choice"] == "a"
+
+    app.input.pressed = {Key.DOWN}
+    module.on_update(app, 1.0 / 60.0)
+    for _ in range(4):
+        app.input.pressed = {Key.RIGHT}
+        module.on_update(app, 1.0 / 60.0)
+    assert state["scale"] == 1.0
+
+
+def test_control_values_render_in_default_skin():
+    state = {"flag": True}
+    menu = Menu(
+        "SETTINGS",
+        [
+            ToggleItem(
+                "flag",
+                "Flag",
+                get=lambda: state["flag"],
+                set=lambda value: state.__setitem__("flag", bool(value)),
+            )
+        ],
+    )
+    ui = UIRenderer(SimpleNamespace())
+    menu.render(ui, 1280, 720, ListMenuStyle())
+    texts = ui.get_texts()
+    assert any(text.text == "On" for text in texts)
+
+
+def test_secondary_horizontal_list_actions_and_focus():
+    fired = {"apply": 0, "back": 0}
+    menu = Menu(
+        "SETTINGS",
+        [MenuItem("option", "Option")],
+        secondary_items=[
+            MenuItem("apply", "Apply", action=lambda: fired.__setitem__("apply", fired["apply"] + 1)),
+            MenuItem("back", "Back", action=lambda: fired.__setitem__("back", fired["back"] + 1)),
+        ],
+    )
+    module = MenuModule()
+    app = _FakeApp()
+    module.on_attach(app)
+    module.open(menu)
+
+    # Down from the last main item moves focus to the secondary bar.
+    app.input.pressed = {Key.DOWN}
+    module.on_update(app, 1.0 / 60.0)
+    assert menu.focus == "secondary"
+
+    # Right moves the secondary selection, Enter activates it.
+    app.input.pressed = {Key.RIGHT}
+    module.on_update(app, 1.0 / 60.0)
+    assert menu.secondary_selected == 1
+    app.input.pressed = {Key.RETURN}
+    module.on_update(app, 1.0 / 60.0)
+    assert fired["back"] == 1
+
+    # Up returns focus to the main list.
+    app.input.pressed = {Key.UP}
+    module.on_update(app, 1.0 / 60.0)
+    assert menu.focus == "main"
+
+
+def test_default_skin_renders_secondary_list_and_returns_regions():
+    menu = Menu(
+        "SETTINGS",
+        [MenuItem("option", "Option")],
+        secondary_items=[
+            MenuItem("apply", "Apply"),
+            MenuItem("back", "Back"),
+        ],
+    )
+    ui = UIRenderer(SimpleNamespace())
+    menu.render(ui, 1280, 720, ListMenuStyle())
+    texts = [text.text for text in ui.get_texts()]
+    assert "Apply" in texts
+    assert "Back" in texts
+    assert menu.hit_test_target(0.0, 0.0) is None
+    assert menu._secondary_row_rects
+
+
+def test_custom_skin_receives_render_and_returns_hit_regions():
+    class _Skin:
+        def __init__(self):
+            self.calls = []
+
+        def render(self, ui, menu, width, height):
+            self.calls.append((menu.title, width, height))
+            return [
+                (10.0, 20.0, 100.0, 30.0, 0, "main"),
+                (10.0, 50.0, 100.0, 30.0, 1, "main"),
+            ]
+
+    skin = _Skin()
+    menu = Menu("CUSTOM", [MenuItem("a", "A"), MenuItem("b", "B")])
+    module = MenuModule(skin=skin)
+    app = _FakeApp()
+    module.on_attach(app)
+    module.open(menu)
+    ui = UIRenderer(SimpleNamespace())
+    module.render(ui, 800, 600)
+    assert skin.calls == [("CUSTOM", 800, 600)]
+    assert menu.hit_test(20.0, 60.0) == 1
 
 
 def test_ui_renderer_supports_multiline_text_borders_and_anchors():

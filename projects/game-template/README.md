@@ -81,6 +81,11 @@ MainMenuState -> GameplayState -> MainMenuState
 
 In gameplay, press **ESC** to open the pause menu and return to the main menu.
 
+The main menu's **Settings** screen is owned by the template itself and uses
+the module's generic `ChoiceItem`, `ToggleItem`, and `SliderItem` controls to
+edit Core graphics settings without changing the menu module. Changes are
+staged locally; **Apply** commits them and **Back** discards them.
+
 ## Debug menus
 
 The template uses Core's `Renderer`, so the developer debug menus
