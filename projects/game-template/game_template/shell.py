@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import engine
 from engine.graphics.renderer import Renderer, RendererSettings
-from pymordial_menu import MenuModule, MenuTheme
+from pymordial_menu import ListMenuStyle, ListPanelStyle, MenuModule
 
 from game_template.config import GameConfig
 from game_template.states.base import GameState
@@ -50,9 +50,17 @@ class GameShell:
             far=100.0,
         )
 
-        self.menu_module = MenuModule(
-            MenuTheme(panel_width=420.0, max_visible_items=5)
+        # Shared menu style: every menu opens in the bottom-left corner.
+        self.menu_style = ListMenuStyle(
+            max_visible_items=5,
+            panel=ListPanelStyle(
+                width=320.0,
+                align_h="left",
+                align_v="bottom",
+                margin=32.0,
+            ),
         )
+        self.menu_module = MenuModule(self.menu_style)
         self.app.add_module_instance(self.menu_module)
         self.app.add_module_instance(_StateUpdateModule(self))
 

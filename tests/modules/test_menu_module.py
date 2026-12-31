@@ -7,7 +7,12 @@ from engine.input.types import Key, MouseButton
 from pymordial_menu import (
     ChoiceItem,
     InfoItem,
+    ListDescriptionStyle,
     ListMenuStyle,
+    ListPanelStyle,
+    ListRowStyle,
+    ListSecondaryStyle,
+    ListTitleStyle,
     Menu,
     MenuItem,
     MenuModule,
@@ -262,6 +267,86 @@ def test_custom_skin_receives_render_and_returns_hit_regions():
     module.render(ui, 800, 600)
     assert skin.calls == [("CUSTOM", 800, 600)]
     assert menu.hit_test(20.0, 60.0) == 1
+
+
+def test_style_sections_and_overrides():
+    base = ListMenuStyle()
+    style = base.with_overrides(
+        panel=ListPanelStyle(width=500.0, align_h="left"),
+        rows=ListRowStyle(height=30.0, accent_side="right"),
+    )
+    assert style.panel.width == 500.0
+    assert style.panel.align_h == "left"
+    assert style.rows.accent_side == "right"
+    # Original style is unchanged (frozen-like override semantics).
+    assert base.panel.width == 420.0
+
+
+def test_panel_title_alignment_and_optional_description():
+    style = ListMenuStyle(
+        scale_to_reference=False,
+        panel=ListPanelStyle(
+            width=240.0,
+            align_h="left",
+            align_v="top",
+            offset_x=10.0,
+            offset_y=20.0,
+        ),
+        title=ListTitleStyle(align="center", uppercase=True),
+        description=ListDescriptionStyle(enabled=True),
+    )
+    menu = Menu(
+        "settings",
+        [MenuItem("a", "A", description="Helpful text")],
+    )
+    ui = UIRenderer(SimpleNamespace())
+    menu.render(ui, 1000, 600, style)
+    panel = ui.get_rects()[0]
+    assert abs(panel.x - (48.0 + 10.0)) < 1e-4
+    assert abs(panel.y - (48.0 + 20.0)) < 1e-4
+    texts = ui.get_texts()
+    assert any(text.text == "SETTINGS" for text in texts)
+    assert any("Helpful text" in text.text for text in texts)
+
+
+def test_per_menu_style_override_used_by_module():
+    menu = Menu(
+        "CUSTOM STYLE",
+        [MenuItem("a", "A")],
+        style=ListMenuStyle(
+            scale_to_reference=False,
+            panel=ListPanelStyle(width=300.0),
+        ),
+    )
+    module = MenuModule()
+    app = _FakeApp()
+    module.on_attach(app)
+    module.open(menu)
+    ui = UIRenderer(SimpleNamespace())
+    module.render(ui, 800, 600)
+    panel = ui.get_rects()[0]
+    assert abs(panel.width - 300.0) < 1e-4
+
+
+def test_secondary_fixed_button_width_and_alignment():
+    menu = Menu(
+        "SETTINGS",
+        [MenuItem("a", "A")],
+        secondary_items=[MenuItem("apply", "Apply"), MenuItem("back", "Back")],
+    )
+    style = ListMenuStyle(
+        scale_to_reference=False,
+        secondary=ListSecondaryStyle(
+            align="left",
+            width_mode="fixed",
+            fixed_button_width=120.0,
+        ),
+    )
+    ui = UIRenderer(SimpleNamespace())
+    menu.render(ui, 1280, 720, style)
+    assert len(menu._secondary_row_rects) == 2
+    assert abs(menu._secondary_row_rects[0][2] - 120.0) < 1e-4
+    assert abs(menu._secondary_row_rects[1][2] - 120.0) < 1e-4
 
 
 def test_ui_renderer_supports_multiline_text_borders_and_anchors():

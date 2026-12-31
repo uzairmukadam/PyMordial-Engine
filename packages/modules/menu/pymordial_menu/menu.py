@@ -6,7 +6,7 @@ menu controls. Games own the menu contents and visual style/skin.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Protocol
 
 from engine import Module, build_manifest
@@ -136,7 +136,7 @@ class ChoiceItem:
         try:
             current = self.get()
             try:
-                index = list(self.options).index(current)
+                index = self.options.index(current)
             except ValueError:
                 index = -1
             next_index = (index + (1 if direction > 0 else -1)) % len(self.options)
@@ -223,6 +223,7 @@ class Menu:
     scroll_offset: int = 0
     footer_text: str = "ESC BACK   ENTER SELECT"
     skin: object | None = None
+    style: object | None = None
     secondary_items: list[object] = field(default_factory=list)
     focus: str = "main"
     secondary_selected: int = 0
@@ -361,72 +362,158 @@ class Menu:
 
     def render(self, ui, width: int, height: int, style: "ListMenuStyle | None" = None) -> None:
         """Draw via the default list skin (compatibility helper)."""
-        skin = ListMenuSkin(style or ListMenuStyle())
+        skin = ListMenuSkin(style or self.style or ListMenuStyle())
         regions = skin.render(ui, self, width, height)
         self.set_hit_regions(regions)
 
 
 # --------------------------------------------------------------------------- #
-# List menu style and skin
+# Section styles
 # --------------------------------------------------------------------------- #
 
 
-@dataclass(slots=True)
-class ListMenuStyle:
-    """Full parameterization for the default list-style menu skin."""
+class _StyleOverrides:
+    def with_overrides(self, **overrides):
+        return replace(self, **overrides)
 
-    reference_width: int = 1280
-    reference_height: int = 720
-    scale_to_reference: bool = True
-    panel_width: float = 420.0
+
+@dataclass(slots=True)
+class ListPanelStyle(_StyleOverrides):
+    width: float = 420.0
     margin: float = 48.0
     padding: float = 18.0
-    title_height: float = 42.0
-    item_height: float = 32.0
-    description_height: float = 54.0
-    max_visible_items: int = 7
-    title_font_size: float = 18.0
-    item_font_size: float = 16.0
-    description_font_size: float = 14.0
-    footer_font_size: float = 12.0
-    row_text_inset: float = 12.0
-    accent_bar_width: float = 4.0
-    value_gap: float = 16.0
-    locked_text: str = "(Locked)"
-    panel_color: tuple[float, float, float, float] = (0.035, 0.045, 0.06, 0.86)
-    panel_border_color: tuple[float, float, float, float] = (0.62, 0.52, 0.32, 0.95)
+    align_h: str = "center"
+    align_v: str = "center"
+    offset_x: float = 0.0
+    offset_y: float = 0.0
+    color: tuple[float, float, float, float] = (0.035, 0.045, 0.06, 0.86)
+    border_color: tuple[float, float, float, float] = (0.62, 0.52, 0.32, 0.95)
     border_width: float = 2.0
-    title_color: tuple[float, float, float, float] = (0.96, 0.84, 0.55, 1.0)
-    item_color: tuple[float, float, float, float] = (0.86, 0.89, 0.93, 1.0)
+    layer: int = 10
+
+
+@dataclass(slots=True)
+class ListTitleStyle(_StyleOverrides):
+    height: float = 42.0
+    font_size: float = 18.0
+    color: tuple[float, float, float, float] = (0.96, 0.84, 0.55, 1.0)
+    align: str = "left"
+    uppercase: bool = False
+    offset_y: float = 0.0
+    layer: int = 12
+
+
+@dataclass(slots=True)
+class ListRowStyle(_StyleOverrides):
+    height: float = 32.0
+    text_inset: float = 12.0
+    font_size: float = 16.0
+    color: tuple[float, float, float, float] = (0.86, 0.89, 0.93, 1.0)
     selected_color: tuple[float, float, float, float] = (1.0, 1.0, 1.0, 1.0)
     selected_background: tuple[float, float, float, float] = (0.36, 0.28, 0.15, 0.74)
     disabled_color: tuple[float, float, float, float] = (0.42, 0.44, 0.48, 1.0)
-    description_color: tuple[float, float, float, float] = (0.72, 0.76, 0.82, 1.0)
-    footer_color: tuple[float, float, float, float] = (0.56, 0.60, 0.66, 1.0)
-    value_color: tuple[float, float, float, float] = (0.86, 0.89, 0.93, 1.0)
+    locked_text: str = "(Locked)"
+    accent_side: str = "left"
+    accent_width: float = 4.0
     accent_color: tuple[float, float, float, float] | None = None
-    footer_height: float = 18.0
-    secondary_height: float = 38.0
-    secondary_gap: float = 14.0
-    secondary_button_gap: float = 10.0
-    secondary_padding_x: float = 18.0
-    secondary_font_size: float = 14.0
-    secondary_align: str = "right"
-    secondary_background: tuple[float, float, float, float] = (0.12, 0.14, 0.18, 0.7)
-    secondary_selected_background: tuple[float, float, float, float] = (0.36, 0.28, 0.15, 0.85)
-    secondary_border_color: tuple[float, float, float, float] = (0.62, 0.52, 0.32, 0.7)
-    secondary_border_width: float = 1.0
-    secondary_text_color: tuple[float, float, float, float] = (0.86, 0.89, 0.93, 1.0)
-    secondary_selected_text_color: tuple[float, float, float, float] = (1.0, 1.0, 1.0, 1.0)
-    secondary_disabled_color: tuple[float, float, float, float] = (0.42, 0.44, 0.48, 1.0)
-    panel_layer: int = 10
-    row_layer: int = 11
+    layer: int = 11
     accent_layer: int = 12
     text_layer: int = 12
 
 
+@dataclass(slots=True)
+class ListValueStyle(_StyleOverrides):
+    font_size: float | None = None
+    color: tuple[float, float, float, float] = (0.86, 0.89, 0.93, 1.0)
+    selected_color: tuple[float, float, float, float] = (1.0, 1.0, 1.0, 1.0)
+    disabled_color: tuple[float, float, float, float] = (0.42, 0.44, 0.48, 1.0)
+    gap: float = 16.0
+
+
+@dataclass(slots=True)
+class ListFooterStyle(_StyleOverrides):
+    height: float = 18.0
+    font_size: float = 12.0
+    color: tuple[float, float, float, float] = (0.56, 0.60, 0.66, 1.0)
+    align: str = "left"
+    offset_y: float = 0.0
+    layer: int = 12
+
+
+@dataclass(slots=True)
+class ListDescriptionStyle(_StyleOverrides):
+    enabled: bool = False
+    height: float = 54.0
+    font_size: float = 14.0
+    color: tuple[float, float, float, float] = (0.72, 0.76, 0.82, 1.0)
+    align: str = "left"
+
+
+@dataclass(slots=True)
+class ListSecondaryStyle(_StyleOverrides):
+    height: float = 38.0
+    gap: float = 14.0
+    button_gap: float = 10.0
+    padding_x: float = 18.0
+    font_size: float = 14.0
+    align: str = "right"
+    width_mode: str = "auto"  # "auto" or "fixed"
+    fixed_button_width: float = 140.0
+    background: tuple[float, float, float, float] = (0.12, 0.14, 0.18, 0.7)
+    selected_background: tuple[float, float, float, float] = (0.36, 0.28, 0.15, 0.85)
+    border_color: tuple[float, float, float, float] = (0.62, 0.52, 0.32, 0.7)
+    border_width: float = 1.0
+    text_color: tuple[float, float, float, float] = (0.86, 0.89, 0.93, 1.0)
+    selected_text_color: tuple[float, float, float, float] = (1.0, 1.0, 1.0, 1.0)
+    disabled_color: tuple[float, float, float, float] = (0.42, 0.44, 0.48, 1.0)
+    layer: int = 11
+    text_layer: int = 12
+
+
+@dataclass(slots=True)
+class ListMenuStyle(_StyleOverrides):
+    """Complete configurable style for the default list menu skin."""
+
+    reference_width: int = 1280
+    reference_height: int = 720
+    scale_to_reference: bool = True
+    max_visible_items: int = 7
+    panel: ListPanelStyle = field(default_factory=ListPanelStyle)
+    title: ListTitleStyle = field(default_factory=ListTitleStyle)
+    rows: ListRowStyle = field(default_factory=ListRowStyle)
+    values: ListValueStyle = field(default_factory=ListValueStyle)
+    description: ListDescriptionStyle = field(default_factory=ListDescriptionStyle)
+    footer: ListFooterStyle = field(default_factory=ListFooterStyle)
+    secondary: ListSecondaryStyle = field(default_factory=ListSecondaryStyle)
+
+
 # Backwards-compatible name for existing projects.
 MenuTheme = ListMenuStyle
+
+
+def _aligned_text_x(
+    left: float, width: float, padding: float, align: str
+) -> tuple[float, UIAnchor]:
+    value = str(align).lower()
+    if value == "center":
+        return left + width * 0.5, UIAnchor.TOP_CENTER
+    if value == "right":
+        return left + width - padding, UIAnchor.TOP_RIGHT
+    return left + padding, UIAnchor.TOP_LEFT
+
+
+def _aligned_position(total: float, size: float, margin: float, align: str) -> float:
+    value = str(align).lower()
+    if value == "left" or value == "top":
+        return margin
+    if value == "right" or value == "bottom":
+        return total - size - margin
+    return max(margin, min(total - size - margin, (total - size) * 0.5))
+
+
+# --------------------------------------------------------------------------- #
+# Default list skin
+# --------------------------------------------------------------------------- #
 
 
 class MenuSkin(Protocol):
@@ -456,30 +543,42 @@ class ListMenuSkin:
         self, ui, menu: Menu, width: int, height: int
     ) -> list[MenuHitRegion]:
         style = self.style
+        panel_style = style.panel
+        title_style = style.title
+        row_style = style.rows
+        value_style = style.values
+        footer_style = style.footer
+        desc_style = style.description
+        secondary_style = style.secondary
+
         menu._clamp()
         scale = self._theme_scale(style, width, height)
         visible_count = min(len(menu.items), max(1, int(style.max_visible_items)))
         menu._ensure_visible(visible_count)
 
-        panel_w = style.panel_width * scale
-        margin = style.margin * scale
-        padding = style.padding * scale
-        title_h = style.title_height * scale
-        item_h = style.item_height * scale
-        footer_h = style.footer_height * scale
+        panel_w = panel_style.width * scale
+        margin = panel_style.margin * scale
+        padding = panel_style.padding * scale
+        title_h = title_style.height * scale
+        item_h = row_style.height * scale
+        footer_h = footer_style.height * scale
         visible = max(1, visible_count) if menu.items else 0
         has_secondary = bool(menu.secondary_items)
-        secondary_h = style.secondary_height * scale if has_secondary else 0.0
-        secondary_gap = style.secondary_gap * scale if has_secondary else 0.0
+        secondary_h = secondary_style.height * scale if has_secondary else 0.0
+        secondary_gap = secondary_style.gap * scale if has_secondary else 0.0
+        desc_h = desc_style.height * scale if desc_style.enabled else 0.0
         panel_h = (
             padding * 2.0
             + title_h
             + visible * item_h
+            + desc_h
             + footer_h
             + (secondary_gap + secondary_h if has_secondary else 0.0)
         )
-        panel_x = max(margin, min(width - panel_w - margin, (width - panel_w) * 0.5))
-        panel_y = max(margin, (height - panel_h) * 0.5)
+        panel_x = _aligned_position(width, panel_w, margin, panel_style.align_h)
+        panel_y = _aligned_position(height, panel_h, margin, panel_style.align_v)
+        panel_x += panel_style.offset_x * scale
+        panel_y += panel_style.offset_y * scale
 
         ui.add_rect(
             UIRect(
@@ -487,35 +586,45 @@ class ListMenuSkin:
                 panel_y,
                 panel_w,
                 panel_h,
-                color=style.panel_color,
-                border_color=style.panel_border_color,
-                border_width=style.border_width * scale,
-                layer=style.panel_layer,
+                color=panel_style.color,
+                border_color=panel_style.border_color,
+                border_width=panel_style.border_width * scale,
+                layer=panel_style.layer,
                 anchor=UIAnchor.TOP_LEFT,
             )
         )
         content_w = max(1.0, panel_w - padding * 2.0)
-        title_size = style.title_font_size * scale
-        item_size = style.item_font_size * scale
-        footer_size = style.footer_font_size * scale
-        title_text = _truncate_text(menu.title, content_w, title_size)
+
+        # Title
+        title_size = title_style.font_size * scale
+        title_text = menu.title.upper() if title_style.uppercase else menu.title
+        title_text = _truncate_text(title_text, content_w, title_size)
+        title_x, title_anchor = _aligned_text_x(
+            panel_x, panel_w, padding, title_style.align
+        )
         ui.add_text(
             UIText(
-                panel_x + padding,
-                panel_y + padding,
+                title_x,
+                panel_y + padding + title_style.offset_y * scale,
                 title_text,
                 font_size=title_size,
-                color=style.title_color,
-                layer=style.text_layer,
-                anchor=UIAnchor.TOP_LEFT,
+                color=title_style.color,
+                layer=title_style.layer,
+                anchor=title_anchor,
             )
         )
 
+        # Main rows
         rows: list[MenuHitRegion] = []
         row_y = panel_y + padding + title_h
         row_x = panel_x + padding
         row_w = panel_w - padding * 2.0
-        accent_color = style.accent_color or style.title_color
+        item_size = row_style.font_size * scale
+        value_size = (
+            (value_style.font_size if value_style.font_size is not None else row_style.font_size)
+            * scale
+        )
+        accent_color = row_style.accent_color or title_style.color
         for offset in range(visible):
             index = menu.scroll_offset + offset
             if index >= len(menu.items):
@@ -530,26 +639,30 @@ class ListMenuSkin:
                         row_y,
                         row_w,
                         item_h,
-                        color=style.selected_background,
-                        layer=style.row_layer,
+                        color=row_style.selected_background,
+                        layer=row_style.layer,
                         anchor=UIAnchor.TOP_LEFT,
                     )
                 )
-                ui.add_rect(
-                    UIRect(
-                        row_x,
-                        row_y,
-                        style.accent_bar_width * scale,
-                        item_h,
-                        color=accent_color,
-                        layer=style.accent_layer,
-                        anchor=UIAnchor.TOP_LEFT,
+                accent_side = str(row_style.accent_side).lower()
+                accent_w = row_style.accent_width * scale
+                if accent_side != "none" and accent_w > 0.0:
+                    accent_x = row_x + (row_w - accent_w if accent_side == "right" else 0.0)
+                    ui.add_rect(
+                        UIRect(
+                            accent_x,
+                            row_y,
+                            accent_w,
+                            item_h,
+                            color=accent_color,
+                            layer=row_style.accent_layer,
+                            anchor=UIAnchor.TOP_LEFT,
+                        )
                     )
-                )
 
             label = str(getattr(item, "label", ""))
             if not enabled:
-                label = f"{label}  {style.locked_text}"
+                label = f"{label}  {row_style.locked_text}"
             display = getattr(item, "display_value", None)
             value_text = ""
             if callable(display):
@@ -557,56 +670,84 @@ class ListMenuSkin:
                     value_text = str(display() or "")
                 except Exception:
                     value_text = "?"
-            value_w = text_pixel_width(value_text, item_size) if value_text else 0.0
-            label_width = row_w - style.row_text_inset * 2.0 * scale
+            value_w = text_pixel_width(value_text, value_size) if value_text else 0.0
+            label_width = row_w - row_style.text_inset * 2.0 * scale
             if value_text:
-                label_width -= value_w + style.value_gap * scale
+                label_width -= value_w + value_style.gap * scale
             label = _truncate_text(label, max(1.0, label_width), item_size)
             color = (
-                style.disabled_color
+                row_style.disabled_color
                 if not enabled
-                else (style.selected_color if selected else style.item_color)
+                else (row_style.selected_color if selected else row_style.color)
             )
             text_y = row_y + (item_h - item_size) * 0.5 - 1.0 * scale
             ui.add_text(
                 UIText(
-                    row_x + style.row_text_inset * scale,
+                    row_x + row_style.text_inset * scale,
                     text_y,
                     label,
                     font_size=item_size,
                     color=color,
-                    layer=style.text_layer,
+                    layer=row_style.text_layer,
                     anchor=UIAnchor.TOP_LEFT,
                 )
             )
             if value_text:
                 value_color = (
-                    style.disabled_color
+                    value_style.disabled_color
                     if not enabled
-                    else (style.selected_color if selected else style.value_color)
+                    else (value_style.selected_color if selected else value_style.color)
                 )
                 ui.add_text(
                     UIText(
-                        row_x + row_w - style.row_text_inset * scale,
+                        row_x + row_w - row_style.text_inset * scale,
                         text_y,
                         value_text,
-                        font_size=item_size,
+                        font_size=value_size,
                         color=value_color,
-                        layer=style.text_layer,
+                        layer=row_style.text_layer,
                         anchor=UIAnchor.TOP_RIGHT,
                     )
                 )
             rows.append((row_x, row_y, row_w, item_h, index, "main"))
             row_y += item_h
 
+        # Optional selected-item description
+        if desc_style.enabled:
+            current = menu.current_item
+            desc_text = str(getattr(current, "description", "") or "")
+            if desc_text:
+                desc_size = desc_style.font_size * scale
+                desc_line_h = font_line_height(desc_size)
+                max_desc_lines = max(1, int(desc_h // max(desc_line_h, 1.0)))
+                wrapped = _wrap_text(desc_text, content_w, desc_size, max_desc_lines)
+                desc_x, desc_anchor = _aligned_text_x(
+                    panel_x, panel_w, padding, desc_style.align
+                )
+                ui.add_text(
+                    UIText(
+                        desc_x,
+                        panel_y + padding + title_h + visible * item_h + 4.0 * scale,
+                        wrapped,
+                        font_size=desc_size,
+                        color=desc_style.color,
+                        layer=row_style.text_layer,
+                        anchor=desc_anchor,
+                    )
+                )
+
+        # Secondary horizontal list
         if has_secondary:
-            secondary_font = style.secondary_font_size * scale
-            gap = style.secondary_button_gap * scale
+            secondary_font = secondary_style.font_size * scale
+            gap = secondary_style.button_gap * scale
             buttons: list[list[object]] = []
             for index, item in enumerate(menu.secondary_items):
                 label = str(getattr(item, "label", ""))
-                text_w = text_pixel_width(label, secondary_font)
-                button_w = text_w + style.secondary_padding_x * 2.0 * scale
+                if str(secondary_style.width_mode).lower() == "fixed":
+                    button_w = secondary_style.fixed_button_width * scale
+                else:
+                    text_w = text_pixel_width(label, secondary_font)
+                    button_w = text_w + secondary_style.padding_x * 2.0 * scale
                 buttons.append([index, item, label, button_w])
             total_w = sum(float(btn[3]) for btn in buttons) + gap * max(0, len(buttons) - 1)
             if total_w > content_w and total_w > 0.0:
@@ -617,7 +758,7 @@ class ListMenuSkin:
                 total_w = sum(float(btn[3]) for btn in buttons) + gap * max(
                     0, len(buttons) - 1
                 )
-            align = str(style.secondary_align).lower()
+            align = str(secondary_style.align).lower()
             if align == "left":
                 button_x = panel_x + padding
             elif align == "center":
@@ -629,15 +770,16 @@ class ListMenuSkin:
                 + padding
                 + title_h
                 + visible * item_h
+                + desc_h
                 + secondary_gap
             )
             for index, item, label, button_w in buttons:
                 enabled = bool(getattr(item, "enabled", True))
                 focused = menu.focus == "secondary" and index == menu.secondary_selected
                 background = (
-                    style.secondary_selected_background
+                    secondary_style.selected_background
                     if focused
-                    else style.secondary_background
+                    else secondary_style.background
                 )
                 ui.add_rect(
                     UIRect(
@@ -646,24 +788,24 @@ class ListMenuSkin:
                         float(button_w),
                         secondary_h,
                         color=background,
-                        border_color=style.secondary_border_color,
-                        border_width=style.secondary_border_width * scale,
-                        layer=style.row_layer,
+                        border_color=secondary_style.border_color,
+                        border_width=secondary_style.border_width * scale,
+                        layer=secondary_style.layer,
                         anchor=UIAnchor.TOP_LEFT,
                     )
                 )
                 button_label = _truncate_text(
                     label,
-                    max(1.0, float(button_w) - style.secondary_padding_x * 2.0 * scale),
+                    max(1.0, float(button_w) - secondary_style.padding_x * 2.0 * scale),
                     secondary_font,
                 )
                 color = (
-                    style.secondary_disabled_color
+                    secondary_style.disabled_color
                     if not enabled
                     else (
-                        style.secondary_selected_text_color
+                        secondary_style.selected_text_color
                         if focused
-                        else style.secondary_text_color
+                        else secondary_style.text_color
                     )
                 )
                 ui.add_text(
@@ -673,7 +815,7 @@ class ListMenuSkin:
                         button_label,
                         font_size=secondary_font,
                         color=color,
-                        layer=style.text_layer,
+                        layer=secondary_style.text_layer,
                         anchor=UIAnchor.TOP_CENTER,
                     )
                 )
@@ -682,16 +824,26 @@ class ListMenuSkin:
                 )
                 button_x += float(button_w) + gap
 
+        # Footer
+        footer_size = footer_style.font_size * scale
         footer = _truncate_text(menu.footer_text, content_w, footer_size)
+        footer_x, footer_anchor = _aligned_text_x(
+            panel_x, panel_w, padding, footer_style.align
+        )
         ui.add_text(
             UIText(
-                panel_x + padding,
-                panel_y + panel_h - padding - footer_h + 2.0 * scale,
+                footer_x,
+                panel_y
+                + panel_h
+                - padding
+                - footer_h
+                + 2.0 * scale
+                + footer_style.offset_y * scale,
                 footer,
                 font_size=footer_size,
-                color=style.footer_color,
-                layer=style.text_layer,
-                anchor=UIAnchor.TOP_LEFT,
+                color=footer_style.color,
+                layer=footer_style.layer,
+                anchor=footer_anchor,
             )
         )
         return rows
@@ -720,6 +872,7 @@ class MenuModule(Module):
         self.style = theme if theme is not None else ListMenuStyle()
         self.theme = self.style
         self.skin: MenuSkin = skin if skin is not None else ListMenuSkin(self.style)
+        self._style_skins: dict[int, tuple[object, ListMenuSkin]] = {}
         self._stack: list[Menu] = []
         self._input = None
         self._app = None
@@ -832,10 +985,11 @@ class MenuModule(Module):
             return
         if inp is not None:
             try:
-                up = inp.key_pressed(Key.UP) or inp.key_pressed(Key.W)
-                down = inp.key_pressed(Key.DOWN) or inp.key_pressed(Key.S)
-                left = inp.key_pressed(Key.LEFT) or inp.key_pressed(Key.A)
-                right = inp.key_pressed(Key.RIGHT) or inp.key_pressed(Key.D)
+                key_pressed = inp.key_pressed
+                up = key_pressed(Key.UP) or key_pressed(Key.W)
+                down = key_pressed(Key.DOWN) or key_pressed(Key.S)
+                left = key_pressed(Key.LEFT) or key_pressed(Key.A)
+                right = key_pressed(Key.RIGHT) or key_pressed(Key.D)
                 if menu.focus == "secondary" and menu.secondary_items:
                     if left:
                         menu.move_secondary(-1)
@@ -858,9 +1012,9 @@ class MenuModule(Module):
                         menu.adjust(-1)
                     elif right:
                         menu.adjust(1)
-                if inp.key_pressed(Key.RETURN) or inp.key_pressed(Key.SPACE):
+                if key_pressed(Key.RETURN) or key_pressed(Key.SPACE):
                     self._activate_current()
-                if inp.key_pressed(Key.ESCAPE) or inp.key_pressed(Key.BACKSPACE):
+                if key_pressed(Key.ESCAPE) or key_pressed(Key.BACKSPACE):
                     self.back()
             except Exception:
                 pass
@@ -870,7 +1024,17 @@ class MenuModule(Module):
         menu = self.active
         if menu is None or ui is None:
             return
-        skin = menu.skin or self.skin
+        if menu.skin is not None:
+            skin = menu.skin
+        elif menu.style is not None:
+            key = id(menu.style)
+            cached = self._style_skins.get(key)
+            if cached is None or cached[0] is not menu.style:
+                cached = (menu.style, ListMenuSkin(menu.style))
+                self._style_skins[key] = cached
+            skin = cached[1]
+        else:
+            skin = self.skin
         regions = skin.render(ui, menu, width, height)
         menu.set_hit_regions(regions)
 
@@ -883,6 +1047,13 @@ __all__ = [
     "SliderItem",
     "InfoItem",
     "ListMenuStyle",
+    "ListPanelStyle",
+    "ListTitleStyle",
+    "ListRowStyle",
+    "ListValueStyle",
+    "ListFooterStyle",
+    "ListDescriptionStyle",
+    "ListSecondaryStyle",
     "ListMenuSkin",
     "MenuSkin",
     "MenuTheme",

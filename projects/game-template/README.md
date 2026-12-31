@@ -81,10 +81,14 @@ MainMenuState -> GameplayState -> MainMenuState
 
 In gameplay, press **ESC** to open the pause menu and return to the main menu.
 
-The main menu's **Settings** screen is owned by the template itself and uses
-the module's generic `ChoiceItem`, `ToggleItem`, and `SliderItem` controls to
-edit Core graphics settings without changing the menu module. Changes are
-staged locally; **Apply** commits them and **Back** discards them.
+All menus use a shared bottom-left corner style. The main menu has **New
+Game**, **Continue**, **Options**, and **Exit**. New Game and Continue
+currently enter a black gameplay screen.
+
+The **Options** screen is owned by the template itself and uses the module's
+generic `ChoiceItem` and `SliderItem` controls to edit resolution, scaling,
+and window type without changing the menu module. Changes are staged locally;
+**Apply** commits them and **Back** discards them.
 
 ## Debug menus
 

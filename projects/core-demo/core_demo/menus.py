@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pymordial_menu import Menu, MenuItem, MenuModule, MenuTheme
+from pymordial_menu import ListMenuStyle, ListPanelStyle, Menu, MenuItem, MenuModule
 
 
 def attach_pause_menu(app, *, title: str = "PAUSED", on_back=None) -> MenuModule:
@@ -11,7 +11,9 @@ def attach_pause_menu(app, *, title: str = "PAUSED", on_back=None) -> MenuModule
     Escape opens the menu. Resume closes it; Back invokes ``on_back`` after
     closing the menu.
     """
-    module = MenuModule(MenuTheme(panel_width=360.0, max_visible_items=4))
+    module = MenuModule(
+        ListMenuStyle(max_visible_items=4, panel=ListPanelStyle(width=360.0))
+    )
 
     def _back() -> None:
         module.close()

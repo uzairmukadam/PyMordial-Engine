@@ -7,7 +7,7 @@ import numpy as np
 
 import engine
 from engine.graphics.renderer import Renderer, RendererSettings, ShadowSettings
-from pymordial_menu import Menu, MenuItem, MenuModule, MenuTheme
+from pymordial_menu import ListMenuStyle, ListPanelStyle, Menu, MenuItem, MenuModule
 
 
 def _run_main_menu(*, headless: bool = False, width: int = 960, height: int = 540) -> str | None:
@@ -22,7 +22,9 @@ def _run_main_menu(*, headless: bool = False, width: int = 960, height: int = 54
         RendererSettings(shadow=ShadowSettings(enabled=False)),
     )
     renderer.initialize()
-    menu_module = MenuModule(MenuTheme(panel_width=420.0, max_visible_items=5))
+    menu_module = MenuModule(
+        ListMenuStyle(max_visible_items=5, panel=ListPanelStyle(width=420.0))
+    )
     app.add_module_instance(menu_module)
 
     result = {"choice": None}

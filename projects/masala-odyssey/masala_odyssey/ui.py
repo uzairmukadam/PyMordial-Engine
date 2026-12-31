@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from engine.graphics.renderer.overlay import text_pixel_width
 from engine.graphics.renderer.ui import UIAnchor, UIRect, UIText
-from pymordial_menu import MenuTheme
+from pymordial_menu import (
+    ListFooterStyle,
+    ListMenuStyle,
+    ListPanelStyle,
+    ListRowStyle,
+    ListTitleStyle,
+    ListValueStyle,
+)
 
 from masala_odyssey.chapters import Chapter
 from masala_odyssey.state import WorldState
@@ -19,30 +26,41 @@ MAGENTA = (0.72, 0.12, 0.42, 1.0)
 DEEP_NIGHT = (0.05, 0.02, 0.05, 1.0)
 
 
-def masala_menu_theme(**overrides) -> MenuTheme:
+def masala_menu_theme(**overrides) -> ListMenuStyle:
     """Modern glassy menu theme with gold accents."""
-    theme = MenuTheme(
-        panel_width=470.0,
-        margin=48.0,
-        padding=22.0,
-        title_height=48.0,
-        item_height=38.0,
-        description_height=62.0,
+    style = ListMenuStyle(
         max_visible_items=6,
-        panel_color=(0.035, 0.018, 0.05, 0.86),
-        panel_border_color=(0.98, 0.74, 0.24, 0.45),
-        border_width=1.25,
-        title_color=(1.0, 0.84, 0.42, 1.0),
-        item_color=(0.9, 0.88, 0.84, 1.0),
-        selected_color=(1.0, 0.98, 0.92, 1.0),
-        selected_background=(1.0, 0.78, 0.32, 0.1),
-        disabled_color=(0.5, 0.46, 0.46, 1.0),
-        description_color=(0.76, 0.72, 0.68, 1.0),
-        footer_color=(0.58, 0.53, 0.5, 1.0),
+        panel=ListPanelStyle(
+            width=470.0,
+            margin=48.0,
+            padding=22.0,
+            color=(0.035, 0.018, 0.05, 0.86),
+            border_color=(0.98, 0.74, 0.24, 0.45),
+            border_width=1.25,
+        ),
+        title=ListTitleStyle(
+            height=48.0,
+            color=(1.0, 0.84, 0.42, 1.0),
+        ),
+        rows=ListRowStyle(
+            height=38.0,
+            color=(0.9, 0.88, 0.84, 1.0),
+            selected_color=(1.0, 0.98, 0.92, 1.0),
+            selected_background=(1.0, 0.78, 0.32, 0.1),
+            disabled_color=(0.5, 0.46, 0.46, 1.0),
+        ),
+        values=ListValueStyle(
+            color=(0.9, 0.88, 0.84, 1.0),
+            selected_color=(1.0, 0.98, 0.92, 1.0),
+            disabled_color=(0.5, 0.46, 0.46, 1.0),
+        ),
+        footer=ListFooterStyle(color=(0.58, 0.53, 0.5, 1.0)),
     )
+    if "panel_width" in overrides:
+        style.panel.width = float(overrides.pop("panel_width"))
     for key, value in overrides.items():
-        setattr(theme, key, value)
-    return theme
+        setattr(style, key, value)
+    return style
 
 
 class HudRenderer:
