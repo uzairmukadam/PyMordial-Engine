@@ -5,7 +5,7 @@ import pytest
 
 import engine
 from engine.graphics.renderer import (
-    FirstPartyRenderer,
+    Renderer,
     RendererMaterial,
     RendererSettings,
     TriangleDebugMode,
@@ -33,7 +33,7 @@ def test_triangle_debug_modes_render_headless(mode):
 
         settings = RendererSettings()
         settings.presentation.triangle_debug = mode
-        renderer = FirstPartyRenderer(gfx, ecs, settings)
+        renderer = Renderer(gfx, ecs, settings)
         mesh = renderer.create_box_mesh()
         renderer.register_entity(
             entity, mesh, RendererMaterial("tri", base_color=(0.6, 0.6, 0.6, 1.0))

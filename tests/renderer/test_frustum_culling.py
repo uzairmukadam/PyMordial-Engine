@@ -3,7 +3,7 @@
 import numpy as np
 
 import engine
-from engine.graphics.renderer import FirstPartyRenderer, RendererMaterial, RendererSettings
+from engine.graphics.renderer import Renderer, RendererMaterial, RendererSettings
 
 
 def test_automatic_bounds_and_frustum_culling():
@@ -21,7 +21,7 @@ def test_automatic_bounds_and_frustum_culling():
         visible_entity = add_box((0.0, 0.0, 0.0), (0.5, 0.5, 0.5))
         behind_entity = add_box((0.0, 0.0, 100.0), (0.5, 0.5, 0.5))
 
-        renderer = FirstPartyRenderer(gfx, ecs, RendererSettings())
+        renderer = Renderer(gfx, ecs, RendererSettings())
         box_mesh = renderer.create_box_mesh()
         material = RendererMaterial("test", base_color=(0.5, 0.5, 0.5, 1.0))
         renderer.register_entity(visible_entity, box_mesh, material)

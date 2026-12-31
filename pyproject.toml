@@ -21,6 +21,7 @@ members = [
     "packages/modules/menu",
     "projects/core-demo",
     "projects/masala-odyssey",
+    "projects/game-template",
 ]
 
 [tool.pytest.ini_options]
@@ -37,4 +38,5 @@ pythonpath = [
     "packages/modules/menu",
     "projects/core-demo",
     "projects/masala-odyssey",
+    "projects/game-template",
 ]

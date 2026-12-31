@@ -17,7 +17,7 @@ from engine.debug import (
     debug_menu_enabled_from_env,
     format_bytes,
 )
-from engine.graphics.renderer import FirstPartyRenderer, RendererSettings
+from engine.graphics.renderer import Renderer, RendererSettings
 from engine.graphics.renderer.overlay import (
     LINE_HEIGHT,
     PANEL_PADDING,
@@ -539,7 +539,7 @@ def test_debug_menu_renders_through_headless_renderer():
     )
     try:
         gfx = app.start_graphics(headless=True, width=320, height=180)
-        renderer = FirstPartyRenderer(gfx, app.ecs, RendererSettings())
+        renderer = Renderer(gfx, app.ecs, RendererSettings())
         renderer.initialize()
         menu = app.debug_menu
         assert menu is not None

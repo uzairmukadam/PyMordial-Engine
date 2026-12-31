@@ -128,10 +128,10 @@ The Core deferred renderer lives in `engine.graphics.renderer`:
 import numpy as np
 import engine
 from engine.graphics.renderer import (
-    FirstPartyRenderer, RendererSettings, RendererMaterial, RenderLight,
+    Renderer, RendererSettings, RendererMaterial, RenderLight,
 )
 
-renderer = FirstPartyRenderer(gfx, app.ecs, RendererSettings())
+renderer = Renderer(gfx, app.ecs, RendererSettings())
 mesh = renderer.create_box_mesh()
 renderer.register_entity(
     entity, mesh,

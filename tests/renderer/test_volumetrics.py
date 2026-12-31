@@ -273,8 +273,8 @@ def test_particle_output_modes():
 
 def test_no_cpu_per_particle_loop_in_render_volumetric():
     import inspect
-    from engine.graphics.renderer.renderer import FirstPartyRenderer
-    source = inspect.getsource(FirstPartyRenderer.render_volumetric)
+    from engine.graphics.renderer.renderer import Renderer
+    source = inspect.getsource(Renderer.render_volumetric)
     assert "for instance in" not in source
     assert "for particle in" not in source
     assert "material.emissive" not in source

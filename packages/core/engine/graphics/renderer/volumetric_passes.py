@@ -1,7 +1,7 @@
 """W3-4 Volumetric passes: GPU density injection, light injection, integration,
 composition, and particle simulation/billboard/density injection.
 
-These passes execute on the GPU and are invoked by FirstPartyRenderer during
+These passes execute on the GPU and are invoked by Renderer during
 render_frame. They consume W3-2 SceneDepth/Hi-Z, W3-3 OpaqueHDR, and produce
 volumetric-composed radiance before late transparency.
 """

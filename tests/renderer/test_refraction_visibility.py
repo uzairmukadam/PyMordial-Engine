@@ -4,7 +4,7 @@ import numpy as np
 
 import engine
 from engine.graphics.renderer import (
-    FirstPartyRenderer,
+    Renderer,
     RendererMaterial,
     RendererSettings,
     RenderLight,
@@ -27,7 +27,7 @@ def test_transmissive_glass_produces_refraction_output():
         glass = add_box((0.0, 0.0, 0.0), (0.9, 0.9, 0.9))
 
         settings = RendererSettings()
-        renderer = FirstPartyRenderer(gfx, ecs, settings)
+        renderer = Renderer(gfx, ecs, settings)
         box_mesh = renderer.create_box_mesh()
         renderer.register_entity(
             background,
@@ -92,7 +92,7 @@ def test_occluded_glass_does_not_draw_over_opaque_geometry():
             ecs.set_trs(entity, pos, (0.0, 0.0, 0.0, 1.0), scale)
             return entity, mat
 
-        renderer = FirstPartyRenderer(gfx, ecs, RendererSettings())
+        renderer = Renderer(gfx, ecs, RendererSettings())
         box_mesh = renderer.create_box_mesh()
         blocker = add_box(
             (0.0, 0.0, 1.0), (1.5, 1.5, 0.2),
@@ -148,7 +148,7 @@ def test_refraction_bends_background_stripes():
             (1.0, 1.0, 0.0), (1.0, 0.0, 1.0), (0.0, 1.0, 1.0),
         ]
         settings = RendererSettings()
-        renderer = FirstPartyRenderer(gfx, ecs, settings)
+        renderer = Renderer(gfx, ecs, settings)
         box_mesh = renderer.create_box_mesh()
         for index, color in enumerate(colors):
             entity = add_box((-2.5 + index, 0.0, -3.0), (0.5, 2.0, 0.1))

@@ -2,7 +2,7 @@
 
 import engine
 from engine.graphics.renderer import (
-    FirstPartyRenderer,
+    Renderer,
     RendererSettings,
     RendererMaterial,
     ShadingModel,
@@ -33,7 +33,7 @@ def test_render_scene_static_extraction():
     ecs.set_trs(entity, (1.0, 2.0, 3.0), (0.0, 0.0, 0.0, 1.0), (1.0, 1.0, 1.0))
     app = engine.Application(engine.AppConfig(name="renderer", headless=True))
     gfx = app.start_graphics(headless=True)
-    renderer = FirstPartyRenderer(gfx, ecs, RendererSettings())
+    renderer = Renderer(gfx, ecs, RendererSettings())
     mesh = renderer.create_box_mesh()
     material = RendererMaterial("pbr", base_color=(0.8, 0.2, 0.1, 1.0), roughness=0.4)
     renderer.register_entity(entity, mesh, material)
@@ -59,7 +59,7 @@ def test_registered_lights_survive_extraction():
     ecs.set_trs(entity, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), (1.0, 1.0, 1.0))
     app = engine.Application(engine.AppConfig(name="renderer-lights", headless=True))
     gfx = app.start_graphics(headless=True)
-    renderer = FirstPartyRenderer(gfx, ecs, RendererSettings())
+    renderer = Renderer(gfx, ecs, RendererSettings())
     mesh = renderer.create_box_mesh()
     material = RendererMaterial("pbr", base_color=(0.8, 0.2, 0.1, 1.0))
     renderer.register_entity(entity, mesh, material)
@@ -111,15 +111,15 @@ def test_deferred_lighting_uses_multiple_point_and_spot_lights():
     supports arrays of point/spot lights (Forward+ replacement)."""
     import inspect
     from engine.graphics.renderer import renderer as renderer_module
-    from engine.graphics.renderer.renderer import FirstPartyRenderer
+    from engine.graphics.renderer.renderer import Renderer
 
-    frame_src = inspect.getsource(FirstPartyRenderer.render_frame)
+    frame_src = inspect.getsource(Renderer.render_frame)
     assert "render_deferred_lighting" in frame_src
     # The old forward per-batch PBR light loop is gone.
     assert "u_PointPosition" not in frame_src
     assert "u_SpotPosition" not in frame_src
 
-    deferred_src = inspect.getsource(FirstPartyRenderer.render_deferred_lighting)
+    deferred_src = inspect.getsource(Renderer.render_deferred_lighting)
     assert "u_PointLightCount" in deferred_src
     assert "u_SpotLightCount" in deferred_src
 
@@ -137,7 +137,7 @@ def _render_point_light_scene(point_light_count: int) -> float:
         entity = ecs.create_entity()
         ecs.add_transform(entity)
         ecs.set_trs(entity, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), (1.0, 1.0, 1.0))
-        renderer = FirstPartyRenderer(gfx, ecs, RendererSettings())
+        renderer = Renderer(gfx, ecs, RendererSettings())
         mesh = renderer.create_box_mesh()
         renderer.register_entity(
             entity, mesh,
@@ -183,7 +183,7 @@ def test_renderer_headless_readback_is_not_clear_only():
     entity = ecs.create_entity()
     ecs.add_transform(entity)
     ecs.set_trs(entity, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), (2.0, 2.0, 2.0))
-    renderer = FirstPartyRenderer(gfx, ecs, RendererSettings(exposure=1.0, fxaa_enabled=True))
+    renderer = Renderer(gfx, ecs, RendererSettings(exposure=1.0, fxaa_enabled=True))
     mesh = renderer.create_box_mesh()
     renderer.register_entity(
         entity,

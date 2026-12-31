@@ -24,7 +24,7 @@ app.enable_debug_menu()
 ```
 
 When enabled, `app.debug_menu` is a `DebugMenuSystem`. The built-in
-`FirstPartyRenderer` picks it up automatically from the `Graphics` service
+`Renderer` picks it up automatically from the `Graphics` service
 (`renderer.overlay_provider is app.debug_menu`).
 
 ## Menus and keys

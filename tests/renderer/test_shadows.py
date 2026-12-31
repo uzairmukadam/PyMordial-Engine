@@ -11,7 +11,7 @@ import numpy as np
 
 import engine
 from engine.graphics.renderer import (
-    FirstPartyRenderer,
+    Renderer,
     RendererMaterial,
     RendererSettings,
     RenderLight,
@@ -38,7 +38,7 @@ def _make_renderer():
         # fallback path.
         shadow=ShadowSettings.single(1024),
     )
-    renderer = FirstPartyRenderer(gfx, ecs, settings)
+    renderer = Renderer(gfx, ecs, settings)
     return app, gfx, ecs, renderer
 
 

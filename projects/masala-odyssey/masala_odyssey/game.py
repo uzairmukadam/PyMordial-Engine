@@ -14,7 +14,7 @@ import numpy as np
 import engine
 from engine import Module
 from engine.graphics.renderer import (
-    FirstPartyRenderer,
+    Renderer,
     RendererMaterial,
     RendererSettings,
     RenderLight,
@@ -121,7 +121,7 @@ class VillageObjectiveModule(Module):
         self.reel_entity = None
         self.reel_mesh = None
         self.reel_material: RendererMaterial | None = None
-        self.renderer: FirstPartyRenderer | None = None
+        self.renderer: Renderer | None = None
         self.pause_menu: MenuModule | None = None
         self.camera_rig = None
         self.reel_id = VILLAGE_REEL_ID
@@ -146,7 +146,7 @@ class VillageObjectiveModule(Module):
         reel_entity,
         reel_mesh,
         reel_material: RendererMaterial,
-        renderer: FirstPartyRenderer,
+        renderer: Renderer,
         pause_menu: MenuModule,
         camera_rig,
         spawn_position=VILLAGE_SPAWN_POSITION,
@@ -328,7 +328,7 @@ def _renderer_settings() -> RendererSettings:
     )
 
 
-def _make_mesh_factory(gfx, renderer: FirstPartyRenderer):
+def _make_mesh_factory(gfx, renderer: Renderer):
     box_mesh = renderer.create_box_mesh()
     cache: dict[tuple, object] = {}
 
@@ -455,7 +455,7 @@ class VillageSession:
         app,
         *,
         gfx,
-        renderer: FirstPartyRenderer,
+        renderer: Renderer,
         actions: ActionSet,
         character_module: CharacterModule,
         camera_module: CameraRigModule,
@@ -781,7 +781,7 @@ def build_village_game(
     ):
         app.add_module_instance(module)
 
-    renderer = FirstPartyRenderer(gfx, app.ecs, _renderer_settings())
+    renderer = Renderer(gfx, app.ecs, _renderer_settings())
     renderer.initialize()
     configure_village_atmosphere(atmosphere, renderer)
     ui_assets = UIAssets(gfx)

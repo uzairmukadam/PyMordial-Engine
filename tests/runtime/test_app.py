@@ -1,6 +1,34 @@
 """Tests for the Application lifecycle and engine loop."""
 
 import engine
+from engine.input.device import InputDevice
+
+
+class _QuitInputDevice(InputDevice):
+    def __init__(self) -> None:
+        self._started = False
+
+    def start(self) -> None:
+        self._started = True
+
+    def shutdown(self) -> None:
+        self._started = False
+
+    def begin_frame(self) -> None:
+        return None
+
+    def poll_events(self) -> tuple[object, ...]:
+        return ()
+
+    def end_frame(self) -> None:
+        return None
+
+    def process_event(self, event) -> None:
+        return None
+
+    @property
+    def quit_requested(self) -> bool:
+        return True
 
 
 def test_app_creation():
@@ -86,6 +114,34 @@ def test_shutdown_no_worker_threads_left():
     app.run()
     # TaskSystem should be shut down
     assert app.tasks.is_shutdown is True
+
+
+def test_stop_still_allows_clean_shutdown():
+    app = engine.Application(engine.AppConfig(name="test", max_frames=0))
+    app.start()
+    app.stop()
+    app.shutdown()
+    assert app.tasks.is_shutdown is True
+
+
+def test_quit_requested_stops_loop_and_shuts_down():
+    app = engine.Application(engine.AppConfig(name="test", max_frames=5))
+    app.start_input(device=_QuitInputDevice())
+    app.run()
+    assert app.loop.total_frames == 1
+    assert app.tasks.is_shutdown is True
+
+
+def test_start_window_starts_input_and_graphics():
+    app = engine.Application(engine.AppConfig(name="window-test", headless=True))
+    try:
+        gfx = app.start_window(
+            width=320, height=180, title="Title", headless=True
+        )
+        assert app.graphics is gfx
+        assert app.input is not None
+    finally:
+        app.shutdown()
 
 
 def test_app_config_validation():

@@ -12,7 +12,7 @@ import argparse
 import numpy as np
 
 import engine
-from engine.graphics.renderer import FirstPartyRenderer
+from engine.graphics.renderer import Renderer
 from pymordial_atmosphere import AtmosphereModule, AtmosphereSettings
 from pymordial_camera import CameraRigModule
 from pymordial_character import CharacterModule
@@ -173,7 +173,7 @@ class MasalaOdyssey:
         ):
             self.app.add_module_instance(module)
 
-        self.renderer = FirstPartyRenderer(
+        self.renderer = Renderer(
             self.gfx, self.app.ecs, _renderer_settings()
         )
         self.renderer.initialize()

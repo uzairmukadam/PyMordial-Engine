@@ -1315,7 +1315,7 @@ class RendererDiagnostics:
         }
 
 
-class FirstPartyRenderer:
+class Renderer:
     def __init__(
         self,
         graphics,
@@ -2950,6 +2950,23 @@ void main() {
 
     def create_view(self, camera) -> RenderView:
         return self.scene.create_view(camera,(self.graphics.width,self.graphics.height))
+
+    def render_camera(self, camera) -> RendererDiagnostics:
+        """Run the standard frame path for a camera.
+
+        Synchronizes ``camera.aspect`` with the current framebuffer, extracts
+        the ECS scene, creates the view and renders/presents the frame.
+        """
+        width = max(1, int(getattr(self.graphics, "framebuffer_width", 1)))
+        height = max(1, int(getattr(self.graphics, "framebuffer_height", 1)))
+        if hasattr(camera, "aspect"):
+            try:
+                camera.aspect = float(width) / float(height)
+            except Exception:
+                pass
+        self.extract_scene()
+        view = self.create_view(camera)
+        return self.render_frame(view)
 
     def _batch_instances(self, view: RenderView) -> dict[tuple, list]:
         batches = self._batch_cache

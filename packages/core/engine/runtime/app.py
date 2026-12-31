@@ -180,6 +180,37 @@ class Application:
             self.graphics.debug_menu = self.debug_menu
         return self.graphics
 
+    def start_window(
+        self,
+        width: int = 1280,
+        height: int = 720,
+        *,
+        title: str | None = None,
+        headless: bool = False,
+        device=None,
+        presenter=None,
+    ) -> Graphics:
+        """Start input and graphics as a standard game window.
+
+        Convenience wrapper around :meth:`start_input` and
+        :meth:`start_graphics` that also sets the window title when running
+        with a real window.
+        """
+        self.start_input()
+        graphics = self.start_graphics(
+            width=width,
+            height=height,
+            headless=headless,
+            device=device,
+            presenter=presenter,
+        )
+        if title and self.input is not None and not headless:
+            try:
+                self.input.set_window_title(str(title))
+            except Exception:
+                pass
+        return graphics
+
     # ------------------------------------------------------------------ debug tools
     def enable_debug_menu(self) -> DebugMenuSystem:
         """Enable the developer debug menus at runtime (opt-in)."""
@@ -304,8 +335,11 @@ class Application:
             self.shutdown()
 
     def stop(self) -> None:
-        """Request a clean stop of the frame loop."""
-        self._stopping = True
+        """Request the frame loop to stop.
+
+        This does not mark the Application as shut down: a later
+        :meth:`shutdown` must still perform deterministic cleanup.
+        """
         self.loop.stop()
 
     def shutdown(self) -> None:

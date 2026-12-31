@@ -27,7 +27,7 @@ from .ssrt_effects import (
     SSRTSSRResult,
     SSRTRefractionResult,
 )
-from .renderer import FirstPartyRenderer, RendererSettings, RendererDiagnostics
+from .renderer import Renderer, RendererSettings, RendererDiagnostics
 from .renderer import SSRTSettings, GISettings, AOSettings, SSRSettings, RefractionSettings
 from .animation import pose_to_skin_palette
 from .volumetric_system import VolumetricSettings, VolumetricSystem, VolumetricDiagnostics
@@ -77,7 +77,7 @@ __all__ = [
     "SSRTGI", "SSRTAmbientOcclusion", "SSRTReflections", "SSRTRefraction",
     "SSRTGIResult", "SSRTAOResult", "SSRTSSRResult", "SSRTRefractionResult",
     "SSRTSettings", "GISettings", "AOSettings", "SSRSettings", "RefractionSettings",
-    "FirstPartyRenderer", "RendererSettings", "RendererDiagnostics",
+    "Renderer", "RendererSettings", "RendererDiagnostics",
     "pose_to_skin_palette",
     "VolumetricSettings", "VolumetricSystem",
     "VolumetricPasses",

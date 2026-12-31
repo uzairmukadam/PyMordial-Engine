@@ -15,7 +15,7 @@ import numpy as np
 
 import engine
 from engine.graphics.renderer import (
-    FirstPartyRenderer,
+    Renderer,
     RendererMaterial,
     RendererSettings,
     RenderLight,
@@ -212,7 +212,7 @@ def build_town_demo(*, headless: bool = False, width: int = 960, height: int = 5
             local_shadow_updates_per_frame=0,
         )
     )
-    renderer = FirstPartyRenderer(gfx, app.ecs, renderer_settings)
+    renderer = Renderer(gfx, app.ecs, renderer_settings)
     renderer.initialize()
     materials = city_materials()
     box_mesh, sphere_mesh, capsule_mesh = _make_mesh_factory(gfx, renderer)

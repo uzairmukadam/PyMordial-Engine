@@ -3,7 +3,7 @@
 import numpy as np
 
 import engine
-from engine.graphics.renderer import FirstPartyRenderer, RendererSettings, SkySettings
+from engine.graphics.renderer import Renderer, RendererSettings, SkySettings
 
 
 def test_procedural_sky_renders_gradient_and_clouds():
@@ -11,7 +11,7 @@ def test_procedural_sky_renders_gradient_and_clouds():
     try:
         gfx = app.start_graphics(headless=True, width=160, height=90)
         ecs = engine.World()
-        renderer = FirstPartyRenderer(gfx, ecs, RendererSettings())
+        renderer = Renderer(gfx, ecs, RendererSettings())
         renderer.sky_settings = SkySettings(
             enabled=True,
             sun_direction=(0.2, 0.6, -0.6),

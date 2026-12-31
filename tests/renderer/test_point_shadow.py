@@ -4,7 +4,7 @@ import numpy as np
 
 import engine
 from engine.graphics.renderer import (
-    FirstPartyRenderer,
+    Renderer,
     RendererMaterial,
     RendererSettings,
     RenderLight,
@@ -27,7 +27,7 @@ def _render_hdr_stats(cast_shadow: bool) -> tuple[int, int]:
         cube = add_box((0.0, 0.6, 0.0), (0.6, 0.6, 0.6))
 
         settings = RendererSettings()
-        renderer = FirstPartyRenderer(gfx, ecs, settings)
+        renderer = Renderer(gfx, ecs, settings)
         box_mesh = renderer.create_box_mesh()
         renderer.register_entity(
             ground, box_mesh, RendererMaterial("ground", base_color=(0.6, 0.6, 0.6, 1.0), roughness=0.9)

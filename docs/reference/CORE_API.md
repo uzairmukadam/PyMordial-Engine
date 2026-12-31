@@ -127,7 +127,7 @@ engine.resolve_render_size / compute_render_size / compute_letterbox_viewport
 engine.resolve_effective_scale / resolve_vsync_mode
 engine.graphics.opengl.OpenGLBackend
 engine.graphics.window.PygameWindowPresenter / ensure_pygame_window
-engine.graphics.renderer.FirstPartyRenderer / RendererSettings / RendererMaterial / RenderLight ...
+engine.graphics.renderer.Renderer / RendererSettings / RendererMaterial / RenderLight ...
 engine.PerspectiveCamera / OrthographicCamera / DirectionalLight / PointLight / SpotLight
 engine.Material / default_unlit_material / default_lit_material
 engine.RenderPass / RenderGraph / RenderFeature / RenderFeatureRegistry

@@ -73,6 +73,8 @@ class EngineLoop:
             self.app.input.begin_frame()
             for event in self.app.input.poll_events():
                 self.app.input.process_event(event)
+            if self.app.input.quit_requested:
+                self.app.stop()
 
         # Debug menus (opt-in): handle hotkeys/navigation and mouse capture.
         debug_menu = getattr(self.app, "debug_menu", None)

@@ -1,0 +1,105 @@
+# PyMordial Game Template
+
+A minimal starting point for a PyMordial game. It uses Core plus the menu
+module and opens a single window with one `Application`. It demonstrates a
+main menu, a placeholder gameplay state, and a pause menu.
+
+## Requirements
+
+- Python 3.11+
+- PyMordial Core (`pymordial-core`)
+
+## Quick start
+
+From the repository root:
+
+```powershell
+$env:PYTHONPATH="projects/game-template"
+.venv\Scripts\python.exe -m game_template
+```
+
+Or with `uv`:
+
+```powershell
+uv run python -m game_template
+```
+
+The window opens at 1280×720 and closes when you click the window close button.
+
+### Options
+
+```powershell
+python -m game_template --width 1280 --height 720
+python -m game_template --headless --frames 3
+```
+
+## Project structure
+
+```text
+projects/game-template/
+  pyproject.toml
+  README.md
+  game_template/
+    __init__.py      # public exports
+    __main__.py      # python -m game_template entry point
+    cli.py           # argument parsing -> GameConfig
+    config.py        # defaults and Application config conversion
+    app.py           # thin entry point
+    shell.py         # single Application + state switching
+    states/
+      __init__.py
+      base.py        # GameState interface
+      main_menu.py   # main menu state
+      gameplay.py    # gameplay state + pause menu
+```
+
+The outer `game-template/` folder is the project root (metadata, docs, future
+assets/tests). The inner `game_template/` folder is the importable Python
+package. Keep the package name unique if you copy this project into a shared
+workspace.
+
+## What each file does
+
+- `config.py` — defines `GameConfig` (window size, title, headless/frame
+  limits) and converts it to `engine.AppConfig`.
+- `cli.py` — parses command-line arguments and produces a `GameConfig`.
+- `app.py` — thin entry point that starts the `GameShell`.
+- `shell.py` — owns one `Application`, renderer and menu module, and switches
+  between states.
+- `states/` — `GameState` interface, `MainMenuState`, and placeholder
+  `GameplayState` with a pause menu.
+- `__main__.py` — delegates to `cli.main()`.
+
+## States and menus
+
+The template uses `pymordial-menu` for both the main menu and pause menu.
+`GameShell` switches states inside the same `Application`:
+
+```text
+MainMenuState -> GameplayState -> MainMenuState
+```
+
+In gameplay, press **ESC** to open the pause menu and return to the main menu.
+
+## Debug menus
+
+The template uses Core's `Renderer`, so the developer debug menus
+work out of the box when enabled:
+
+```powershell
+$env:PYMORDIAL_DEBUG_MENU = "1"
+.venv\Scripts\python.exe -m game_template
+```
+
+Use **F1** (performance), **F2** (graphics/display) and **F3** (custom) to
+open the debug overlays.
+
+## Next steps for your own game
+
+1. Rename `game_template` and `GameConfig` to your game's name.
+2. Register entities and meshes on the existing `Renderer`.
+3. Add modules under `packages/modules/` and register them on the Application
+   once, before `app.start()`.
+4. Keep one `Application` for the whole game and switch between states (menu,
+   gameplay) by creating and tearing down session-owned entities rather than
+   creating a new Application.

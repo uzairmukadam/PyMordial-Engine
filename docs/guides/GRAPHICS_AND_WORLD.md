@@ -33,7 +33,7 @@ The Core renderer package is `engine.graphics.renderer`:
 
 ```python
 from engine.graphics.renderer import (
-    FirstPartyRenderer, RendererSettings, RendererMaterial, RenderLight,
+    Renderer, RendererSettings, RendererMaterial, RenderLight,
 )
 ```
 

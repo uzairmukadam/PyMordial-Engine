@@ -6,7 +6,7 @@ import argparse
 import numpy as np
 
 import engine
-from engine.graphics.renderer import FirstPartyRenderer, RendererSettings, ShadowSettings
+from engine.graphics.renderer import Renderer, RendererSettings, ShadowSettings
 from pymordial_menu import Menu, MenuItem, MenuModule, MenuTheme
 
 
@@ -16,7 +16,7 @@ def _run_main_menu(*, headless: bool = False, width: int = 960, height: int = 54
     gfx = app.start_graphics(width=width, height=height, headless=headless)
     if not headless:
         app.input.set_mouse_captured(False)
-    renderer = FirstPartyRenderer(
+    renderer = Renderer(
         gfx,
         app.ecs,
         RendererSettings(shadow=ShadowSettings(enabled=False)),

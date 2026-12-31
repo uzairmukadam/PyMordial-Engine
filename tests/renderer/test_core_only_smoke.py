@@ -7,7 +7,7 @@ import numpy as np
 
 import engine
 from engine.graphics.renderer import (
-    FirstPartyRenderer,
+    Renderer,
     RendererMaterial,
     RendererSettings,
     RenderLight,
@@ -27,7 +27,7 @@ def test_core_only_deferred_frame_with_overlay():
             entity, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), (1.0, 1.0, 1.0)
         )
 
-        renderer = FirstPartyRenderer(gfx, ecs, RendererSettings())
+        renderer = Renderer(gfx, ecs, RendererSettings())
         mesh = renderer.create_box_mesh()
         renderer.register_entity(
             entity,
@@ -64,6 +64,25 @@ def test_core_only_deferred_frame_with_overlay():
 
         data = gfx.readback(renderer._hdr_target)
         assert data
+        renderer.shutdown()
+    finally:
+        app.shutdown()
+
+
+def test_render_camera_syncs_aspect_and_renders():
+    app = engine.Application(engine.AppConfig(name="render-camera-smoke", headless=True))
+    try:
+        gfx = app.start_graphics(width=320, height=180, headless=True)
+        renderer = Renderer(gfx, app.ecs, RendererSettings())
+        renderer.initialize()
+        camera = engine.PerspectiveCamera(
+            position=np.array([0.0, 2.0, 6.0], dtype=np.float32),
+            target=np.array([0.0, 0.0, 0.0], dtype=np.float32),
+            aspect=1.0,
+        )
+        diagnostics = renderer.render_camera(camera)
+        assert abs(camera.aspect - (320.0 / 180.0)) < 1e-4
+        assert diagnostics is not None
         renderer.shutdown()
     finally:
         app.shutdown()
