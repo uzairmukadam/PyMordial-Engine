@@ -94,6 +94,18 @@ def test_menu_module_navigation_actions_and_submenus():
     assert app.blockers[0]() is False
 
 
+def test_non_dismissible_menu_ignores_escape():
+    module = MenuModule()
+    app = _FakeApp()
+    module.on_attach(app)
+    root = Menu("MAIN", [MenuItem("start", "Start")], dismissible=False)
+    module.open(root)
+    app.input.pressed = {Key.ESCAPE}
+    module.on_update(app, 1.0 / 60.0)
+    assert module.is_open is True
+    assert module.active is root
+
+
 def test_menu_renders_through_core_ui_renderer():
     ui = UIRenderer(SimpleNamespace())
     menu = Menu(

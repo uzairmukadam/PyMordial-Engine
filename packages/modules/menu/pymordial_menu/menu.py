@@ -224,6 +224,7 @@ class Menu:
     footer_text: str = "ESC BACK   ENTER SELECT"
     skin: object | None = None
     style: object | None = None
+    dismissible: bool = True
     secondary_items: list[object] = field(default_factory=list)
     focus: str = "main"
     secondary_selected: int = 0
@@ -909,7 +910,9 @@ class MenuModule(Module):
         if len(self._stack) > 1:
             self._stack.pop()
         else:
-            self.close()
+            current = self.active
+            if current is None or bool(getattr(current, "dismissible", True)):
+                self.close()
 
     def on_attach(self, app) -> None:
         self._app = app

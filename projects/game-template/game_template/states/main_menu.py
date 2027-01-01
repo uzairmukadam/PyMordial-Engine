@@ -143,6 +143,7 @@ class MainMenuState(GameState):
                 ),
             ],
             footer_text="UP/DOWN MOVE   ENTER SELECT",
+            dismissible=False,
         )
         shell.menu_module.set_toggle_menu(None)
         shell.menu_module.open(main_menu)
