@@ -52,7 +52,10 @@ When enabled, `app.debug_menu` is a `DebugMenuSystem`. The built-in
 
 ### F2 — Graphics
 
-Edits the live `RendererSettings` owned by the renderer:
+Edits the live `RendererSettings` owned by the renderer. Window rows read the
+actual output state (`display_metrics`), so they reflect resolution, render
+scale, vsync and window mode even when a project changed them outside the menu;
+the option list rebuilds each time the menu opens:
 
 - Toggles: SSRT, GI, AO, SSR, refraction, volumetrics, shadows, FXAA,
   displacement, UI overlay, tone mapping, gamma correction.
@@ -97,7 +100,11 @@ app.register_debug_options(MyDebugPanel(state))
 
 Modules are also discovered automatically: if a Module defines
 `register_debug_options(self, options)`, Core calls it when the application
-starts (after modules attach).
+starts (after modules attach). The Atmosphere module, for example, exposes its
+cloud, time-of-day, moon and lighting controls this way.
+
+Option getters are evaluated every frame, so rows stay in sync with the live
+project state rather than caching values at registration time.
 
 Option helpers available on `DebugOptions`:
 

@@ -215,7 +215,14 @@ class DebugMenuSystem:
 
     def open_menu(self, menu: str) -> None:
         if menu in (MENU_PERF, MENU_GRAPHICS, MENU_CUSTOM):
+            if menu == MENU_GRAPHICS:
+                self._refresh_graphics_options()
             self._set_active(menu)
+
+    def _refresh_graphics_options(self) -> None:
+        """Rebuild graphics options so choice lists match current output."""
+        if self._renderer is not None:
+            self._build_graphics_options(self._renderer)
 
     def close(self) -> None:
         self._set_active(MENU_OFF)
@@ -273,6 +280,7 @@ class DebugMenuSystem:
             if self.active == MENU_GRAPHICS:
                 self.close()
             else:
+                self._refresh_graphics_options()
                 self._set_active(MENU_GRAPHICS)
         if input_service.key_pressed(Key.F3):
             if self.active == MENU_CUSTOM:
@@ -406,18 +414,50 @@ class DebugMenuSystem:
             def _display_cfg():
                 return getattr(graphics, "display_config", None)
 
-            if hasattr(graphics, "set_vsync") and _display_cfg() is not None:
-                options.add_choice(
-                    window_section,
-                    "VSYNC",
-                    ("off", "on", "adaptive"),
-                    lambda: str(
+            def _current_vsync() -> str:
+                try:
+                    return str(graphics.display_metrics.active_vsync)
+                except Exception:
+                    return str(
                         getattr(
                             graphics.display_config,
                             "effective_vsync_mode",
                             "on",
                         )
-                    ),
+                    )
+
+            def _current_window_mode() -> str:
+                try:
+                    return str(graphics.display_metrics.active_window_mode)
+                except Exception:
+                    return str(
+                        getattr(
+                            getattr(graphics.display_config, "window_mode", None),
+                            "kind",
+                            "windowed",
+                        )
+                    )
+
+            def _current_render_scale() -> float:
+                try:
+                    metrics = graphics.display_metrics
+                    drawable_w = max(1, int(metrics.drawable_size[0]))
+                    return float(int(metrics.render_size[0])) / float(drawable_w)
+                except Exception:
+                    return float(
+                        getattr(
+                            getattr(graphics.display_config, "scaling", None),
+                            "scale",
+                            1.0,
+                        )
+                    )
+
+            if hasattr(graphics, "set_vsync") and _display_cfg() is not None:
+                options.add_choice(
+                    window_section,
+                    "VSYNC",
+                    ("off", "on", "adaptive"),
+                    _current_vsync,
                     lambda value: graphics.set_vsync(str(value)),
                     formatter=lambda value: str(value).upper(),
                 )
@@ -441,13 +481,7 @@ class DebugMenuSystem:
                     "RENDER SCALE",
                     0.25,
                     2.0,
-                    lambda: float(
-                        getattr(
-                            getattr(graphics.display_config, "scaling", None),
-                            "scale",
-                            1.0,
-                        )
-                    ),
+                    _current_render_scale,
                     lambda value: graphics.set_render_scale(float(value)),
                     step=0.05,
                     formatter=lambda value: f"{float(value):.2f}X",
@@ -501,13 +535,7 @@ class DebugMenuSystem:
                     window_section,
                     "WINDOW MODE",
                     ("windowed", "borderless", "fullscreen"),
-                    lambda: str(
-                        getattr(
-                            getattr(graphics.display_config, "window_mode", None),
-                            "kind",
-                            "windowed",
-                        )
-                    ),
+                    _current_window_mode,
                     _set_window_mode,
                     formatter=lambda value: str(value).upper(),
                 )

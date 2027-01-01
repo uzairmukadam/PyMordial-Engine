@@ -77,6 +77,15 @@ atmosphere.bind_renderer(renderer)
 - Reserved for future volumetric clouds: `cloud_coverage`, `cloud_color`,
   `cloud_shadow_color`, `cloud_scale`, `cloud_offset`
 
+## Debug options
+
+`AtmosphereModule.register_debug_options(options)` exposes the module's
+parameters to the Core F3 menu with ranges and formatters: cloud pattern,
+coverage, thickness, speed and direction; time of day and day cycle; moon
+phase, brightness, moonlight and star density; sun elevation/azimuth, ambient
+intensity and sky exposure, plus sky/cloud toggles. Getters read live module
+state, so the rows stay accurate when a game changes values elsewhere.
+
 ## Weather presets
 
 The module intentionally ships no named weather presets. Games compose their

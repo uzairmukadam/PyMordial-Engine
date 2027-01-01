@@ -241,6 +241,52 @@ def test_cloud_settings_api_updates_live_sources():
     assert module.cloud_thickness_percent == 85.0
 
 
+def test_register_debug_options_exposes_live_parameters():
+    from engine.debug import DebugOptions
+
+    module = AtmosphereModule(AtmosphereSettings())
+    options = DebugOptions()
+    module.register_debug_options(options)
+    labels = {option.label for _section, option in options.flatten()}
+    assert {
+        "CLOUDS",
+        "SKY",
+        "CLOUD PATTERN",
+        "CLOUD COVERAGE",
+        "CLOUD THICKNESS",
+        "CLOUD SPEED",
+        "CLOUD DIRECTION",
+        "TIME OF DAY",
+        "DAY CYCLE",
+        "MOON PHASE",
+        "MOON BRIGHTNESS",
+        "STAR DENSITY",
+        "SUN ELEVATION",
+        "SUN AZIMUTH",
+    } <= labels
+
+    def _option(label):
+        return next(option for _s, option in options.flatten() if option.label == label)
+
+    coverage = _option("CLOUD COVERAGE")
+    assert coverage.maximum == 100.0
+    before = module.cloud_coverage_percent
+    coverage.activate(1)
+    assert module.cloud_coverage_percent == min(100.0, before + 5.0)
+
+    # External changes are reflected by the debug row text.
+    module.set_cloud_settings(coverage_percent=80.0)
+    assert "80%" in coverage.display_value()
+
+    _option("CLOUD PATTERN").set_value("stratus")
+    assert module.cloud_pattern == "stratus"
+
+    _option("SUN ELEVATION").set_value(10.0)
+    assert module.settings.sun_elevation == 10.0
+    _option("MOON PHASE").set_value(0.5)
+    assert module.sky.moon_phase == 0.5
+
+
 def test_atmosphere_animation_pauses_with_application():
     from types import SimpleNamespace
 

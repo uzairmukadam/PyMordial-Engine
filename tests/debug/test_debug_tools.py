@@ -430,6 +430,43 @@ def test_f2_window_options_change_runtime_settings():
     assert {"VSYNC", "FPS LIMIT", "RESOLUTION", "RENDER SCALE", "WINDOW MODE"} <= labels
 
 
+class _LiveMetrics:
+    def __init__(self) -> None:
+        self.window_size = (1920, 1080)
+        self.drawable_size = (1920, 1080)
+        self.render_size = (960, 540)
+        self.active_vsync = "on"
+        self.active_window_mode = "windowed"
+
+
+class _LiveGraphics(_FakeGraphics):
+    def __init__(self) -> None:
+        super().__init__()
+        self.display_metrics = _LiveMetrics()
+
+
+def test_f2_options_reflect_actual_runtime_output():
+    menu = DebugMenuSystem()
+    renderer = _make_renderer_settings()
+    menu.bind_renderer(renderer)
+    graphics = _LiveGraphics()
+    # The project changed output behind the menu's back: 1440p window at 50%
+    # render scale, adaptive vsync and a borderless window.
+    graphics.display_metrics.window_size = (2560, 1440)
+    graphics.display_metrics.drawable_size = (2560, 1440)
+    graphics.display_metrics.render_size = (1280, 720)
+    graphics.display_metrics.active_vsync = "adaptive"
+    graphics.display_metrics.active_window_mode = "borderless"
+    menu.bind_graphics(graphics)
+    menu.open_menu(MENU_GRAPHICS)
+
+    options = menu.graphics_options
+    assert _find_option(options, "RESOLUTION").display_value() == "2560X1440"
+    assert _find_option(options, "RENDER SCALE").display_value() == "0.50X"
+    assert _find_option(options, "VSYNC").display_value() == "ADAPTIVE"
+    assert _find_option(options, "WINDOW MODE").display_value() == "BORDERLESS"
+
+
 def test_f2_exposes_ssrt_parameters():
     menu = DebugMenuSystem()
     renderer = _make_renderer_settings()

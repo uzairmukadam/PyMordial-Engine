@@ -158,6 +158,198 @@ class AtmosphereModule(Module):
             self.sky.star_density = float(max(0.0, min(1.0, star_density)))
         self.sync()
 
+    # ------------------------------------------------------------------ debug options
+    def register_debug_options(self, options) -> None:
+        """Expose atmosphere parameters to the Core F3 debug menu."""
+        section = "ATMOSPHERE"
+
+        def _set_flag(attr: str, value: bool) -> None:
+            setattr(self.settings, attr, bool(value))
+            self.sync()
+
+        options.add_toggle(
+            section,
+            "CLOUDS",
+            lambda: bool(self.settings.clouds_enabled),
+            lambda value: _set_flag("clouds_enabled", value),
+        )
+        options.add_toggle(
+            section,
+            "SKY",
+            lambda: bool(self.settings.sky_enabled),
+            lambda value: _set_flag("sky_enabled", value),
+        )
+
+        options.add_choice(
+            section,
+            "CLOUD PATTERN",
+            ("cumulus", "stratus", "cirrus", "storm"),
+            lambda: self.cloud_pattern,
+            lambda value: self.set_cloud_settings(pattern=str(value)),
+            formatter=lambda value: str(value).upper(),
+        )
+        options.add_number(
+            section,
+            "CLOUD COVERAGE",
+            0.0,
+            100.0,
+            lambda: self.cloud_coverage_percent,
+            lambda value: self.set_cloud_settings(coverage_percent=float(value)),
+            step=5.0,
+            formatter=lambda value: f"{int(round(float(value)))}%",
+        )
+        options.add_number(
+            section,
+            "CLOUD THICKNESS",
+            0.0,
+            100.0,
+            lambda: self.cloud_thickness_percent,
+            lambda value: self.set_cloud_settings(thickness_percent=float(value)),
+            step=5.0,
+            formatter=lambda value: f"{int(round(float(value)))}%",
+        )
+        options.add_number(
+            section,
+            "CLOUD SPEED",
+            0.0,
+            10.0,
+            lambda: self.cloud_wind_speed,
+            lambda value: self.set_cloud_settings(wind_speed=float(value)),
+            step=0.1,
+            formatter=lambda value: f"{float(value):.1f}",
+        )
+        options.add_number(
+            section,
+            "CLOUD DIRECTION",
+            0.0,
+            360.0,
+            lambda: self.cloud_wind_direction,
+            lambda value: self.set_cloud_settings(wind_direction=float(value)),
+            step=5.0,
+            formatter=lambda value: f"{int(round(float(value)))} DEG",
+        )
+        options.add_number(
+            section,
+            "TIME OF DAY",
+            0.0,
+            24.0,
+            lambda: (
+                float(self.time_of_day_hours)
+                if self.time_of_day_hours is not None
+                else 12.0
+            ),
+            lambda value: self.set_time_of_day(float(value)),
+            step=0.5,
+            formatter=lambda value: (
+                f"{int(float(value)) % 24:02d}:"
+                f"{int(round((float(value) % 1.0) * 60)):02d}"
+            ),
+        )
+        options.add_number(
+            section,
+            "DAY CYCLE",
+            0.0,
+            2.0,
+            lambda: float(self.settings.day_cycle_speed),
+            lambda value: self._set_day_cycle_speed(float(value)),
+            step=0.05,
+            formatter=lambda value: (
+                "OFF" if float(value) <= 0.0 else f"{float(value):.2f} H/S"
+            ),
+        )
+        options.add_number(
+            section,
+            "MOON PHASE",
+            0.0,
+            1.0,
+            lambda: float(self.sky.moon_phase),
+            lambda value: self.set_night_settings(moon_phase=float(value)),
+            step=0.05,
+            formatter=lambda value: f"{int(round(float(value) * 100))}%",
+        )
+        options.add_number(
+            section,
+            "MOON BRIGHTNESS",
+            0.0,
+            2.0,
+            lambda: float(self.sky.moon_intensity),
+            lambda value: self.set_night_settings(moon_intensity=float(value)),
+            step=0.1,
+            formatter=lambda value: f"{float(value):.1f}",
+        )
+        options.add_number(
+            section,
+            "STAR DENSITY",
+            0.0,
+            0.1,
+            lambda: float(self.sky.star_density),
+            lambda value: self.set_night_settings(star_density=float(value)),
+            step=0.005,
+            formatter=lambda value: f"{float(value) * 100.0:.1f}%",
+        )
+        options.add_number(
+            section,
+            "MOONLIGHT",
+            0.0,
+            3.0,
+            lambda: float(self.settings.moon_light_intensity),
+            lambda value: self._set_setting("moon_light_intensity", float(value)),
+            step=0.1,
+            formatter=lambda value: f"{float(value):.2f}",
+        )
+        options.add_number(
+            section,
+            "SUN ELEVATION",
+            -10.0,
+            90.0,
+            lambda: float(self.settings.sun_elevation),
+            lambda value: self.set_sun(elevation=float(value)),
+            step=1.0,
+            formatter=lambda value: f"{float(value):.1f} DEG",
+        )
+        options.add_number(
+            section,
+            "SUN AZIMUTH",
+            0.0,
+            360.0,
+            lambda: float(self.settings.sun_azimuth),
+            lambda value: self.set_sun(azimuth=float(value)),
+            step=5.0,
+            formatter=lambda value: f"{int(round(float(value)))} DEG",
+        )
+        options.add_number(
+            section,
+            "AMBIENT",
+            0.0,
+            1.0,
+            lambda: float(self.settings.ambient_intensity),
+            lambda value: self._set_setting("ambient_intensity", float(value)),
+            step=0.01,
+            formatter=lambda value: f"{float(value):.2f}",
+        )
+        options.add_number(
+            section,
+            "SKY EXPOSURE",
+            0.1,
+            3.0,
+            lambda: float(self.sky.exposure),
+            lambda value: self._set_sky("exposure", float(value)),
+            step=0.05,
+            formatter=lambda value: f"{float(value):.2f}",
+        )
+
+    def _set_setting(self, attr: str, value: float) -> None:
+        setattr(self.settings, attr, value)
+        self.sync()
+
+    def _set_sky(self, attr: str, value: float) -> None:
+        setattr(self.sky, attr, value)
+        self.sync()
+
+    def _set_day_cycle_speed(self, value: float) -> None:
+        self.settings.day_cycle_speed = float(max(0.0, value))
+        self.sync()
+
     # ------------------------------------------------------------------ lighting
     def sun_lighting(self) -> tuple[tuple[float, float, float], float]:
         direction = np.asarray(self.sun_direction(), dtype=np.float64)
