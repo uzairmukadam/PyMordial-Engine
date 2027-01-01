@@ -15,3 +15,6 @@ dependencies = [
 
 [tool.setuptools.packages.find]
 include = ["game_template*"]
+
+[tool.setuptools.package-data]
+game_template = ["assets/**/*"]

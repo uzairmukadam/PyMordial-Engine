@@ -27,7 +27,6 @@ class GameplayState(GameState):
         self._light: RenderLight | None = None
         self._yaw = 0.0
         self._pitch = -0.35
-        self._mouse_captured = False
 
     # ------------------------------------------------------------------ setup
     def enter(self, shell: "GameShell") -> None:
@@ -99,13 +98,11 @@ class GameplayState(GameState):
             footer_text="UP/DOWN MOVE   ENTER SELECT   ESC RESUME",
         )
         shell.menu_module.set_toggle_menu(pause_menu)
-        self._set_mouse_captured(shell, True)
 
     def exit(self, shell: "GameShell") -> None:
         shell.menu_module.set_toggle_menu(None)
         if shell.menu_module.is_open:
             shell.menu_module.close()
-        self._set_mouse_captured(shell, False)
 
         renderer = shell.renderer
         for entity in self._entities:
@@ -143,26 +140,16 @@ class GameplayState(GameState):
             np.asarray(shell.camera.position, dtype=np.float32) + forward
         )
 
-    def _set_mouse_captured(self, shell: "GameShell", captured: bool) -> None:
-        if shell.config.headless:
-            return
-        if self._mouse_captured == captured:
-            return
-        try:
-            shell.app.input.set_mouse_captured(captured)
-            self._mouse_captured = captured
-        except Exception:
-            pass
-
     def update(self, shell: "GameShell", dt: float) -> None:
         if shell.menu_module.is_open:
-            self._set_mouse_captured(shell, False)
             return
         if shell.app.input_blocked:
             return
-        self._set_mouse_captured(shell, True)
         input_service = shell.app.input
         if input_service is None:
+            return
+        if not shell.config.headless and not input_service.mouse_captured:
+            # Window unfocused or a debug menu temporarily released capture.
             return
 
         dx, dy = input_service.mouse_delta()

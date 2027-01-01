@@ -18,19 +18,26 @@ from engine.input.types import Key, MouseButton
 MenuHitRegion = tuple[float, float, float, float, int, str]
 
 
-def _truncate_text(text: str, max_width: float, font_size: float) -> str:
-    if text_pixel_width(text, font_size) <= max_width + 1e-4:
+def _truncate_text(
+    text: str, max_width: float, font_size: float, font=None
+) -> str:
+    if text_pixel_width(text, font_size, font=font) <= max_width + 1e-4:
         return text
     suffix = "..."
     trimmed = text
-    while trimmed and text_pixel_width(trimmed + suffix, font_size) > max_width + 1e-4:
+    while (
+        trimmed
+        and text_pixel_width(trimmed + suffix, font_size, font=font) > max_width + 1e-4
+    ):
         trimmed = trimmed[:-1]
     return (trimmed.rstrip() + suffix) if trimmed else ""
 
 
-def _wrap_text(text: str, max_width: float, font_size: float, max_lines: int = 2) -> str:
+def _wrap_text(
+    text: str, max_width: float, font_size: float, max_lines: int = 2, font=None
+) -> str:
     if max_lines <= 1:
-        return _truncate_text(text, max_width, font_size)
+        return _truncate_text(text, max_width, font_size, font)
     words = str(text).split()
     if not words:
         return ""
@@ -38,7 +45,7 @@ def _wrap_text(text: str, max_width: float, font_size: float, max_lines: int = 2
     current = ""
     for word in words:
         candidate = word if not current else f"{current} {word}"
-        if text_pixel_width(candidate, font_size) <= max_width:
+        if text_pixel_width(candidate, font_size, font=font) <= max_width:
             current = candidate
             continue
         if current:
@@ -51,7 +58,7 @@ def _wrap_text(text: str, max_width: float, font_size: float, max_lines: int = 2
     if not lines:
         return ""
     if len(" ".join(lines).split()) < len(words):
-        lines[-1] = _truncate_text(lines[-1] + " ...", max_width, font_size)
+        lines[-1] = _truncate_text(lines[-1] + " ...", max_width, font_size, font)
     return "\n".join(lines[:max_lines])
 
 
@@ -397,6 +404,7 @@ class ListPanelStyle(_StyleOverrides):
 class ListTitleStyle(_StyleOverrides):
     height: float = 42.0
     font_size: float = 18.0
+    font: object | None = None
     color: tuple[float, float, float, float] = (0.96, 0.84, 0.55, 1.0)
     align: str = "left"
     uppercase: bool = False
@@ -409,6 +417,7 @@ class ListRowStyle(_StyleOverrides):
     height: float = 32.0
     text_inset: float = 12.0
     font_size: float = 16.0
+    font: object | None = None
     color: tuple[float, float, float, float] = (0.86, 0.89, 0.93, 1.0)
     selected_color: tuple[float, float, float, float] = (1.0, 1.0, 1.0, 1.0)
     selected_background: tuple[float, float, float, float] = (0.36, 0.28, 0.15, 0.74)
@@ -425,6 +434,7 @@ class ListRowStyle(_StyleOverrides):
 @dataclass(slots=True)
 class ListValueStyle(_StyleOverrides):
     font_size: float | None = None
+    font: object | None = None
     color: tuple[float, float, float, float] = (0.86, 0.89, 0.93, 1.0)
     selected_color: tuple[float, float, float, float] = (1.0, 1.0, 1.0, 1.0)
     disabled_color: tuple[float, float, float, float] = (0.42, 0.44, 0.48, 1.0)
@@ -435,6 +445,7 @@ class ListValueStyle(_StyleOverrides):
 class ListFooterStyle(_StyleOverrides):
     height: float = 18.0
     font_size: float = 12.0
+    font: object | None = None
     color: tuple[float, float, float, float] = (0.56, 0.60, 0.66, 1.0)
     align: str = "left"
     offset_y: float = 0.0
@@ -446,6 +457,7 @@ class ListDescriptionStyle(_StyleOverrides):
     enabled: bool = False
     height: float = 54.0
     font_size: float = 14.0
+    font: object | None = None
     color: tuple[float, float, float, float] = (0.72, 0.76, 0.82, 1.0)
     align: str = "left"
 
@@ -457,6 +469,7 @@ class ListSecondaryStyle(_StyleOverrides):
     button_gap: float = 10.0
     padding_x: float = 18.0
     font_size: float = 14.0
+    font: object | None = None
     align: str = "right"
     width_mode: str = "auto"  # "auto" or "fixed"
     fixed_button_width: float = 140.0
@@ -598,8 +611,9 @@ class ListMenuSkin:
 
         # Title
         title_size = title_style.font_size * scale
+        title_font = title_style.font
         title_text = menu.title.upper() if title_style.uppercase else menu.title
-        title_text = _truncate_text(title_text, content_w, title_size)
+        title_text = _truncate_text(title_text, content_w, title_size, title_font)
         title_x, title_anchor = _aligned_text_x(
             panel_x, panel_w, padding, title_style.align
         )
@@ -612,6 +626,7 @@ class ListMenuSkin:
                 color=title_style.color,
                 layer=title_style.layer,
                 anchor=title_anchor,
+                font=title_font,
             )
         )
 
@@ -621,6 +636,8 @@ class ListMenuSkin:
         row_x = panel_x + padding
         row_w = panel_w - padding * 2.0
         item_size = row_style.font_size * scale
+        row_font = row_style.font
+        value_font = value_style.font or row_font
         value_size = (
             (value_style.font_size if value_style.font_size is not None else row_style.font_size)
             * scale
@@ -671,11 +688,17 @@ class ListMenuSkin:
                     value_text = str(display() or "")
                 except Exception:
                     value_text = "?"
-            value_w = text_pixel_width(value_text, value_size) if value_text else 0.0
+            value_w = (
+                text_pixel_width(value_text, value_size, font=value_font)
+                if value_text
+                else 0.0
+            )
             label_width = row_w - row_style.text_inset * 2.0 * scale
             if value_text:
                 label_width -= value_w + value_style.gap * scale
-            label = _truncate_text(label, max(1.0, label_width), item_size)
+            label = _truncate_text(
+                label, max(1.0, label_width), item_size, row_font
+            )
             color = (
                 row_style.disabled_color
                 if not enabled
@@ -691,6 +714,7 @@ class ListMenuSkin:
                     color=color,
                     layer=row_style.text_layer,
                     anchor=UIAnchor.TOP_LEFT,
+                    font=row_font,
                 )
             )
             if value_text:
@@ -708,6 +732,7 @@ class ListMenuSkin:
                         color=value_color,
                         layer=row_style.text_layer,
                         anchor=UIAnchor.TOP_RIGHT,
+                        font=value_font,
                     )
                 )
             rows.append((row_x, row_y, row_w, item_h, index, "main"))
@@ -719,9 +744,12 @@ class ListMenuSkin:
             desc_text = str(getattr(current, "description", "") or "")
             if desc_text:
                 desc_size = desc_style.font_size * scale
-                desc_line_h = font_line_height(desc_size)
+                desc_font = desc_style.font or row_font
+                desc_line_h = font_line_height(desc_size, desc_font)
                 max_desc_lines = max(1, int(desc_h // max(desc_line_h, 1.0)))
-                wrapped = _wrap_text(desc_text, content_w, desc_size, max_desc_lines)
+                wrapped = _wrap_text(
+                    desc_text, content_w, desc_size, max_desc_lines, desc_font
+                )
                 desc_x, desc_anchor = _aligned_text_x(
                     panel_x, panel_w, padding, desc_style.align
                 )
@@ -734,12 +762,14 @@ class ListMenuSkin:
                         color=desc_style.color,
                         layer=row_style.text_layer,
                         anchor=desc_anchor,
+                        font=desc_font,
                     )
                 )
 
         # Secondary horizontal list
         if has_secondary:
             secondary_font = secondary_style.font_size * scale
+            secondary_font_obj = secondary_style.font
             gap = secondary_style.button_gap * scale
             buttons: list[list[object]] = []
             for index, item in enumerate(menu.secondary_items):
@@ -747,7 +777,9 @@ class ListMenuSkin:
                 if str(secondary_style.width_mode).lower() == "fixed":
                     button_w = secondary_style.fixed_button_width * scale
                 else:
-                    text_w = text_pixel_width(label, secondary_font)
+                    text_w = text_pixel_width(
+                        label, secondary_font, font=secondary_font_obj
+                    )
                     button_w = text_w + secondary_style.padding_x * 2.0 * scale
                 buttons.append([index, item, label, button_w])
             total_w = sum(float(btn[3]) for btn in buttons) + gap * max(0, len(buttons) - 1)
@@ -799,6 +831,7 @@ class ListMenuSkin:
                     label,
                     max(1.0, float(button_w) - secondary_style.padding_x * 2.0 * scale),
                     secondary_font,
+                    secondary_font_obj,
                 )
                 color = (
                     secondary_style.disabled_color
@@ -818,6 +851,7 @@ class ListMenuSkin:
                         color=color,
                         layer=secondary_style.text_layer,
                         anchor=UIAnchor.TOP_CENTER,
+                        font=secondary_font_obj,
                     )
                 )
                 rows.append(
@@ -827,7 +861,8 @@ class ListMenuSkin:
 
         # Footer
         footer_size = footer_style.font_size * scale
-        footer = _truncate_text(menu.footer_text, content_w, footer_size)
+        footer_font = footer_style.font
+        footer = _truncate_text(menu.footer_text, content_w, footer_size, footer_font)
         footer_x, footer_anchor = _aligned_text_x(
             panel_x, panel_w, padding, footer_style.align
         )
@@ -845,6 +880,7 @@ class ListMenuSkin:
                 color=footer_style.color,
                 layer=footer_style.layer,
                 anchor=footer_anchor,
+                font=footer_font,
             )
         )
         return rows
@@ -879,6 +915,48 @@ class MenuModule(Module):
         self._app = None
         self._toggle_menu: Menu | None = None
         self._toggle_key = Key.ESCAPE
+        self.cursor_visible = True
+        self._cursor_drawer: Callable[[object, float, float, float], None] | None = None
+        self._cursor_x: float | None = None
+        self._cursor_y: float | None = None
+        self._cursor_active = False
+        self._was_captured = False
+
+    def set_cursor_visible(self, visible: bool) -> None:
+        """Show/hide the software cursor used while the mouse is captured."""
+        self.cursor_visible = bool(visible)
+
+    def set_cursor_drawer(
+        self, drawer: Callable[[object, float, float, float], None] | None
+    ) -> None:
+        """Set a game-owned software cursor drawer ``(ui, x, y, scale)``."""
+        self._cursor_drawer = drawer
+
+    def _sync_cursor(self, app, input_service) -> None:
+        captured = bool(getattr(input_service, "mouse_captured", False))
+        self._cursor_active = captured
+        if not captured:
+            self._was_captured = False
+            return
+        graphics = getattr(app, "graphics", None)
+        width = float(getattr(graphics, "framebuffer_width", 0) or 1)
+        height = float(getattr(graphics, "framebuffer_height", 0) or 1)
+        if not self._was_captured or self._cursor_x is None:
+            if width > 1.0 and height > 1.0:
+                self._cursor_x = width * 0.5
+                self._cursor_y = height * 0.5
+            else:
+                try:
+                    self._cursor_x, self._cursor_y = input_service.mouse_position()
+                except Exception:
+                    self._cursor_x, self._cursor_y = 0.0, 0.0
+        try:
+            dx, dy = input_service.mouse_delta()
+        except Exception:
+            dx, dy = 0.0, 0.0
+        self._cursor_x = max(0.0, min(width, float(self._cursor_x) + float(dx)))
+        self._cursor_y = max(0.0, min(height, float(self._cursor_y) + float(dy)))
+        self._was_captured = True
 
     def set_toggle_menu(self, menu: Menu | None, key=Key.ESCAPE) -> None:
         """Set a menu that opens when its toggle key is pressed."""
@@ -945,10 +1023,13 @@ class MenuModule(Module):
     def _handle_mouse(self, menu: Menu) -> None:
         if self._input is None:
             return
-        try:
-            mx, my = self._input.mouse_position()
-        except Exception:
-            return
+        if self._cursor_active and self._cursor_x is not None and self._cursor_y is not None:
+            mx, my = self._cursor_x, self._cursor_y
+        else:
+            try:
+                mx, my = self._input.mouse_position()
+            except Exception:
+                return
         hit = menu.hit_test_target(float(mx), float(my))
         if hit is not None:
             zone, index = hit
@@ -977,6 +1058,8 @@ class MenuModule(Module):
         if debug is not None and bool(getattr(debug, "blocks_game_input", False)):
             return
         inp = self._input or getattr(app, "input", None)
+        if inp is not None:
+            self._sync_cursor(app, inp)
         menu = self.active
         if menu is None:
             if (
@@ -1040,6 +1123,33 @@ class MenuModule(Module):
             skin = self.skin
         regions = skin.render(ui, menu, width, height)
         menu.set_hit_regions(regions)
+        if (
+            self._cursor_active
+            and self.cursor_visible
+            and self._cursor_x is not None
+            and self._cursor_y is not None
+        ):
+            scale = max(0.5, min(float(width) / 1280.0, float(height) / 720.0))
+            if self._cursor_drawer is not None:
+                try:
+                    self._cursor_drawer(ui, self._cursor_x, self._cursor_y, scale)
+                except Exception:
+                    pass
+            else:
+                size = 12.0 * scale
+                ui.add_rect(
+                    UIRect(
+                        self._cursor_x - size * 0.5,
+                        self._cursor_y - size * 0.5,
+                        size,
+                        size,
+                        color=(1.0, 1.0, 1.0, 0.95),
+                        border_color=(0.05, 0.05, 0.05, 0.95),
+                        border_width=1.5,
+                        layer=999,
+                        anchor=UIAnchor.TOP_LEFT,
+                    )
+                )
 
 
 __all__ = [

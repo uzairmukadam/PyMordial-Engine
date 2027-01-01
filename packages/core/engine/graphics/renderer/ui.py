@@ -56,6 +56,7 @@ class UIText:
     color: tuple[float, float, float, float] = (1.0, 1.0, 1.0, 1.0)
     anchor: UIAnchor = UIAnchor.TOP_LEFT
     layer: int = 0
+    font: object | None = None
 
 
 @dataclass(slots=True)

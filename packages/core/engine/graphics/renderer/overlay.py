@@ -83,96 +83,64 @@ class OverlaySubmission:
 
 
 # --------------------------------------------------------------------------- #
-# Modern proportional UI font atlas (Poppins SemiBold, OFL 1.1)
+# UI font support
 # --------------------------------------------------------------------------- #
 
-from .font_data import (
-    FONT_ADVANCES,
-    FONT_ATLAS_DEFLATE_B64,
-    FONT_ATLAS_HEIGHT,
-    FONT_ATLAS_WIDTH,
-    FONT_CELL_HEIGHT,
-    FONT_CELL_WIDTH,
-    FONT_COLUMNS,
-    FONT_EM_SIZE,
-    FONT_LEFT_PAD,
-    FONT_LINE_HEIGHT,
-    FONT_TOP_PAD,
-)
+from .ui_font import UIFont, default_ui_font
 
-ATLAS_WIDTH = FONT_ATLAS_WIDTH
-ATLAS_HEIGHT = FONT_ATLAS_HEIGHT
-ATLAS_COLS = FONT_COLUMNS
-CELL_SIZE = FONT_CELL_WIDTH
-FIRST_GLYPH = 32
-LAST_GLYPH = 126
+_DEFAULT_FONT = default_ui_font()
+ATLAS_WIDTH = _DEFAULT_FONT.atlas_width
+ATLAS_HEIGHT = _DEFAULT_FONT.atlas_height
+ATLAS_COLS = _DEFAULT_FONT.columns
+CELL_SIZE = _DEFAULT_FONT.cell_width
+FIRST_GLYPH = _DEFAULT_FONT.first_glyph
+LAST_GLYPH = _DEFAULT_FONT.last_glyph
 GLYPH_CELLS = LAST_GLYPH - FIRST_GLYPH + 1
 TOTAL_CELLS = GLYPH_CELLS + 1
 DEFAULT_FONT_SIZE = 16.0
 
 
-def _glyph_index(ch: str) -> int:
-    code = ord(ch)
-    if code < FIRST_GLYPH or code > LAST_GLYPH:
-        code = ord("?")
-    return 1 + (code - FIRST_GLYPH)
-
-
-def _glyph_advance(ch: str) -> float:
-    code = ord(ch)
-    if code < FIRST_GLYPH or code > LAST_GLYPH:
-        code = ord("?")
-    return float(FONT_ADVANCES[code - FIRST_GLYPH])
+def _resolve_font(font: UIFont | None) -> UIFont:
+    return font if font is not None else _DEFAULT_FONT
 
 
 @lru_cache(maxsize=1)
 def build_bitmap_font_atlas() -> bytes:
-    """Build the RGBA8 font atlas (white RGB, alpha coverage)."""
-    raw = zlib.decompress(base64.b64decode(FONT_ATLAS_DEFLATE_B64), -zlib.MAX_WBITS)
-    expected = ATLAS_WIDTH * ATLAS_HEIGHT * 4
-    if len(raw) != expected:
-        raise ValueError("Font atlas data size mismatch")
-    return raw
+    """Return the default UI font atlas RGBA data."""
+    return _DEFAULT_FONT.atlas_rgba
 
 
 def glyph_uv(
     ch: str,
-    atlas_width: int = ATLAS_WIDTH,
-    atlas_height: int = ATLAS_HEIGHT,
+    atlas_width: int | None = None,
+    atlas_height: int | None = None,
+    font: UIFont | None = None,
 ) -> tuple[float, float, float, float]:
-    """Return (u0, v0, u1, v1) for a glyph cell."""
-    if ch == " ":
-        return (0.0, 0.0, 0.0, 0.0)
-    cell = _glyph_index(ch)
-    col = cell % ATLAS_COLS
-    row = cell // ATLAS_COLS
-    x0 = col * FONT_CELL_WIDTH
-    y0 = row * FONT_CELL_HEIGHT
-    return (
-        x0 / atlas_width,
-        y0 / atlas_height,
-        (x0 + FONT_CELL_WIDTH) / atlas_width,
-        (y0 + FONT_CELL_HEIGHT) / atlas_height,
-    )
+    return _resolve_font(font).glyph_uv(ch)
 
 
 def white_uv(
-    atlas_width: int = ATLAS_WIDTH,
-    atlas_height: int = ATLAS_HEIGHT,
+    atlas_width: int | None = None,
+    atlas_height: int | None = None,
+    font: UIFont | None = None,
 ) -> tuple[float, float]:
-    """Return the UV of the centre of the solid-white atlas cell."""
-    return (
-        FONT_CELL_WIDTH * 0.5 / atlas_width,
-        FONT_CELL_HEIGHT * 0.5 / atlas_height,
-    )
+    return _resolve_font(font).white_uv()
 
 
-def font_scale(font_size: float) -> float:
-    return max(0.001, float(font_size) / FONT_EM_SIZE)
+def font_scale(font_size: float, font: UIFont | None = None) -> float:
+    return _resolve_font(font).scale(font_size)
 
 
-def font_line_height(font_size: float = DEFAULT_FONT_SIZE) -> float:
-    return FONT_LINE_HEIGHT * font_scale(font_size)
+def font_line_height(
+    font_size: float = DEFAULT_FONT_SIZE, font: UIFont | None = None
+) -> float:
+    return _resolve_font(font).line_height_px(font_size)
+
+
+def text_pixel_width(
+    text: str, font_size: float = DEFAULT_FONT_SIZE, font: UIFont | None = None
+) -> float:
+    return _resolve_font(font).text_width(str(text), font_size)
 
 
 DEFAULT_LINE_HEIGHT = font_line_height(DEFAULT_FONT_SIZE)
@@ -290,22 +258,22 @@ def _append_text(
     font_size: float,
     clip_w: int,
     clip_h: int,
-    atlas_width: int = ATLAS_WIDTH,
-    atlas_height: int = ATLAS_HEIGHT,
+    font: UIFont | None = None,
 ) -> float:
     """Append a proportional text run; returns the pixel width consumed."""
-    scale = font_scale(font_size)
-    cell_w = FONT_CELL_WIDTH * scale
-    cell_h = FONT_CELL_HEIGHT * scale
-    x_off = FONT_LEFT_PAD * scale
-    y_off = FONT_TOP_PAD * scale
+    font = _resolve_font(font)
+    scale = font.scale(font_size)
+    cell_w = font.cell_width * scale
+    cell_h = font.cell_height * scale
+    x_off = font.left_pad * scale
+    y_off = font.top_pad * scale
     cursor = x
     for ch in text:
-        advance = _glyph_advance(ch) * scale
+        advance = font.glyph_advance(ch) * scale
         if ch == " ":
             cursor += advance
             continue
-        u0, v0, u1, v1 = glyph_uv(ch, atlas_width, atlas_height)
+        u0, v0, u1, v1 = font.glyph_uv(ch)
         _append_quad(
             vertices, indices,
             cursor - x_off, y - y_off,
@@ -315,14 +283,6 @@ def _append_text(
         )
         cursor += advance
     return cursor - x
-
-
-def text_pixel_width(text: str, font_size: float = DEFAULT_FONT_SIZE) -> float:
-    scale = font_scale(font_size)
-    total = 0.0
-    for ch in str(text):
-        total += _glyph_advance(ch)
-    return total * scale
 
 
 def _normalize_color(color: object) -> tuple[float, float, float, float]:
@@ -409,6 +369,7 @@ class OverlayRenderer:
         self.atlas_rgba = b""
         self.atlas_width = ATLAS_WIDTH
         self.atlas_height = ATLAS_HEIGHT
+        self._font_textures: dict[int, tuple[UIFont, object]] = {}
         self._mesh = None
         self.last_viewport: tuple[int, int, int, int] | None = None
         self.last_scissor: tuple[int, int, int, int] | None = None
@@ -486,6 +447,7 @@ void main() {
         )
         if hasattr(device, "set_texture_filter"):
             device.set_texture_filter(self.atlas_texture, linear=True)
+        self._font_textures[id(_DEFAULT_FONT)] = (_DEFAULT_FONT, self.atlas_texture)
         layout = VertexLayout(
             attributes=(
                 VertexAttribute(name="position", format=VertexFormat.FLOAT2, slot=0, offset=0),
@@ -534,7 +496,7 @@ void main() {
             if title:
                 _append_text(
                     vertices, indices, text_x, text_y, title, color,
-                    DEFAULT_FONT_SIZE, vw, vh, self.atlas_width, self.atlas_height,
+                    DEFAULT_FONT_SIZE, vw, vh,
                 )
             text_y += LINE_HEIGHT
             try:
@@ -560,7 +522,7 @@ void main() {
                 _append_text(
                     vertices, indices, text_x, text_y, str(line),
                     _SELECT_TEXT if selected else _TEXT_COLOR,
-                    DEFAULT_FONT_SIZE, vw, vh, self.atlas_width, self.atlas_height,
+                    DEFAULT_FONT_SIZE, vw, vh,
                 )
                 text_y += LINE_HEIGHT
         return vertices, indices
@@ -686,12 +648,24 @@ void main() {
                 _append_rect(vertices, indices, x, y + h - bw, w, bw, color, vw, vh, self.atlas_width, self.atlas_height)
                 _append_rect(vertices, indices, x, y + bw, bw, h - bw * 2.0, color, vw, vh, self.atlas_width, self.atlas_height)
                 _append_rect(vertices, indices, x + w - bw, y + bw, bw, h - bw * 2.0, color, vw, vh, self.atlas_width, self.atlas_height)
+        custom_batches: dict[int, tuple[UIFont, list[float], list[int]]] = {}
         for text in texts:
             value = str(getattr(text, "text", "") or "")
             font_size = float(getattr(text, "font_size", 14.0))
+            font = getattr(text, "font", None)
+            font = font if isinstance(font, UIFont) else _DEFAULT_FONT
+            if font is _DEFAULT_FONT:
+                t_vertices, t_indices = vertices, indices
+            else:
+                key = id(font)
+                batch = custom_batches.get(key)
+                if batch is None:
+                    batch = (font, [], [])
+                    custom_batches[key] = batch
+                t_vertices, t_indices = batch[1], batch[2]
             lines = value.split("\n") if value else [""]
-            line_height = font_line_height(font_size)
-            w = max((text_pixel_width(line, font_size) for line in lines), default=0.0)
+            line_height = font.line_height_px(font_size)
+            w = max((font.text_width(line, font_size) for line in lines), default=0.0)
             h = max(1, len(lines)) * line_height
             x = float(getattr(text, "x", 0.0))
             y = float(getattr(text, "y", 0.0))
@@ -700,11 +674,23 @@ void main() {
             color = _normalize_color(getattr(text, "color", (1.0, 1.0, 1.0, 1.0)))
             for line_index, line in enumerate(lines):
                 _append_text(
-                    vertices, indices, x, y + line_index * line_height, line,
-                    color, font_size, vw, vh, self.atlas_width, self.atlas_height,
+                    t_vertices, t_indices, x, y + line_index * line_height, line,
+                    color, font_size, vw, vh, font=font,
                 )
         if indices:
             self._draw_geometry(vertices, indices, vw, vh, scissor=scissor)
+            drew_any = True
+        for font, c_vertices, c_indices in custom_batches.values():
+            if not c_indices:
+                continue
+            self._draw_geometry(
+                c_vertices,
+                c_indices,
+                vw,
+                vh,
+                scissor=scissor,
+                atlas_texture=self._font_texture(font),
+            )
             drew_any = True
         if not drew_any:
             self.last_draw_calls = 0
@@ -757,6 +743,25 @@ void main() {
         self.last_quad_count = len(indices) // 6
         self.last_draw_calls += 1
 
+    def _font_texture(self, font: UIFont):
+        if font is _DEFAULT_FONT:
+            return self.atlas_texture
+        key = id(font)
+        cached = self._font_textures.get(key)
+        if cached is not None and cached[0] is font:
+            return cached[1]
+        device = self.graphics.device
+        texture = device.create_texture(
+            format=TextureFormat.RGBA8_UNORM,
+            width=font.atlas_width,
+            height=font.atlas_height,
+            data=font.atlas_rgba,
+        )
+        if hasattr(device, "set_texture_filter"):
+            device.set_texture_filter(texture, linear=True)
+        self._font_textures[key] = (font, texture)
+        return texture
+
     def _draw_geometry(
         self,
         vertices: list[float],
@@ -765,6 +770,7 @@ void main() {
         height: int,
         *,
         scissor: tuple[int, int, int, int] | None = None,
+        atlas_texture=None,
     ) -> None:
         device = self.graphics.device
         if len(vertices) // 8 > self.MAX_VERTICES:
@@ -781,7 +787,7 @@ void main() {
         if callable(begin_overlay):
             begin_overlay(width, height, scissor)
         try:
-            device.bind_texture(self.atlas_texture, unit=0)
+            device.bind_texture(atlas_texture or self.atlas_texture, unit=0)
             device.set_uniform(self.program, "u_Atlas", 0)
             device.set_uniform(
                 self.program, "u_Projection", self.ortho_projection(width, height)
@@ -807,6 +813,10 @@ void main() {
         if self._mesh is not None:
             device.destroy_mesh(self._mesh)
             self._mesh = None
+        for _font, texture in list(self._font_textures.values()):
+            if texture is not self.atlas_texture:
+                device.destroy_texture(texture)
+        self._font_textures.clear()
         if self.atlas_texture is not None:
             device.destroy_texture(self.atlas_texture)
             self.atlas_texture = None

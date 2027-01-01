@@ -27,6 +27,9 @@ class _FakeInput:
         self.pressed = set()
         self.mouse_pos = (-1000.0, -1000.0)
         self.mouse_scroll_value = (0.0, 0.0)
+        self.mouse_delta_value = (0.0, 0.0)
+        self.mouse_click = False
+        self.mouse_captured = False
 
     def key_pressed(self, key) -> bool:
         return key in self.pressed
@@ -34,8 +37,11 @@ class _FakeInput:
     def mouse_position(self):
         return self.mouse_pos
 
+    def mouse_delta(self):
+        return self.mouse_delta_value
+
     def mouse_button_pressed(self, _button) -> bool:
-        return False
+        return self.mouse_click
 
     def mouse_scroll(self):
         return self.mouse_scroll_value
@@ -104,6 +110,37 @@ def test_non_dismissible_menu_ignores_escape():
     module.on_update(app, 1.0 / 60.0)
     assert module.is_open is True
     assert module.active is root
+
+
+def test_software_cursor_tracks_mouse_when_captured():
+    module = MenuModule()
+    app = _FakeApp()
+    app.graphics = SimpleNamespace(framebuffer_width=800, framebuffer_height=600)
+    module.on_attach(app)
+    fired = {"count": 0}
+    menu = Menu(
+        "CAPTURED",
+        [MenuItem("go", "Go", action=lambda: fired.__setitem__("count", fired["count"] + 1))],
+    )
+    module.open(menu)
+    app.input.mouse_captured = True
+    app.input.mouse_delta_value = (0.0, 0.0)
+    module.on_update(app, 1.0 / 60.0)
+    assert module._cursor_active is True
+    assert (module._cursor_x, module._cursor_y) == (400.0, 300.0)
+    app.input.mouse_delta_value = (10.0, -5.0)
+    module.on_update(app, 1.0 / 60.0)
+    assert (module._cursor_x, module._cursor_y) == (410.0, 295.0)
+
+    ui = UIRenderer(SimpleNamespace())
+    module.render(ui, 800, 600)
+    rx, ry, rw, rh, _idx, _zone = menu._row_rects[0]
+    module._cursor_x = rx + rw * 0.5
+    module._cursor_y = ry + rh * 0.5
+    app.input.mouse_delta_value = (0.0, 0.0)
+    app.input.mouse_click = True
+    module.on_update(app, 1.0 / 60.0)
+    assert fired["count"] == 1
 
 
 def test_menu_renders_through_core_ui_renderer():

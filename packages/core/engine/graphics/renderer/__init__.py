@@ -39,6 +39,7 @@ from .sky import SkySettings
 from .triangle_viz import TriangleDebugMode, TriangleDebugSettings, TriangleVisualization
 from .debug_overlay import DebugOverlaySettings, DebugOverlay
 from .ui import UISettings, UIRenderer, UIAnchor, UIRect, UIText
+from .ui_font import UIFont, default_ui_font
 from .overlay import (
     OverlayPanel,
     OverlaySubmission,
@@ -92,7 +93,7 @@ __all__ = [
     "SkySettings",
     "TriangleDebugMode", "TriangleDebugSettings", "TriangleVisualization",
     "DebugOverlaySettings", "DebugOverlay",
-    "UISettings", "UIRenderer", "UIAnchor", "UIRect", "UIText",
+    "UISettings", "UIRenderer", "UIAnchor", "UIRect", "UIText", "UIFont", "default_ui_font",
     "OverlayPanel", "OverlaySubmission", "OverlayRenderer",
     "ortho_projection", "build_bitmap_font_atlas", "glyph_uv", "white_uv",
     "compute_panel_rects", "text_pixel_width", "font_line_height",
