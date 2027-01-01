@@ -286,9 +286,19 @@ class CloudSource(VolumeDensitySource):
     altitude_max: float = 2000.0
     coverage: float = 0.4
     density_threshold: float = 0.5
+    coverage_percent: float = 35.0
+    thickness_percent: float = 50.0
     noise_scale: float = 0.01
     contrast: float = 3.0
     noise_octaves: int = 4
+    # Generic formation shaping controls (cumulus / stratus / cirrus / storm).
+    warp_strength: float = 0.55
+    detail_strength: float = 0.1
+    erosion_strength: float = 0.06
+    vertical_bias: float = 0.0
+    vertical_softness: float = 0.3
+    noise_style: int = 0
+    ambient_multiplier: float = 1.0
     wind_direction: tuple[float, float, float] = (1.0, 0.0, 0.0)
     wind_speed: float = 2.0
 

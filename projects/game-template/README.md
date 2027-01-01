@@ -95,8 +95,9 @@ Fly camera controls:
 
 The **Options** screen is owned by the template itself and uses the module's
 generic `ChoiceItem` and `SliderItem` controls to edit resolution, scaling,
-and window type without changing the menu module. Changes are staged locally;
-**Apply** commits them and **Back** discards them.
+window type, cloud pattern, cloud coverage and cloud thickness without
+changing the menu module. Changes are staged locally; **Apply** commits them
+and **Back** discards them.
 
 ## Debug menus
 

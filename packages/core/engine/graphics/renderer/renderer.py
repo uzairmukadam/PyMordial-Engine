@@ -2381,14 +2381,14 @@ void main() {
         for source in vsys.active_sources():
             time = max(time, float(getattr(source, "animated_offset", 0.0)))
 
-        cloud_source = next(
+        cloud_sources = sorted(
             (
                 s for s in vsys.active_sources()
                 if getattr(s, "source_type", None) == VolumeSourceType.CLOUD
             ),
-            None,
+            key=lambda s: float(getattr(s, "altitude_min", 0.0)),
         )
-        if cloud_source is None:
+        if not cloud_sources:
             # Phase 1: GPU density injection into froxel grid.
             vp_sys.render_density_injection(
                 depth_tex, inv_view_proj, near_plane, far_plane, time,
@@ -2415,17 +2415,6 @@ void main() {
             grid_depth=grid.depth_slices,
         )
 
-        # Phase 4: Volumetric cloud composition over OpaqueHDR.
-        # Copy _hdr_target into _hdr_scratch_target so composition does not
-        # bind the same texture as both input and output.
-        opaque_hdr_input = self._hdr_target.color_texture
-        if self._hdr_scratch_target is not None and self._copy_program is not None:
-            self.graphics.device.begin_pass(self._hdr_scratch_target, clear=True)
-            self.graphics.device.bind_texture(self._hdr_target.color_texture, unit=0)
-            self.graphics.device.set_uniform(self._copy_program, "u_Source", 0)
-            self.graphics.device.draw_indexed(self._fullscreen_mesh, self._copy_program, index_count=3, instance_count=1)
-            self.graphics.device.end_pass()
-            opaque_hdr_input = self._hdr_scratch_target.color_texture
         directional = next((l for l in view.lights if l.kind == "directional"), None)
         if directional is not None:
             light_dir = np.asarray(directional.direction, dtype=np.float32)
@@ -2437,7 +2426,18 @@ void main() {
             sun_dir = (0.0, 1.0, 0.0)
             sun_color = (1.0, 1.0, 1.0)
             sun_intensity = 0.0
-        if cloud_source is not None:
+        quality_steps = {"low": 24, "medium": 40, "high": 56, "ultra": 72}
+        for cloud_source in cloud_sources:
+            # Copy the current HDR result so each layer can composite over the
+            # previous layers without a texture feedback loop.
+            opaque_hdr_input = self._hdr_target.color_texture
+            if self._hdr_scratch_target is not None and self._copy_program is not None:
+                self.graphics.device.begin_pass(self._hdr_scratch_target, clear=True)
+                self.graphics.device.bind_texture(self._hdr_target.color_texture, unit=0)
+                self.graphics.device.set_uniform(self._copy_program, "u_Source", 0)
+                self.graphics.device.draw_indexed(self._fullscreen_mesh, self._copy_program, index_count=3, instance_count=1)
+                self.graphics.device.end_pass()
+                opaque_hdr_input = self._hdr_scratch_target.color_texture
             cloud_scatter = tuple(
                 float(v) for v in getattr(cloud_source.material, "scattering_color", (0.8, 0.9, 1.0))
             )
@@ -2446,15 +2446,24 @@ void main() {
                 "altitude_max": float(getattr(cloud_source, "altitude_max", 140.0)),
                 "coverage": float(getattr(cloud_source, "coverage", 0.45)),
                 "threshold": float(getattr(cloud_source, "density_threshold", 0.5)),
+                "coverage_percent": float(getattr(cloud_source, "coverage_percent", 35.0)),
+                "thickness_percent": float(getattr(cloud_source, "thickness_percent", 50.0)),
                 "density": float(getattr(cloud_source, "density", 0.12)),
                 "noise_scale": float(getattr(cloud_source, "noise_scale", 0.01)),
                 "contrast": float(getattr(cloud_source, "contrast", 3.0)),
                 "octaves": int(getattr(cloud_source, "noise_octaves", 3)),
+                "warp_strength": float(getattr(cloud_source, "warp_strength", 0.55)),
+                "detail_strength": float(getattr(cloud_source, "detail_strength", 0.1)),
+                "erosion_strength": float(getattr(cloud_source, "erosion_strength", 0.06)),
+                "vertical_bias": float(getattr(cloud_source, "vertical_bias", 0.0)),
+                "vertical_softness": float(getattr(cloud_source, "vertical_softness", 0.3)),
+                "noise_style": int(getattr(cloud_source, "noise_style", 0)),
+                "ambient_multiplier": float(getattr(cloud_source, "ambient_multiplier", 1.0)),
                 "wind_direction": tuple(float(v) for v in getattr(cloud_source, "wind_direction", (1.0, 0.0, 0.35))),
                 "wind_speed": float(getattr(cloud_source, "wind_speed", 2.0)),
                 "anisotropy": float(getattr(cloud_source.material, "anisotropy", 0.35)),
                 "time": time,
-                "steps": 48,
+                "steps": quality_steps.get(str(getattr(cloud_source, "quality", "medium")).lower(), 40),
             }
             vp_sys.render_cloud_composition(
                 opaque_hdr_tex=opaque_hdr_input,

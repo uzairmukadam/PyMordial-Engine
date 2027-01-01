@@ -128,6 +128,49 @@ def test_clouds_animate_over_time():
     assert math.isclose(module.sky.cloud_offset[1], -0.5, abs_tol=1e-6)
 
 
+def test_weather_presets_and_transitions():
+    from types import SimpleNamespace
+
+    module = AtmosphereModule(AtmosphereSettings())
+    renderer = _FakeRenderer()
+    module.bind_renderer(renderer)
+    assert "Storm" in module.weather_names()
+    assert "Clear Day" in module.weather_names()
+
+    module.set_weather("Storm")
+    assert module.weather_name == "Storm"
+    assert module.sky.turbidity == 5.5
+    assert len(module.cloud_sources) == 1
+    assert module.cloud_sources[0].noise_style == 3
+    assert renderer.ambient_color is not None
+
+    module.transition_to_weather("Festival Sunset", duration=1.0)
+    app = SimpleNamespace(paused=False)
+    module.on_update(app, 0.5)
+    assert module.weather_name == "Festival Sunset"
+    module.on_update(app, 0.5)
+    assert len(module.cloud_sources) == 2
+    assert module.sky.turbidity == 3.0
+
+
+def test_cloud_settings_api_updates_live_sources():
+    module = AtmosphereModule(AtmosphereSettings())
+    renderer = _FakeRenderer()
+    module.bind_renderer(renderer)
+    module.set_cloud_settings(
+        pattern="stratus",
+        coverage_percent=70.0,
+        thickness_percent=85.0,
+    )
+    source = module.cloud_sources[0]
+    assert source.noise_style == 1
+    assert source.coverage_percent == 70.0
+    assert source.thickness_percent == 85.0
+    assert module.cloud_pattern == "stratus"
+    assert module.cloud_coverage_percent == 70.0
+    assert module.cloud_thickness_percent == 85.0
+
+
 def test_atmosphere_animation_pauses_with_application():
     from types import SimpleNamespace
 

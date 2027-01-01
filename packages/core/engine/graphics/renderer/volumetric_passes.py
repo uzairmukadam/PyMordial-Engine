@@ -279,6 +279,8 @@ uniform float u_CloudAltitudeMin;
 uniform float u_CloudAltitudeMax;
 uniform float u_CloudCoverage;
 uniform float u_CloudThreshold;
+uniform float u_CloudCoveragePercent;
+uniform float u_CloudThickness;
 uniform float u_CloudDensity;
 uniform float u_CloudNoiseScale;
 uniform float u_CloudContrast;
@@ -287,6 +289,13 @@ uniform vec3 u_CloudWindDirection;
 uniform float u_CloudWindSpeed;
 uniform float u_CloudTime;
 uniform float u_CloudAnisotropy;
+uniform float u_CloudWarpStrength;
+uniform float u_CloudDetailStrength;
+uniform float u_CloudErosionStrength;
+uniform float u_CloudVerticalBias;
+uniform float u_CloudVerticalSoftness;
+uniform float u_CloudAmbientMultiplier;
+uniform int u_CloudNoiseStyle;
 uniform int u_CloudSteps;
 
 float cloud_hash(vec3 p) {
@@ -371,21 +380,34 @@ void main() {
         vec3 p = origin + dir * t;
         float h = clamp((p.y - u_CloudAltitudeMin) / height_span, 0.0, 1.0);
         vec3 np = (p + wind) * u_CloudNoiseScale;
+        if (u_CloudNoiseStyle == 1) {
+            np.y *= 2.5;
+            np.xz *= 0.45;
+        } else if (u_CloudNoiseStyle == 2) {
+            np.y *= 0.35;
+            np.xz *= 2.0;
+        } else if (u_CloudNoiseStyle == 3) {
+            np.xz *= 1.4;
+            np.y *= 0.85;
+        }
         float warp = cloud_noise(np * 1.7 + vec3(3.1, 7.7, 1.3));
-        vec3 warped = np + vec3(warp - 0.5) * 0.55;
+        vec3 warped = np + vec3(warp - 0.5) * u_CloudWarpStrength;
         float n = cloud_fbm(warped, u_CloudOctaves);
         float detail_fade = 1.0 - smoothstep(80.0, 300.0, t);
         float detail = cloud_noise(warped * 4.7);
-        n += (detail - 0.5) * 0.1 * detail_fade;
-        n -= (1.0 - detail) * 0.06;
-        float vh = h + (warp - 0.5) * 0.24;
-        float h_falloff = smoothstep(0.0, 0.34, vh) *
-            (1.0 - smoothstep(0.66, 1.0, vh));
-        float threshold = clamp(max(u_CloudCoverage, u_CloudThreshold), 0.0, 0.95);
+        n += (detail - 0.5) * u_CloudDetailStrength * detail_fade;
+        n -= (1.0 - detail) * u_CloudErosionStrength;
+        float vh = h + u_CloudVerticalBias + (warp - 0.5) * 0.24;
+        float soft = clamp(u_CloudVerticalSoftness, 0.05, 0.5);
+        float h_falloff = smoothstep(0.0, soft, vh) *
+            (1.0 - smoothstep(1.0 - soft, 1.0, vh));
+        float coverage = clamp(u_CloudCoveragePercent / 100.0, 0.0, 0.97);
+        float threshold = 1.0 - coverage;
         float softness = mix(0.34, 0.16, clamp(u_CloudContrast / 6.0, 0.0, 1.0));
         float cloud = smoothstep(threshold, threshold + softness, n);
         float distance_fade = 1.0 - smoothstep(160.0, 420.0, t);
-        float density = cloud * h_falloff * distance_fade * u_CloudDensity;
+        float thickness = mix(0.65, 1.5, clamp(u_CloudThickness / 100.0, 0.0, 1.0));
+        float density = cloud * h_falloff * distance_fade * u_CloudDensity * thickness;
         if (density <= 0.00001) continue;
         vec3 extinction = u_ScatteringColor * density;
         vec3 T = exp(-extinction * dt);
@@ -399,7 +421,7 @@ void main() {
         float sun_occlusion = 1.0 -
             smoothstep(threshold, threshold + softness, shadow_density) * 0.15;
         vec3 light = sun_light * height_light * sun_occlusion
-            + u_AmbientColor * 1.0;
+            + u_AmbientColor * u_CloudAmbientMultiplier;
         radiance += transmittance * u_ScatteringColor * light * (1.0 - t_avg);
         transmittance *= t_avg;
     }
@@ -572,6 +594,8 @@ void main() {
         gfx.device.set_uniform(prog, "u_CloudAltitudeMax", float(cloud.get("altitude_max", 140.0)))
         gfx.device.set_uniform(prog, "u_CloudCoverage", float(cloud.get("coverage", 0.45)))
         gfx.device.set_uniform(prog, "u_CloudThreshold", float(cloud.get("threshold", 0.5)))
+        gfx.device.set_uniform(prog, "u_CloudCoveragePercent", float(cloud.get("coverage_percent", 35.0)))
+        gfx.device.set_uniform(prog, "u_CloudThickness", float(cloud.get("thickness_percent", 50.0)))
         gfx.device.set_uniform(prog, "u_CloudDensity", float(cloud.get("density", 0.12)))
         gfx.device.set_uniform(prog, "u_CloudNoiseScale", float(cloud.get("noise_scale", 0.01)))
         gfx.device.set_uniform(prog, "u_CloudContrast", float(cloud.get("contrast", 3.0)))
@@ -582,6 +606,13 @@ void main() {
         gfx.device.set_uniform(prog, "u_CloudWindSpeed", float(cloud.get("wind_speed", 2.0)))
         gfx.device.set_uniform(prog, "u_CloudTime", float(cloud.get("time", 0.0)))
         gfx.device.set_uniform(prog, "u_CloudAnisotropy", float(cloud.get("anisotropy", 0.35)))
+        gfx.device.set_uniform(prog, "u_CloudWarpStrength", float(cloud.get("warp_strength", 0.55)))
+        gfx.device.set_uniform(prog, "u_CloudDetailStrength", float(cloud.get("detail_strength", 0.1)))
+        gfx.device.set_uniform(prog, "u_CloudErosionStrength", float(cloud.get("erosion_strength", 0.06)))
+        gfx.device.set_uniform(prog, "u_CloudVerticalBias", float(cloud.get("vertical_bias", 0.0)))
+        gfx.device.set_uniform(prog, "u_CloudVerticalSoftness", float(cloud.get("vertical_softness", 0.3)))
+        gfx.device.set_uniform(prog, "u_CloudAmbientMultiplier", float(cloud.get("ambient_multiplier", 1.0)))
+        gfx.device.set_uniform(prog, "u_CloudNoiseStyle", int(cloud.get("noise_style", 0)))
         gfx.device.set_uniform(prog, "u_CloudSteps", int(cloud.get("steps", 32)))
         gfx.device.draw_indexed(self._resources.fullscreen_mesh, prog, index_count=3, instance_count=1)
         gfx.device.end_pass()

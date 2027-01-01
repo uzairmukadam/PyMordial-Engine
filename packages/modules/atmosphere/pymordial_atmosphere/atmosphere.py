@@ -1,18 +1,10 @@
-"""Atmosphere module: procedural sky, moving clouds and sun lighting.
-
-Separation of responsibilities:
-
-- Core owns the rendering mechanism (the procedural sky/cloud background pass
-  inside the built-in renderer) and the lighting primitive (``RenderLight``).
-- This module owns the artistic/game policy: sun elevation/azimuth, sky and
-  cloud colors, cloud animation, and driving a Core directional light from the
-  same sun parameters (optional via ``drive_sun_light``).
-"""
+"""Atmosphere module: physical sky, volumetric clouds and weather."""
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -21,45 +13,50 @@ from engine.graphics.renderer import RenderLight
 from engine.graphics.renderer.volumetrics import CloudSource, VolumeMaterial
 
 from pymordial_atmosphere.sky import SKY_SHADER, SkySettings
+from pymordial_atmosphere.weather import WEATHER_PRESETS, WEATHER_PRESETS_BY_NAME, WeatherPreset
 
 
 @dataclass(slots=True)
 class AtmosphereSettings:
-    """Sun, sky and cloud policy for an AtmosphereModule."""
+    """Sun, sky, lighting and cloud policy for the Atmosphere module."""
 
-    # Sun position in degrees. Azimuth 0 points toward -Z.
     sun_elevation: float = 35.0
     sun_azimuth: float = 35.0
-    # When True the module creates and updates a Core directional RenderLight.
     drive_sun_light: bool = True
     sun_light_color: tuple[float, float, float] = (1.0, 0.95, 0.85)
     sun_light_intensity: float = 3.0
     sun_light_cast_shadow: bool = True
-    # Derive sun/ambient light color and intensity from the physical sky.
     physical_lighting: bool = True
     ambient_intensity: float = 0.34
-    # Whether the procedural sky/cloud background is rendered.
     sky_enabled: bool = True
-    # Cloud drift.
     animate_clouds: bool = True
     cloud_speed: float = 0.012
     cloud_wind_direction: tuple[float, float] = (1.0, 0.35)
-    # Volumetric cloud layer policy.
     clouds_enabled: bool = True
-    cloud_altitude_min: float = 60.0
-    cloud_altitude_max: float = 140.0
-    cloud_coverage: float = 0.56
+    cloud_pattern: str = "cumulus"
+    cloud_coverage_percent: float = 35.0
+    cloud_thickness_percent: float = 50.0
+    cloud_altitude_min: float = 15.0
+    cloud_altitude_max: float = 45.0
+    cloud_coverage: float = 0.58
     cloud_density_threshold: float = 0.5
-    cloud_density: float = 0.05
-    cloud_noise_scale: float = 0.015
+    cloud_density: float = 0.055
+    cloud_noise_scale: float = 0.02
     cloud_contrast: float = 3.0
     cloud_noise_octaves: int = 4
+    cloud_warp_strength: float = 0.55
+    cloud_detail_strength: float = 0.1
+    cloud_erosion_strength: float = 0.06
+    cloud_vertical_bias: float = 0.0
+    cloud_vertical_softness: float = 0.3
+    cloud_noise_style: int = 0
+    cloud_ambient_multiplier: float = 1.0
     cloud_wind_direction_3d: tuple[float, float, float] = (1.0, 0.0, 0.35)
-    cloud_wind_speed: float = 2.0
+    cloud_wind_speed: float = 1.5
     cloud_scattering_color: tuple[float, float, float] = (0.92, 0.95, 1.0)
     cloud_absorption_color: tuple[float, float, float] = (0.0, 0.0, 0.0)
     cloud_anisotropy: float = 0.35
-    # Optional renderer sky parameters; defaults to a fresh SkySettings().
+    cloud_quality: str = "medium"
     sky: SkySettings | None = None
 
 
@@ -67,7 +64,7 @@ class AtmosphereModule(Module):
     MODULE_MANIFEST = build_manifest(
         "pymordial.atmosphere",
         entry="pymordial_atmosphere.atmosphere:AtmosphereModule",
-        description="Procedural sky, clouds and sun lighting",
+        description="Physical sky, volumetric weather and atmosphere lighting",
     )
 
     def __init__(self, settings: AtmosphereSettings | None = None) -> None:
@@ -80,7 +77,10 @@ class AtmosphereModule(Module):
         self.sky.enabled = bool(self.settings.sky_enabled)
         self.renderer = None
         self.sun_light: RenderLight | None = None
-        self.cloud_source: CloudSource | None = None
+        self.cloud_sources: list[CloudSource] = []
+        self._cloud_layers: list[dict[str, Any]] = [self._legacy_cloud_layer()]
+        self._weather_transition: dict[str, Any] | None = None
+        self.weather_name: str | None = None
         self._cloud_offset: list[float] = [
             float(self.sky.cloud_offset[0]),
             float(self.sky.cloud_offset[1]),
@@ -88,7 +88,6 @@ class AtmosphereModule(Module):
 
     # ------------------------------------------------------------------ sun
     def sun_direction(self) -> tuple[float, float, float]:
-        """Unit direction from the scene toward the sun."""
         elevation = math.radians(float(self.settings.sun_elevation))
         azimuth = math.radians(float(self.settings.sun_azimuth))
         cos_elev = math.cos(elevation)
@@ -109,13 +108,55 @@ class AtmosphereModule(Module):
         self.settings.sky_enabled = bool(enabled)
         self.sync()
 
-    # ------------------------------------------------------------------ renderer
+    # ------------------------------------------------------------------ lighting
+    def sun_lighting(self) -> tuple[tuple[float, float, float], float]:
+        direction = np.asarray(self.sun_direction(), dtype=np.float64)
+        if not self.settings.physical_lighting:
+            return (
+                tuple(float(v) for v in self.settings.sun_light_color),
+                float(self.settings.sun_light_intensity),
+            )
+        elevation = max(float(direction[1]), 0.0)
+        if elevation <= 0.0:
+            return (
+                float(self.settings.sun_light_color[0]),
+                float(self.settings.sun_light_color[1]),
+                float(self.settings.sun_light_color[2]),
+            ), 0.0
+        air_mass = 1.0 / (elevation + 0.12)
+        turbidity = max(float(self.sky.turbidity), 0.1)
+        mie = max(float(self.sky.mie_strength), 0.0)
+        extinction = np.exp(
+            -air_mass
+            * (0.045 * turbidity + 0.03 * mie)
+            * np.array([0.55, 0.85, 1.6], dtype=np.float64)
+        )
+        base = np.asarray(self.settings.sun_light_color, dtype=np.float64)
+        color = np.clip(base * extinction, 0.0, 1.0)
+        day_factor = max(0.0, min(1.0, elevation * 2.3))
+        intensity = float(self.settings.sun_light_intensity) * day_factor
+        return (
+            (float(color[0]), float(color[1]), float(color[2])),
+            intensity,
+        )
+
+    def ambient_color(self) -> tuple[float, float, float]:
+        direction = np.asarray(self.sun_direction(), dtype=np.float64)
+        elevation = max(float(direction[1]), 0.0)
+        day_factor = max(0.0, min(1.0, elevation * 2.2))
+        zenith = np.asarray(self.sky.zenith_color, dtype=np.float64)
+        horizon = np.asarray(self.sky.horizon_color, dtype=np.float64)
+        base = zenith * 0.45 + horizon * 0.55
+        color = np.clip(
+            base * day_factor * float(self.settings.ambient_intensity), 0.0, 1.0
+        )
+        return (float(color[0]), float(color[1]), float(color[2]))
+
+    # ------------------------------------------------------------------ background pass
     def shader_source(self) -> str:
-        """Background pass shader source consumed by the Core renderer."""
         return SKY_SHADER
 
     def apply_uniforms(self, device, program) -> None:
-        """Upload module-owned sky uniforms to the deferred background pass."""
         sky = self.sky
         sun = np.asarray(sky.sun_direction, dtype=np.float32)
         length = float(np.linalg.norm(sun))
@@ -141,8 +182,143 @@ class AtmosphereModule(Module):
         device.set_uniform(program, "u_SkyAtmosphereDistance", float(sky.atmosphere_distance))
         device.set_uniform(program, "u_SkyExposure", float(sky.exposure))
 
+    # ------------------------------------------------------------------ cloud layers
+    def _legacy_cloud_layer(self) -> dict[str, Any]:
+        s = self.settings
+        return {
+            "layer_id": "clouds",
+            "enabled": True,
+            "pattern": str(s.cloud_pattern),
+            "coverage_percent": float(s.cloud_coverage_percent),
+            "thickness_percent": float(s.cloud_thickness_percent),
+            "altitude_min": float(s.cloud_altitude_min),
+            "altitude_max": float(s.cloud_altitude_max),
+            "coverage": float(s.cloud_coverage),
+            "density_threshold": float(s.cloud_density_threshold),
+            "density": float(s.cloud_density),
+            "noise_scale": float(s.cloud_noise_scale),
+            "contrast": float(s.cloud_contrast),
+            "noise_octaves": int(s.cloud_noise_octaves),
+            "warp_strength": float(s.cloud_warp_strength),
+            "detail_strength": float(s.cloud_detail_strength),
+            "erosion_strength": float(s.cloud_erosion_strength),
+            "vertical_bias": float(s.cloud_vertical_bias),
+            "vertical_softness": float(s.cloud_vertical_softness),
+            "noise_style": int(s.cloud_noise_style),
+            "ambient_multiplier": float(s.cloud_ambient_multiplier),
+            "wind_direction": tuple(float(v) for v in s.cloud_wind_direction_3d),
+            "wind_speed": float(s.cloud_wind_speed),
+            "scattering_color": tuple(float(v) for v in s.cloud_scattering_color),
+            "absorption_color": tuple(float(v) for v in s.cloud_absorption_color),
+            "anisotropy": float(s.cloud_anisotropy),
+            "quality": str(s.cloud_quality),
+        }
+
+    @staticmethod
+    def _cloud_noise_style(layer: dict[str, Any]) -> int:
+        pattern = str(layer.get("pattern", "cumulus")).lower()
+        return {"cumulus": 0, "stratus": 1, "cirrus": 2, "storm": 3}.get(
+            pattern, int(layer.get("noise_style", 0))
+        )
+
+    def _make_cloud_source(self, index: int, layer: dict[str, Any]) -> CloudSource:
+        return CloudSource(
+            source_id=f"atmosphere_cloud_{index}_{layer.get('layer_id', 'clouds')}",
+            enabled=bool(layer.get("enabled", True)),
+            density=float(layer.get("density", 0.055)),
+            altitude_min=float(layer.get("altitude_min", 15.0)),
+            altitude_max=float(layer.get("altitude_max", 45.0)),
+            coverage=float(layer.get("coverage", 0.58)),
+            density_threshold=float(layer.get("density_threshold", 0.5)),
+            coverage_percent=float(layer.get("coverage_percent", 35.0)),
+            thickness_percent=float(layer.get("thickness_percent", 50.0)),
+            noise_scale=float(layer.get("noise_scale", 0.02)),
+            contrast=float(layer.get("contrast", 3.0)),
+            noise_octaves=int(layer.get("noise_octaves", 4)),
+            warp_strength=float(layer.get("warp_strength", 0.55)),
+            detail_strength=float(layer.get("detail_strength", 0.1)),
+            erosion_strength=float(layer.get("erosion_strength", 0.06)),
+            vertical_bias=float(layer.get("vertical_bias", 0.0)),
+            vertical_softness=float(layer.get("vertical_softness", 0.3)),
+            noise_style=self._cloud_noise_style(layer),
+            ambient_multiplier=float(layer.get("ambient_multiplier", 1.0)),
+            wind_direction=tuple(float(v) for v in layer.get("wind_direction", (1.0, 0.0, 0.35))),
+            wind_speed=float(layer.get("wind_speed", 1.5)),
+            quality=str(layer.get("quality", "medium")),
+            material=VolumeMaterial(
+                density_multiplier=1.0,
+                scattering_color=tuple(float(v) for v in layer.get("scattering_color", (0.92, 0.95, 1.0))),
+                absorption_color=tuple(float(v) for v in layer.get("absorption_color", (0.0, 0.0, 0.0))),
+                anisotropy=float(layer.get("anisotropy", 0.35)),
+            ),
+        )
+
+    def _update_cloud_source(self, source: CloudSource, layer: dict[str, Any]) -> None:
+        source.enabled = bool(layer.get("enabled", True))
+        source.density = float(layer.get("density", 0.055))
+        source.altitude_min = float(layer.get("altitude_min", 15.0))
+        source.altitude_max = float(layer.get("altitude_max", 45.0))
+        source.bounds = (-1e4, source.altitude_min, -1e4, 1e4, source.altitude_max, 1e4)
+        source.coverage = float(layer.get("coverage", 0.58))
+        source.density_threshold = float(layer.get("density_threshold", 0.5))
+        source.coverage_percent = float(layer.get("coverage_percent", 35.0))
+        source.thickness_percent = float(layer.get("thickness_percent", 50.0))
+        source.noise_scale = float(layer.get("noise_scale", 0.02))
+        source.contrast = float(layer.get("contrast", 3.0))
+        source.noise_octaves = int(layer.get("noise_octaves", 4))
+        source.warp_strength = float(layer.get("warp_strength", 0.55))
+        source.detail_strength = float(layer.get("detail_strength", 0.1))
+        source.erosion_strength = float(layer.get("erosion_strength", 0.06))
+        source.vertical_bias = float(layer.get("vertical_bias", 0.0))
+        source.vertical_softness = float(layer.get("vertical_softness", 0.3))
+        source.noise_style = self._cloud_noise_style(layer)
+        source.ambient_multiplier = float(layer.get("ambient_multiplier", 1.0))
+        source.wind_direction = tuple(float(v) for v in layer.get("wind_direction", (1.0, 0.0, 0.35)))
+        source.wind_speed = float(layer.get("wind_speed", 1.5))
+        source.quality = str(layer.get("quality", "medium"))
+        source.material.scattering_color = tuple(
+            float(v) for v in layer.get("scattering_color", (0.92, 0.95, 1.0))
+        )
+        source.material.absorption_color = tuple(
+            float(v) for v in layer.get("absorption_color", (0.0, 0.0, 0.0))
+        )
+        source.material.anisotropy = float(layer.get("anisotropy", 0.35))
+
+    def _apply_cloud_layers(self, layers: list[dict[str, Any]]) -> None:
+        self._cloud_layers = [dict(layer) for layer in layers] or [self._legacy_cloud_layer()]
+        renderer = self.renderer
+        if renderer is None:
+            return
+        needed = len(self._cloud_layers)
+        if len(self.cloud_sources) != needed:
+            unregister = getattr(renderer, "unregister_volume_source", None)
+            if callable(unregister):
+                for source in self.cloud_sources:
+                    try:
+                        unregister(source.source_id)
+                    except Exception:
+                        pass
+            self.cloud_sources = []
+            register = getattr(renderer, "register_volume_source", None)
+            for index, layer in enumerate(self._cloud_layers):
+                source = self._make_cloud_source(index, layer)
+                self.cloud_sources.append(source)
+                if callable(register):
+                    try:
+                        register(source)
+                    except Exception:
+                        pass
+        else:
+            for source, layer in zip(self.cloud_sources, self._cloud_layers):
+                self._update_cloud_source(source, layer)
+        self._refresh_cloud_enabled()
+
+    def _refresh_cloud_enabled(self) -> None:
+        allowed = bool(self.settings.clouds_enabled and self.sky.enabled)
+        for source, layer in zip(self.cloud_sources, self._cloud_layers):
+            source.enabled = allowed and bool(layer.get("enabled", True))
+
     def bind_renderer(self, renderer):
-        """Attach to a renderer: install the background pass and sun light."""
         self.renderer = renderer
         set_background = getattr(renderer, "set_background_pass", None)
         if callable(set_background):
@@ -152,120 +328,150 @@ class AtmosphereModule(Module):
         if self.settings.drive_sun_light and self.sun_light is None:
             self.sun_light = RenderLight(kind="directional")
             renderer.register_scene_light(self.sun_light)
-        self._sync_cloud_source(renderer)
+        self._apply_cloud_layers(self._cloud_layers)
         self.sync()
         return renderer
 
-    def _sync_cloud_source(self, renderer) -> None:
-        enabled = bool(self.settings.clouds_enabled and self.sky.enabled)
-        if not self.settings.clouds_enabled:
-            if self.cloud_source is not None:
-                self.cloud_source.enabled = False
-            return
-        wind = self.settings.cloud_wind_direction_3d
-        if self.cloud_source is None:
-            self.cloud_source = CloudSource(
-                source_id="atmosphere_clouds",
-                enabled=enabled,
-                density=float(self.settings.cloud_density),
-                altitude_min=float(self.settings.cloud_altitude_min),
-                altitude_max=float(self.settings.cloud_altitude_max),
-                coverage=float(self.settings.cloud_coverage),
-                density_threshold=float(self.settings.cloud_density_threshold),
-                noise_scale=float(self.settings.cloud_noise_scale),
-                contrast=float(self.settings.cloud_contrast),
-                noise_octaves=int(self.settings.cloud_noise_octaves),
-                wind_direction=(float(wind[0]), float(wind[1]), float(wind[2])),
-                wind_speed=float(self.settings.cloud_wind_speed),
-                material=VolumeMaterial(
-                    density_multiplier=1.0,
-                    scattering_color=tuple(float(v) for v in self.settings.cloud_scattering_color),
-                    absorption_color=tuple(float(v) for v in self.settings.cloud_absorption_color),
-                    anisotropy=float(self.settings.cloud_anisotropy),
-                ),
+    # ------------------------------------------------------------------ cloud settings API
+    @property
+    def cloud_pattern(self) -> str:
+        if self._cloud_layers:
+            return str(self._cloud_layers[0].get("pattern", "cumulus"))
+        return str(self.settings.cloud_pattern)
+
+    @property
+    def cloud_coverage_percent(self) -> float:
+        if self._cloud_layers:
+            return float(self._cloud_layers[0].get("coverage_percent", 35.0))
+        return float(self.settings.cloud_coverage_percent)
+
+    @property
+    def cloud_thickness_percent(self) -> float:
+        if self._cloud_layers:
+            return float(self._cloud_layers[0].get("thickness_percent", 50.0))
+        return float(self.settings.cloud_thickness_percent)
+
+    def set_cloud_settings(
+        self,
+        *,
+        pattern: str | None = None,
+        coverage_percent: float | None = None,
+        thickness_percent: float | None = None,
+    ) -> None:
+        """Edit cloud formation parameters at runtime."""
+        if pattern is not None:
+            self.settings.cloud_pattern = str(pattern)
+        if coverage_percent is not None:
+            self.settings.cloud_coverage_percent = float(
+                max(0.0, min(100.0, coverage_percent))
             )
-            register = getattr(renderer, "register_volume_source", None)
-            if callable(register):
-                register(self.cloud_source)
+        if thickness_percent is not None:
+            self.settings.cloud_thickness_percent = float(
+                max(0.0, min(100.0, thickness_percent))
+            )
+        for layer in self._cloud_layers:
+            if pattern is not None:
+                layer["pattern"] = str(pattern)
+                layer["noise_style"] = self._cloud_noise_style(layer)
+            if coverage_percent is not None:
+                layer["coverage_percent"] = float(
+                    max(0.0, min(100.0, coverage_percent))
+                )
+            if thickness_percent is not None:
+                layer["thickness_percent"] = float(
+                    max(0.0, min(100.0, thickness_percent))
+                )
+        if self.renderer is not None:
+            self._apply_cloud_layers(self._cloud_layers)
+        self.sync()
+
+    # ------------------------------------------------------------------ weather
+    @staticmethod
+    def weather_names() -> tuple[str, ...]:
+        return tuple(preset.name for preset in WEATHER_PRESETS)
+
+    def _preset_state(self, preset: WeatherPreset) -> dict[str, Any]:
+        return {
+            "sky": dict(preset.sky),
+            "sun_elevation": preset.sun_elevation,
+            "sun_azimuth": preset.sun_azimuth,
+            "ambient_intensity": preset.ambient_intensity,
+            "sun_light_intensity": preset.sun_light_intensity,
+            "clouds": [layer.as_dict() for layer in preset.clouds]
+            or [self._legacy_cloud_layer()],
+        }
+
+    def _current_state_for_transition(self, target: dict[str, Any]) -> dict[str, Any]:
+        state = {"sky": {}, "clouds": []}
+        for key in target.get("sky", {}):
+            state["sky"][key] = getattr(self.sky, key, target["sky"][key])
+        state["sun_elevation"] = float(self.settings.sun_elevation)
+        state["sun_azimuth"] = float(self.settings.sun_azimuth)
+        state["ambient_intensity"] = float(self.settings.ambient_intensity)
+        state["sun_light_intensity"] = float(self.settings.sun_light_intensity)
+        target_layers = target.get("clouds", [])
+        if len(self._cloud_layers) == len(target_layers):
+            state["clouds"] = [dict(layer) for layer in self._cloud_layers]
         else:
-            source = self.cloud_source
-            source.enabled = enabled
-            source.density = float(self.settings.cloud_density)
-            source.altitude_min = float(self.settings.cloud_altitude_min)
-            source.altitude_max = float(self.settings.cloud_altitude_max)
-            source.bounds = (
-                -1e4, source.altitude_min, -1e4,
-                1e4, source.altitude_max, 1e4,
-            )
-            source.coverage = float(self.settings.cloud_coverage)
-            source.density_threshold = float(self.settings.cloud_density_threshold)
-            source.noise_scale = float(self.settings.cloud_noise_scale)
-            source.contrast = float(self.settings.cloud_contrast)
-            source.noise_octaves = int(self.settings.cloud_noise_octaves)
-            source.wind_direction = (float(wind[0]), float(wind[1]), float(wind[2]))
-            source.wind_speed = float(self.settings.cloud_wind_speed)
-            source.material.scattering_color = tuple(
-                float(v) for v in self.settings.cloud_scattering_color
-            )
-            source.material.absorption_color = tuple(
-                float(v) for v in self.settings.cloud_absorption_color
-            )
-            source.material.anisotropy = float(self.settings.cloud_anisotropy)
+            state["clouds"] = [dict(layer) for layer in target_layers]
+        return state
 
-    def sun_lighting(self) -> tuple[tuple[float, float, float], float]:
-        """Derive directional sun color/intensity from the sky model."""
-        direction = np.asarray(self.sun_direction(), dtype=np.float64)
-        if not self.settings.physical_lighting:
-            return (
-                tuple(float(v) for v in self.settings.sun_light_color),
-                float(self.settings.sun_light_intensity),
-            )
-        elevation = max(float(direction[1]), 0.0)
-        if elevation <= 0.0:
-            return (float(self.settings.sun_light_color[0]),
-                    float(self.settings.sun_light_color[1]),
-                    float(self.settings.sun_light_color[2])), 0.0
-        air_mass = 1.0 / (elevation + 0.12)
-        turbidity = max(float(self.sky.turbidity), 0.1)
-        mie = max(float(self.sky.mie_strength), 0.0)
-        extinction = np.exp(
-            -air_mass
-            * (0.045 * turbidity + 0.03 * mie)
-            * np.array([0.55, 0.85, 1.6], dtype=np.float64)
-        )
-        base = np.asarray(self.settings.sun_light_color, dtype=np.float64)
-        color = np.clip(base * extinction, 0.0, 1.0)
-        day_factor = max(0.0, min(1.0, elevation * 2.3))
-        intensity = float(self.settings.sun_light_intensity) * day_factor
-        return (
-            (float(color[0]), float(color[1]), float(color[2])),
-            intensity,
-        )
+    def _apply_weather_state(self, state: dict[str, Any]) -> None:
+        for key, value in (state.get("sky") or {}).items():
+            if hasattr(self.sky, key):
+                setattr(self.sky, key, value)
+        if state.get("sun_elevation") is not None:
+            self.settings.sun_elevation = float(state["sun_elevation"])
+        if state.get("sun_azimuth") is not None:
+            self.settings.sun_azimuth = float(state["sun_azimuth"])
+        if state.get("ambient_intensity") is not None:
+            self.settings.ambient_intensity = float(state["ambient_intensity"])
+        if state.get("sun_light_intensity") is not None:
+            self.settings.sun_light_intensity = float(state["sun_light_intensity"])
+        clouds = state.get("clouds")
+        if clouds:
+            self._apply_cloud_layers([dict(layer) for layer in clouds])
+        self.sync()
 
-    def ambient_color(self) -> tuple[float, float, float]:
-        """Derive an ambient sky-light color from the current sky state."""
-        direction = np.asarray(self.sun_direction(), dtype=np.float64)
-        elevation = max(float(direction[1]), 0.0)
-        day_factor = max(0.0, min(1.0, elevation * 2.2))
-        zenith = np.asarray(self.sky.zenith_color, dtype=np.float64)
-        horizon = np.asarray(self.sky.horizon_color, dtype=np.float64)
-        base = zenith * 0.45 + horizon * 0.55
-        color = np.clip(
-            base * day_factor * float(self.settings.ambient_intensity),
-            0.0,
-            1.0,
-        )
-        return (float(color[0]), float(color[1]), float(color[2]))
+    @classmethod
+    def _blend(cls, a: Any, b: Any, t: float) -> Any:
+        if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+            return float(a) + (float(b) - float(a)) * t
+        if isinstance(a, (tuple, list)) and isinstance(b, (tuple, list)) and len(a) == len(b):
+            return type(a)(cls._blend(x, y, t) for x, y in zip(a, b))
+        if isinstance(a, dict) and isinstance(b, dict):
+            keys = set(a) | set(b)
+            return {k: cls._blend(a.get(k), b.get(k), t) for k in keys}
+        return a if t < 0.5 else b
 
+    def set_weather(self, name: str, duration: float = 0.0) -> None:
+        preset = WEATHER_PRESETS_BY_NAME.get(str(name))
+        if preset is None:
+            raise KeyError(f"Unknown weather preset '{name}'")
+        self.weather_name = preset.name
+        target = self._preset_state(preset)
+        if duration <= 0.0:
+            self._weather_transition = None
+            self._apply_weather_state(target)
+            return
+        self._weather_transition = {
+            "from": self._current_state_for_transition(target),
+            "to": target,
+            "elapsed": 0.0,
+            "duration": float(duration),
+        }
+
+    def transition_to_weather(self, name: str, duration: float = 1.5) -> None:
+        self.set_weather(name, duration=duration)
+
+    # ------------------------------------------------------------------ update
     def sync(self) -> None:
-        """Push current settings to the sky, sun light and ambient light."""
         direction = self.sun_direction()
         self.sky.enabled = bool(self.settings.sky_enabled)
         self.sky.sun_direction = direction
         self.sky.cloud_offset = (self._cloud_offset[0], self._cloud_offset[1])
         sun_color, sun_intensity = self.sun_lighting()
         if self.sun_light is not None:
-            # RenderLight.direction is the light travel direction (toward scene).
             self.sun_light.direction = (
                 -direction[0],
                 -direction[1],
@@ -275,9 +481,7 @@ class AtmosphereModule(Module):
             self.sun_light.intensity = (
                 sun_intensity if self.settings.drive_sun_light else 0.0
             )
-            self.sun_light.cast_shadow = bool(
-                self.settings.sun_light_cast_shadow
-            )
+            self.sun_light.cast_shadow = bool(self.settings.sun_light_cast_shadow)
         if self.renderer is not None:
             set_ambient = getattr(self.renderer, "set_ambient_light", None)
             if callable(set_ambient):
@@ -285,18 +489,27 @@ class AtmosphereModule(Module):
                     set_ambient(self.ambient_color())
                 except Exception:
                     pass
-        if self.cloud_source is not None:
-            self._sync_cloud_source(self.renderer) if self.renderer is not None else None
+        self._refresh_cloud_enabled()
 
     def on_update(self, app, dt: float) -> None:
         if app is not None and bool(getattr(app, "paused", False)):
             return
-        steps = max(0.0, float(dt))
+        dt = max(0.0, float(dt))
+        if self._weather_transition is not None:
+            tr = self._weather_transition
+            tr["elapsed"] = float(tr["elapsed"]) + dt
+            duration = max(float(tr["duration"]), 0.001)
+            t = min(1.0, float(tr["elapsed"]) / duration)
+            blended = self._blend(tr["from"], tr["to"], t)
+            self._apply_weather_state(blended)
+            if t >= 1.0:
+                self._apply_weather_state(tr["to"])
+                self._weather_transition = None
         if self.settings.animate_clouds:
             wx, wy = self.settings.cloud_wind_direction
-            speed = float(self.settings.cloud_speed) * steps
+            speed = float(self.settings.cloud_speed) * dt
             self._cloud_offset[0] += float(wx) * speed
             self._cloud_offset[1] += float(wy) * speed
-        if self.cloud_source is not None:
-            self.cloud_source.animated_offset += steps
+        for source in self.cloud_sources:
+            source.animated_offset += dt
         self.sync()

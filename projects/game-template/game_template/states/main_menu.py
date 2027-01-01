@@ -43,6 +43,9 @@ class MainMenuState(GameState):
             ),
             "render_scale": _scale_from_gfx(),
             "window_type": _window_type_from_gfx(),
+            "cloud_pattern": shell.atmosphere.cloud_pattern,
+            "cloud_coverage": shell.atmosphere.cloud_coverage_percent,
+            "cloud_thickness": shell.atmosphere.cloud_thickness_percent,
         }
 
         def _read_from_gfx() -> None:
@@ -52,6 +55,9 @@ class MainMenuState(GameState):
             )
             pending["render_scale"] = _scale_from_gfx()
             pending["window_type"] = _window_type_from_gfx()
+            pending["cloud_pattern"] = shell.atmosphere.cloud_pattern
+            pending["cloud_coverage"] = shell.atmosphere.cloud_coverage_percent
+            pending["cloud_thickness"] = shell.atmosphere.cloud_thickness_percent
 
         def _apply_pending() -> None:
             width, height = pending["resolution"]
@@ -65,6 +71,11 @@ class MainMenuState(GameState):
                 mode = WindowMode(fullscreen=False, borderless=False, exclusive=False)
             gfx.set_window_mode(mode)
             gfx.set_render_scale(float(pending["render_scale"]))
+            shell.atmosphere.set_cloud_settings(
+                pattern=str(pending["cloud_pattern"]),
+                coverage_percent=float(pending["cloud_coverage"]),
+                thickness_percent=float(pending["cloud_thickness"]),
+            )
 
         def _cancel_and_back() -> None:
             _read_from_gfx()
@@ -103,6 +114,40 @@ class MainMenuState(GameState):
                     options=("Windowed", "Borderless", "Fullscreen"),
                     get=lambda: pending["window_type"],
                     set=lambda value: pending.__setitem__("window_type", str(value)),
+                ),
+                ChoiceItem(
+                    "cloud_pattern",
+                    "Cloud Pattern",
+                    options=("cumulus", "stratus", "cirrus", "storm"),
+                    get=lambda: pending["cloud_pattern"],
+                    set=lambda value: pending.__setitem__(
+                        "cloud_pattern", str(value)
+                    ),
+                    formatter=lambda value: str(value).title(),
+                ),
+                SliderItem(
+                    "cloud_coverage",
+                    "Cloud Coverage",
+                    minimum=0.0,
+                    maximum=100.0,
+                    step=5.0,
+                    get=lambda: pending["cloud_coverage"],
+                    set=lambda value: pending.__setitem__(
+                        "cloud_coverage", float(value)
+                    ),
+                    formatter=lambda value: f"{int(round(float(value)))}%",
+                ),
+                SliderItem(
+                    "cloud_thickness",
+                    "Cloud Thickness",
+                    minimum=0.0,
+                    maximum=100.0,
+                    step=5.0,
+                    get=lambda: pending["cloud_thickness"],
+                    set=lambda value: pending.__setitem__(
+                        "cloud_thickness", float(value)
+                    ),
+                    formatter=lambda value: f"{int(round(float(value)))}%",
                 ),
             ],
             secondary_items=[
