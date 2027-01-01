@@ -5,11 +5,28 @@ Package: `pymordial-module-map` → import `pymordial_map`.
 Data-driven, chunked map streaming built on Core's `WorldStreamer`, async task
 system, ECS/world ownership and `Scene`/`SceneNode` JSON format.
 
-> **Status: Phase 3** — map schema, manifest loader, async chunk load/unload,
-> ECS activation and ownership, manual APIs, streaming policies
-> (`ManualPolicy`, `RadiusPolicy`, `LinearPolicy`), anchors, hysteresis,
-> active/concurrency budgets, and triggers/conditions. LOD, persistence and
-> debug UI are planned for later phases.
+> **Status: Phase 3 + schema v2 (in progress)** — versioned map schema,
+> validation, grid or irregular cells, prefab library v2 (inheritance, nested
+> prefabs, overrides, repeat/grid placement), module-contributed component
+> binders, async chunk load/unload, ECS activation and ownership, streaming
+> policies, anchors/hysteresis, budgets and triggers.
+>
+> Schema v2 overview:
+>
+> - `schema_version: 2` manifests, validated with `validate_map_dict` /
+>   `MapValidationError`.
+> - `MapGrid` (`cell_size`, `origin`) and `ChunkDefinition.grid_cell(...)` for
+>   open-world partition cells addressed by `(x, z)` coords; explicit `bounds`
+>   cells continue to work for linear games and irregular interiors.
+> - `cells` list in JSON (`chunks` accepted while migrating), optional `layer`,
+>   `metadata`, `coords`, `depends_on`.
+> - `prefabs` in the manifest can point to a prefab library file loaded with
+>   `load_prefab_library`.
+> - Module components: a module may implement
+>   `register_map_components(registry)` to register binders for its own
+>   component keys (e.g. `"water:surface"`), or games can call
+>   `map_module.register_component(name, handler)`. Map nodes/prefabs carrying
+>   that key invoke the binder on the main thread when the cell activates.
 
 ## Public API
 

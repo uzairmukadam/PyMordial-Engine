@@ -1,4 +1,4 @@
-"""Simple 3D gameplay state with a fly camera."""
+"""Simple 3D gameplay state: streamed test map with a fly camera."""
 
 from __future__ import annotations
 
@@ -9,21 +9,27 @@ import numpy as np
 
 import engine
 from engine.graphics.renderer import RendererMaterial
+from pymordial_map import MapAnchor, RadiusPolicy
 from pymordial_menu import Menu, MenuItem
 
 from game_template.states.base import GameState
+from game_template.world import build_template_map
 
 if TYPE_CHECKING:
     from game_template.shell import GameShell
 
 
+_COMPONENT = "template:box"
+
+
 class GameplayState(GameState):
-    """A floor and two cubes viewed with a simple fly camera."""
+    """Streamed grid map viewed with a simple fly camera."""
 
     def __init__(self) -> None:
         self._shell: "GameShell | None" = None
-        self._entities: list[object] = []
+        self._streamer = None
         self._box_mesh = None
+        self._materials: dict[tuple, RendererMaterial] = {}
         self._yaw = 0.0
         self._pitch = -0.35
 
@@ -34,39 +40,48 @@ class GameplayState(GameState):
         if getattr(shell, "atmosphere", None) is not None:
             shell.atmosphere.set_sky_enabled(True)
         shell.app.start_world()
-        app = shell.app
         renderer = shell.renderer
-        self._entities = []
+        self._materials = {}
         self._box_mesh = renderer.create_box_mesh()
 
-        def add_box(position, half_extents, color) -> None:
-            entity = app.world.create_entity()
-            app.ecs.add_transform(entity)
-            app.ecs.set_trs(
-                entity,
-                position,
-                (0.0, 0.0, 0.0, 1.0),
-                half_extents,
+        def _bind_box(app, entity, value, node) -> None:
+            color = tuple(
+                float(c) for c in value.get("color", (0.7, 0.7, 0.7, 1.0))
             )
-            renderer.register_entity(
-                entity,
-                self._box_mesh,
-                RendererMaterial(
-                    f"box_{len(self._entities)}",
+            roughness = float(value.get("roughness", 0.6))
+            key = (color, roughness)
+            material = self._materials.get(key)
+            if material is None:
+                material = RendererMaterial(
+                    f"map_box_{len(self._materials)}",
                     base_color=color,
-                    roughness=0.6,
-                ),
-            )
-            self._entities.append(entity)
+                    roughness=roughness,
+                )
+                self._materials[key] = material
+            renderer.register_entity(entity, self._box_mesh, material)
 
-        # Floor and two cubes.
-        add_box((0.0, -0.1, 0.0), (10.0, 0.1, 10.0), (0.27, 0.32, 0.4, 1.0))
-        add_box((-1.5, 0.5, 0.0), (0.5, 0.5, 0.5), (0.9, 0.25, 0.2, 1.0))
-        add_box((1.5, 0.5, -1.5), (0.5, 0.5, 0.5), (0.2, 0.65, 0.9, 1.0))
+        shell.map_module.register_component(_COMPONENT, _bind_box)
+
+        definition = build_template_map()
+        anchor = MapAnchor(
+            lambda: tuple(float(v) for v in shell.camera.position)
+        )
+        policy = RadiusPolicy(
+            anchors=[anchor],
+            load_radius=48.0,
+            unload_radius=72.0,
+            max_active=12,
+        )
+        self._streamer = shell.map_module.create_streamer(
+            shell.app,
+            definition,
+            policy=policy,
+            max_concurrent_loads=2,
+        )
 
         self._yaw = 0.0
         self._pitch = -0.12
-        shell.camera.position = np.array([0.0, 3.0, 8.0], dtype=np.float32)
+        shell.camera.position = np.array([0.0, 6.0, 12.0], dtype=np.float32)
         self._sync_camera(shell)
 
         def _back_to_menu() -> None:
@@ -98,16 +113,16 @@ class GameplayState(GameState):
         shell.menu_module.set_toggle_menu(None)
         if shell.menu_module.is_open:
             shell.menu_module.close()
-
-        renderer = shell.renderer
-        for entity in self._entities:
-            renderer.unregister_entity(entity)
-            if shell.app.ecs.is_alive(entity):
-                shell.app.world.destroy_entity(entity)
-        self._entities = []
+        shell.map_module.unregister_component(_COMPONENT)
+        if self._streamer is not None:
+            map_id = self._streamer.definition.map_id
+            self._streamer.shutdown()
+            shell.map_module.streamers.pop(map_id, None)
+            self._streamer = None
         if self._box_mesh is not None:
             shell.gfx.destroy_mesh(self._box_mesh)
             self._box_mesh = None
+        self._materials = {}
         self._shell = None
 
     # ------------------------------------------------------------------ update
@@ -172,7 +187,7 @@ class GameplayState(GameState):
         length = float(np.linalg.norm(direction))
         if length > 0.0:
             direction = direction / length
-            speed = 6.0
+            speed = 12.0
             shell.camera.position = (
                 np.asarray(shell.camera.position, dtype=np.float32)
                 + direction * (speed * max(0.0, float(dt)))

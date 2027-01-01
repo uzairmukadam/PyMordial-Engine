@@ -540,7 +540,48 @@ class MapModule(Module):
 
     def __init__(self) -> None:
         self.streamers: dict[str, MapStreamer] = {}
+        self.component_registry = MapComponentRegistry()
         self._app = None
+        self._component_modules: set[int] = set()
+
+    # ------------------------------------------------------------------ component binders
+    def register_component(
+        self,
+        component_name: str,
+        handler: Callable[[Any, Any, Any, SceneNode], None],
+    ) -> "MapModule":
+        """Register a binder for a map node component type.
+
+        Modules define their own components (e.g. ``"water:surface"``) and
+        register their handler here; any map node or prefab that carries that
+        component key will invoke the handler on the main thread when the
+        owning cell activates.
+        """
+        self.component_registry.register(component_name, handler)
+        return self
+
+    def unregister_component(self, component_name: str) -> None:
+        self.component_registry.unregister(component_name)
+
+    def discover_component_modules(self, app) -> None:
+        """Ask attached modules to contribute map component binders."""
+        modules = getattr(app, "modules", None)
+        attached = getattr(modules, "attached", ()) if modules is not None else ()
+        for record in attached:
+            instance = getattr(record, "instance", None)
+            if instance is None:
+                continue
+            method = getattr(instance, "register_map_components", None)
+            if not callable(method):
+                continue
+            marker = id(instance)
+            if marker in self._component_modules:
+                continue
+            try:
+                method(self.component_registry)
+                self._component_modules.add(marker)
+            except Exception:
+                continue
 
     @staticmethod
     def load_definition(path: str) -> MapDefinition:
@@ -561,11 +602,14 @@ class MapModule(Module):
         existing = self.streamers.get(definition.map_id)
         if existing is not None:
             existing.shutdown()
+        if self._app is not None:
+            self.discover_component_modules(self._app)
+        binder = component_binder if component_binder is not None else self.component_registry
         streamer = MapStreamer(
             app,
             definition,
             policy=policy,
-            component_binder=component_binder,
+            component_binder=binder,
             on_chunk_loaded=on_chunk_loaded,
             on_chunk_unloaded=on_chunk_unloaded,
             max_concurrent_loads=max_concurrent_loads,
@@ -632,8 +676,11 @@ class MapModule(Module):
 
     def on_attach(self, app) -> None:
         self._app = app
+        self.discover_component_modules(app)
 
     def on_update(self, app, dt: float) -> None:
+        if self._app is not None:
+            self.discover_component_modules(self._app)
         for streamer in self.streamers.values():
             streamer.update(dt)
 

@@ -1,7 +1,9 @@
-"""Data-driven map definitions and JSON manifest loader (Phase 1).
+"""Data-driven map definitions (schema v2).
 
-A map is a collection of named chunks. Each chunk declares its bounds and
-either inline scene nodes or a path to a scene file (Core Scene JSON format).
+A map is made of cells. Cells can be irregular volumes (explicit bounds) or
+generated grid cells (``coords`` derived from the map ``grid``), covering both
+open-world partition maps and linear/level-based games.
+
 Chunk content is pure CPU data: streaming loads it on a worker thread and the
 MapStreamer activates ECS entities on the main thread.
 """
@@ -10,12 +12,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import math
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
 from engine import Scene, SceneNode, deserialize_scene
 
-from pymordial_map.kit import MapKit, expand_scene_nodes
+from pymordial_map.kit import MapKit, expand_scene_nodes, load_prefab_library
+from pymordial_map.schema import (
+    SCHEMA_VERSION,
+    MapValidationError,
+    validate_map_dict,
+)
 
 
 def _bounds_tuple(values: Any) -> tuple[float, float, float, float, float, float]:
@@ -23,13 +31,79 @@ def _bounds_tuple(values: Any) -> tuple[float, float, float, float, float, float
         return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
     result = tuple(float(v) for v in values)
     if len(result) != 6:
-        raise ValueError("Chunk bounds must be 6 floats (min_x, min_y, min_z, max_x, max_y, max_z)")
+        raise ValueError(
+            "Cell bounds must be 6 floats (min_x, min_y, min_z, max_x, max_y, max_z)"
+        )
     return result  # type: ignore[return-value]
 
 
 @dataclass(slots=True)
+class MapGrid:
+    """World-partition grid describing cell coordinates and bounds."""
+
+    cell_size: tuple[float, float] = (32.0, 32.0)
+    origin: tuple[float, float] = (0.0, 0.0)
+
+    def __post_init__(self) -> None:
+        sx = float(self.cell_size[0])
+        sz = float(self.cell_size[1])
+        if sx <= 0.0 or sz <= 0.0:
+            raise ValueError("MapGrid.cell_size must be positive")
+        self.cell_size = (sx, sz)
+        self.origin = (float(self.origin[0]), float(self.origin[1]))
+
+    def cell_coords(self, position) -> tuple[int, int]:
+        x = float(position[0]) - self.origin[0]
+        z = float(position[2]) - self.origin[1]
+        return (
+            int(math.floor(x / self.cell_size[0])),
+            int(math.floor(z / self.cell_size[1])),
+        )
+
+    @staticmethod
+    def cell_id(coords: tuple[int, int]) -> str:
+        return f"{int(coords[0])}_{int(coords[1])}"
+
+    @staticmethod
+    def parse_cell_id(cell_id: str) -> Optional[tuple[int, int]]:
+        parts = str(cell_id).split("_")
+        if len(parts) != 2:
+            return None
+        try:
+            return (int(parts[0]), int(parts[1]))
+        except ValueError:
+            return None
+
+    def cell_bounds(self, coords: tuple[int, int]) -> tuple[float, float, float, float, float, float]:
+        cx, cz = int(coords[0]), int(coords[1])
+        min_x = self.origin[0] + cx * self.cell_size[0]
+        min_z = self.origin[1] + cz * self.cell_size[1]
+        return (
+            min_x,
+            -1000.0,
+            min_z,
+            min_x + self.cell_size[0],
+            1000.0,
+            min_z + self.cell_size[1],
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "cell_size": [self.cell_size[0], self.cell_size[1]],
+            "origin": [self.origin[0], self.origin[1]],
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "MapGrid":
+        return cls(
+            cell_size=tuple(data.get("cell_size", (32.0, 32.0))),
+            origin=tuple(data.get("origin", (0.0, 0.0))),
+        )
+
+
+@dataclass(slots=True)
 class ChunkDefinition:
-    """Describes one streamable chunk of a map."""
+    """Describes one streamable cell of a map."""
 
     chunk_id: str
     bounds: tuple[float, float, float, float, float, float] = (
@@ -42,6 +116,9 @@ class ChunkDefinition:
     depends_on: tuple[str, ...] = ()
     tags: tuple[str, ...] = ()
     priority: int = 0
+    layer: str = "gameplay"
+    coords: Optional[tuple[int, int]] = None
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.chunk_id = str(self.chunk_id)
@@ -52,27 +129,51 @@ class ChunkDefinition:
         if self.source is not None:
             self.source = str(self.source)
         self.priority = int(self.priority)
+        self.layer = str(self.layer)
+        if self.coords is not None:
+            self.coords = (int(self.coords[0]), int(self.coords[1]))
+        self.metadata = dict(self.metadata or {})
+
+    @classmethod
+    def grid_cell(
+        cls,
+        grid: MapGrid,
+        coords: tuple[int, int],
+        *,
+        chunk_id: Optional[str] = None,
+        **kwargs: Any,
+    ) -> "ChunkDefinition":
+        coords = (int(coords[0]), int(coords[1]))
+        return cls(
+            chunk_id=chunk_id or MapGrid.cell_id(coords),
+            bounds=grid.cell_bounds(coords),
+            coords=coords,
+            **kwargs,
+        )
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
             "id": self.chunk_id,
             "bounds": list(self.bounds),
         }
-        if self.nodes:
-            data["nodes"] = [dict(node) for node in self.nodes]
-        if self.source:
-            data["source"] = self.source
+        if self.coords is not None:
+            data["coords"] = [self.coords[0], self.coords[1]]
+        if self.layer and self.layer != "gameplay":
+            data["layer"] = self.layer
         if self.depends_on:
             data["depends_on"] = list(self.depends_on)
         if self.tags:
             data["tags"] = list(self.tags)
         if self.priority:
             data["priority"] = self.priority
+        if self.metadata:
+            data["metadata"] = dict(self.metadata)
         return data
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "ChunkDefinition":
         chunk_id = data.get("id", data.get("chunk_id", ""))
+        coords = data.get("coords")
         return cls(
             chunk_id=str(chunk_id),
             bounds=_bounds_tuple(data.get("bounds")),
@@ -81,30 +182,56 @@ class ChunkDefinition:
             depends_on=tuple(data.get("depends_on") or ()),
             tags=tuple(data.get("tags") or ()),
             priority=int(data.get("priority", 0) or 0),
+            layer=str(data.get("layer", "gameplay")),
+            coords=(int(coords[0]), int(coords[1])) if coords else None,
+            metadata=dict(data.get("metadata") or {}),
         )
+
+    # Content is stored separately from metadata in to_dict; when a cell uses
+    # an external scene `source` the nodes are loaded from that file.
+    def serialize_content(self) -> dict[str, Any]:
+        data = self.to_dict()
+        if self.nodes:
+            data["nodes"] = [dict(node) for node in self.nodes]
+        if self.source:
+            data["source"] = self.source
+        return data
 
 
 @dataclass(slots=True)
 class MapDefinition:
-    """A data-driven map made of chunks."""
+    """A data-driven map made of streamable cells."""
 
     map_id: str
     chunks: dict[str, ChunkDefinition] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
     base_dir: Optional[str] = None
     kit: Optional[MapKit] = None
+    grid: Optional[MapGrid] = None
+    layers: dict[str, dict[str, Any]] = field(default_factory=dict)
+    schema_version: int = SCHEMA_VERSION
 
     def __post_init__(self) -> None:
         if not isinstance(self.chunks, dict):
             self.chunks = {c.chunk_id: c for c in self.chunks}
-        only = set()
         for key, chunk in list(self.chunks.items()):
             if not isinstance(chunk, ChunkDefinition):
                 chunk = ChunkDefinition.from_dict(chunk)
                 self.chunks[key] = chunk
-            only.add(chunk.chunk_id)
         if any(key != chunk.chunk_id for key, chunk in self.chunks.items()):
             self.chunks = {chunk.chunk_id: chunk for chunk in self.chunks.values()}
+        if self.grid is not None and not isinstance(self.grid, MapGrid):
+            self.grid = MapGrid.from_dict(self.grid)
+        if self.grid is not None:
+            for chunk in self.chunks.values():
+                if chunk.coords is not None and chunk.bounds == (0.0, 0.0, 0.0, 0.0, 0.0, 0.0):
+                    chunk.bounds = self.grid.cell_bounds(chunk.coords)
+        self.layers = {str(k): dict(v or {}) for k, v in (self.layers or {}).items()}
+
+    @property
+    def cells(self) -> dict[str, ChunkDefinition]:
+        """Alias for ``chunks`` (cells are the schema v2 concept)."""
+        return self.chunks
 
     def add_chunk(self, chunk: ChunkDefinition) -> ChunkDefinition:
         self.chunks[chunk.chunk_id] = chunk
@@ -122,6 +249,24 @@ class MapDefinition:
     def chunk_ids(self) -> tuple[str, ...]:
         return tuple(self.chunks.keys())
 
+    # ------------------------------------------------------------------ grid helpers
+    def cell_at(self, position) -> Optional[str]:
+        """Return the cell id containing ``position`` (grid or bounds based)."""
+        if self.grid is not None:
+            cell_id = MapGrid.cell_id(self.grid.cell_coords(position))
+            if cell_id in self.chunks:
+                return cell_id
+        x, y, z = float(position[0]), float(position[1]), float(position[2])
+        for chunk_id, chunk in self.chunks.items():
+            b = chunk.bounds
+            if b[0] <= x <= b[3] and b[1] <= y <= b[4] and b[2] <= z <= b[5]:
+                return chunk_id
+        return None
+
+    def grid_cell_id(self, coords: tuple[int, int]) -> str:
+        return MapGrid.cell_id(coords)
+
+    # ------------------------------------------------------------------ content
     def load_chunk_scene(self, chunk_id: str) -> Scene:
         """Load (worker-safe) the CPU scene data for one chunk."""
         definition = self.get_chunk(chunk_id)
@@ -148,11 +293,19 @@ class MapDefinition:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
+            "schema_version": SCHEMA_VERSION,
             "map_id": self.map_id,
             "metadata": dict(self.metadata),
-            "chunks": [chunk.to_dict() for chunk in self.chunks.values()],
+            "cells": [
+                chunk.serialize_content() for chunk in self.chunks.values()
+            ],
         }
+        if self.grid is not None:
+            data["grid"] = self.grid.to_dict()
+        if self.layers:
+            data["layers"] = {k: dict(v) for k, v in self.layers.items()}
+        return data
 
     @classmethod
     def from_dict(
@@ -161,17 +314,39 @@ class MapDefinition:
         *,
         base_dir: Optional[str] = None,
         kit: Optional[MapKit] = None,
+        validate: bool = True,
     ) -> "MapDefinition":
+        report = validate_map_dict(data)
+        if validate:
+            report.raise_if_invalid(source=str(data.get("map_id", "map")))
+        grid_data = data.get("grid")
+        grid = MapGrid.from_dict(grid_data) if grid_data else None
+        raw_cells = data.get("cells", data.get("chunks")) or ()
+        if isinstance(raw_cells, Mapping):
+            raw_cells = list(raw_cells.values())
         chunks: dict[str, ChunkDefinition] = {}
-        for raw_chunk in data.get("chunks") or ():
+        for raw_chunk in raw_cells:
             chunk = ChunkDefinition.from_dict(raw_chunk)
+            if grid is not None and chunk.coords is not None:
+                if chunk.bounds == (0.0, 0.0, 0.0, 0.0, 0.0, 0.0):
+                    chunk.bounds = grid.cell_bounds(chunk.coords)
             chunks[chunk.chunk_id] = chunk
+        resolved_kit = kit
+        if resolved_kit is None:
+            prefabs = data.get("prefabs")
+            if prefabs:
+                prefab_path = Path(prefabs)
+                if not prefab_path.is_absolute() and base_dir:
+                    prefab_path = Path(base_dir) / prefab_path
+                resolved_kit = load_prefab_library(prefab_path)
         return cls(
             map_id=str(data.get("map_id", data.get("id", "map"))),
             chunks=chunks,
             metadata=dict(data.get("metadata") or {}),
             base_dir=base_dir,
-            kit=kit,
+            kit=resolved_kit,
+            grid=grid,
+            layers=dict(data.get("layers") or {}),
         )
 
 
@@ -199,9 +374,11 @@ def load_map_definition(path: str | Path, *, kit: Optional[MapKit] = None) -> Ma
 
 
 __all__ = [
+    "MapGrid",
     "ChunkDefinition",
     "MapDefinition",
     "serialize_map_definition",
     "deserialize_map_definition",
     "load_map_definition",
+    "MapValidationError",
 ]

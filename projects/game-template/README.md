@@ -85,7 +85,9 @@ In gameplay, press **ESC** to open the pause menu and return to the main menu.
 
 All menus use a shared bottom-left corner style. The main menu has **New
 Game**, **Continue**, **Options**, and **Exit**. New Game and Continue enter a
-simple 3D scene with a floor, two cubes, and a fly camera.
+streamed 6x6 grid test world (192 x 192 m) of modular prefabs and collected
+blocks streamed around the fly camera via `pymordial-map` (`RadiusPolicy`),
+with a fly camera.
 
 Fly camera controls:
 

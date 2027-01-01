@@ -26,6 +26,20 @@ def test_template_atmosphere_is_wired():
         shell.app.shutdown()
 
 
+def test_template_map_builds_grid_cells_and_prefabs():
+    from game_template.world import build_template_map
+
+    definition = build_template_map()
+    assert len(definition.chunk_ids()) == 36
+    assert definition.grid is not None
+    assert definition.cell_at((0.0, 0.0, 0.0)) == "0_0"
+    scene = definition.load_chunk_scene("0_0")
+    assert scene.nodes
+    names = [node.name for node in scene.nodes]
+    assert any("ground" in name for name in names)
+    assert any("block" in name for name in names)
+
+
 def test_template_custom_font_and_style_load():
     font = display_font()
     style = build_menu_style()

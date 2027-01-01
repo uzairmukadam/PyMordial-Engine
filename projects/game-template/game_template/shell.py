@@ -8,6 +8,7 @@ import numpy as np
 import engine
 from engine.graphics.renderer import Renderer, RendererSettings
 from pymordial_atmosphere import AtmosphereModule, AtmosphereSettings
+from pymordial_map import MapModule
 from pymordial_menu import MenuModule
 
 from game_template.config import GameConfig
@@ -79,8 +80,10 @@ class GameShell:
                 day_cycle_speed=0.0,
             )
         )
+        self.map_module = MapModule()
         self.app.add_module_instance(self.menu_module)
         self.app.add_module_instance(self.atmosphere)
+        self.app.add_module_instance(self.map_module)
         self.app.add_module_instance(_StateUpdateModule(self))
 
         self.state: GameState | None = None

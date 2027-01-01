@@ -1,0 +1,182 @@
+"""Tests for map schema v2, world partition grid and prefab v2."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from pymordial_map import (
+    ChunkDefinition,
+    MapComponentRegistry,
+    MapDefinition,
+    MapGrid,
+    MapKit,
+    MapModule,
+    MapValidationError,
+    expand_scene_nodes,
+    validate_map_dict,
+)
+
+
+def test_schema_validation_reports_all_errors():
+    report = validate_map_dict(
+        {
+            "schema_version": 1,
+            "map_id": "",
+            "cells": [
+                {"id": "a"},
+                {"id": "a", "bounds": [5, 0, 0, 1, 1, 1]},
+            ],
+        }
+    )
+    assert not report.ok
+    assert any("schema_version" in error for error in report.errors)
+    assert any("map_id" in error for error in report.errors)
+    assert any("needs bounds or grid coords" in error for error in report.errors)
+    assert any("min values" in error for error in report.errors)
+    assert any("duplicates" in error for error in report.errors)
+
+
+def test_invalid_map_manifest_raises_validation_error():
+    with pytest.raises(MapValidationError):
+        MapDefinition.from_dict({"schema_version": 2, "map_id": "bad", "cells": [{"id": "x"}]})
+
+
+def test_grid_cells_resolve_bounds_and_lookup():
+    grid = MapGrid(cell_size=(16.0, 16.0), origin=(0.0, 0.0))
+    definition = MapDefinition(
+        map_id="gridmap",
+        grid=grid,
+        chunks={
+            "0_0": ChunkDefinition.grid_cell(grid, (0, 0)),
+            "1_0": ChunkDefinition.grid_cell(grid, (1, 0)),
+        },
+    )
+    chunk = definition.get_chunk("1_0")
+    assert chunk.coords == (1, 0)
+    assert chunk.bounds[0] == 16.0 and chunk.bounds[3] == 32.0
+    assert definition.cell_at((4.0, 0.0, 4.0)) == "0_0"
+    assert definition.cell_at((20.0, 0.0, 4.0)) == "1_0"
+    assert definition.cell_at((100.0, 0.0, 100.0)) is None
+    assert definition.grid_cell_id((2, 3)) == "2_3"
+    assert MapGrid.parse_cell_id("-2_5") == (-2, 5)
+
+
+def test_map_manifest_roundtrip_with_grid_and_layers():
+    grid = MapGrid(cell_size=(8.0, 8.0))
+    definition = MapDefinition(
+        map_id="world",
+        grid=grid,
+        layers={"gameplay": {}, "detail": {"stream_distance": 0.5}},
+        chunks={
+            "0_0": ChunkDefinition.grid_cell(
+                grid, (0, 0), nodes=({"name": "floor"},), layer="gameplay"
+            ),
+        },
+    )
+    data = json.loads(definition.to_dict() and json.dumps(definition.to_dict()))
+    assert data["schema_version"] == 2
+    assert data["grid"]["cell_size"] == [8.0, 8.0]
+    decoded = MapDefinition.from_dict(data)
+    assert decoded.grid is not None and decoded.grid.cell_size == (8.0, 8.0)
+    assert decoded.get_chunk("0_0").layer == "gameplay"
+    assert "detail" in decoded.layers
+
+
+def test_prefab_inheritance_overrides_grid_placement_and_nesting():
+    kit = MapKit.from_dict(
+        {
+            "name": "kit",
+            "prefabs": {
+                "post": {
+                    "nodes": [
+                        {
+                            "name": "shaft",
+                            "position": [0.0, 0.0, 0.0],
+                            "components": {"shape": {"kind": "box"}},
+                        }
+                    ]
+                },
+                "tall_post": {
+                    "extends": "post",
+                    "overrides": {"shaft": {"scale": [1.0, 3.0, 1.0]}},
+                    "nodes": [{"name": "cap", "position": [0.0, 3.0, 0.0]}],
+                },
+                "gate": {
+                    "nodes": [
+                        {
+                            "prefab": "tall_post",
+                            "name": "left",
+                            "position": [-2.0, 0.0, 0.0],
+                        },
+                        {
+                            "prefab": "tall_post",
+                            "name": "right",
+                            "position": [2.0, 0.0, 0.0],
+                        },
+                    ]
+                },
+            },
+        }
+    )
+    nodes = expand_scene_nodes(
+        [
+            {
+                "prefab": "gate",
+                "name": "gate_a",
+                "position": [10.0, 0.0, 0.0],
+                "overrides": {
+                    "left:shaft": {"components": {"shape": {"material": "stone"}}},
+                },
+            },
+            {
+                "prefab": "post",
+                "name": "fence",
+                "position": [0.0, 0.0, 5.0],
+                "grid": {"count": [2, 1, 2], "step": [2.0, 0.0, 2.0]},
+            },
+        ],
+        kit,
+    )
+    names = [node["name"] for node in nodes]
+    assert "gate_a:left:shaft" in names
+    assert "gate_a:right:cap" in names
+    assert "fence_0:shaft" in names and "fence_3:shaft" in names
+
+    left = next(n for n in nodes if n["name"] == "gate_a:left:shaft")
+    assert left["position"][0] == 8.0
+    assert left["scale"][1] == 3.0
+    assert left["components"]["shape"]["material"] == "stone"
+    assert left["components"]["shape"]["kind"] == "box"
+
+
+def test_map_module_discovers_module_component_binders():
+    calls = []
+
+    class WaterModule:
+        def register_map_components(self, registry):
+            registry.register(
+                "water:surface",
+                lambda app, entity, value, node: calls.append((entity, value)),
+            )
+
+    class FakeApp:
+        modules = SimpleNamespace(
+            attached=[SimpleNamespace(instance=WaterModule())]
+        )
+
+    module = MapModule()
+    module.on_attach(FakeApp())
+    node = SimpleNamespace(
+        components={"water:surface": {"height": 2.0}},
+    )
+    module.component_registry(None, "entity-1", node)
+    assert calls == [("entity-1", {"height": 2.0})]
+
+    # Direct convenience registration also works.
+    module.register_component(
+        "light:point",
+        lambda app, entity, value, node: calls.append((entity, value)),
+    )
+    module.component_registry(None, "e2", SimpleNamespace(components={"light:point": 1}))
+    assert ("e2", 1) in calls
