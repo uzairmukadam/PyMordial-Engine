@@ -94,7 +94,8 @@ class GameplayState(GameState):
         def _apply_biome(event=None, trigger=None, streamer=None) -> None:
             params = (streamer or self._streamer).biome_parameters()
             if params:
-                shell.atmosphere.set_parameters(params)
+                shell.atmosphere.set_content_parameters(params)
+                shell.atmosphere.apply_quality_profile()
 
         self._apply_biome = _apply_biome
         self._streamer.add_event_listener("biome_changed", _apply_biome)

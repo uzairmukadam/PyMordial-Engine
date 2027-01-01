@@ -105,17 +105,31 @@ disabled while the sky is hidden (menus).
 
 ## Applying biome payloads
 
-`atmosphere.set_parameters({...})` applies a named parameter dict (for example
-from a map biome) to cloud, fog, night, sun and sky controls. Keys include
-`cloud_pattern`, `cloud_coverage_percent`, `cloud_thickness_percent`,
-`cloud_shadows_enabled`, `fog_enabled`, `fog_density`, `fog_falloff`,
+`atmosphere.set_content_parameters({...})` applies content/look parameters
+(for example from a map biome) to cloud, fog, night, sun and sky controls.
+Keys include `cloud_pattern`, `cloud_coverage_percent`,
+`cloud_thickness_percent`, `fog_enabled`, `fog_density`, `fog_falloff`,
 `fog_noise_strength`, `sun_elevation`, `sun_azimuth`, `time_of_day`,
 `moon_phase`, `star_density` and `sky_exposure`; unknown keys are ignored.
+Quality keys are intentionally rejected here.
+
+`atmosphere.set_quality_profile({...})` owns global performance quality and is
+kept separate from biomes: `cloud_steps`, `cloud_view_distance`,
+`cloud_shadows_enabled`, `fog_steps`, `fog_max_distance`. The profile is stored
+and can be re-applied with `apply_quality_profile()` (the template re-applies
+it after each biome change so low-end quality stays consistent everywhere).
 
 ```python
+atmosphere.set_quality_profile({
+    "cloud_steps": 40, "cloud_view_distance": 320,
+    "cloud_shadows_enabled": False, "fog_steps": 28,
+})
 streamer.add_event_listener(
     "biome_changed",
-    lambda event, trigger, s: atmosphere.set_parameters(s.biome_parameters()),
+    lambda event, trigger, s: (
+        atmosphere.set_content_parameters(s.biome_parameters()),
+        atmosphere.apply_quality_profile(),
+    ),
 )
 ```
 

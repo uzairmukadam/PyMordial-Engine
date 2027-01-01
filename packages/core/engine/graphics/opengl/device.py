@@ -1290,24 +1290,48 @@ class OpenGLBackend(GraphicsDevice):
         vao = self._subset_vao_cache.get(cache_key)
         if vao is None:
             active = set(prog._members) if hasattr(prog, "_members") else set()
+            is_3d = "normal" in active
             fmt_map = {
-                "position": "2f",
+                "position": "3f" if is_3d else "2f",
+                "normal": "3f",
                 "uv0": "2f",
                 "color": "4f",
+                "instance_row0": "4f",
+                "instance_row1": "4f",
+                "instance_row2": "4f",
+                "instance_row3": "4f",
                 "instance_rect": "4f",
                 "instance_uv": "4f",
                 "instance_color": "4f",
             }
-            vbo_attrs = [a for a in ["position", "uv0", "color"] if a in active]
-            inst_attrs = [a for a in ["instance_rect", "instance_uv", "instance_color"] if a in active]
-            vbo_fmt = " ".join(fmt_map[a] for a in vbo_attrs)
-            inst_fmt = " ".join(fmt_map[a] for a in inst_attrs)
+            # 2D renderer programs do not declare a normal attribute, so keep
+            # position/uv0 ordering there while full 3D vertex layouts include
+            # normal (Core CPU mesh layout: position3 normal3 uv2).
+            if is_3d:
+                vbo_attrs = [a for a in ["position", "normal", "uv0", "color"] if a in active]
+            else:
+                vbo_attrs = [a for a in ["position", "uv0", "color"] if a in active]
+            inst_attrs = [
+                a
+                for a in [
+                    "instance_row0",
+                    "instance_row1",
+                    "instance_row2",
+                    "instance_row3",
+                    "instance_rect",
+                    "instance_uv",
+                    "instance_color",
+                ]
+                if a in active
+            ]
+            buffers = []
+            if vbo_attrs:
+                buffers.append((vbo, " ".join(fmt_map[a] for a in vbo_attrs), *vbo_attrs))
+            if inst_attrs:
+                buffers.append((ibuf, " ".join(fmt_map[a] for a in inst_attrs), *inst_attrs))
             vao = self._ctx.vertex_array(
                 prog,
-                [
-                    (vbo, vbo_fmt, *vbo_attrs),
-                    (ibuf, inst_fmt, *inst_attrs),
-                ],
+                buffers,
                 index_buffer=ibo,
             )
             self._subset_vao_cache[cache_key] = vao

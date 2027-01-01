@@ -263,18 +263,38 @@ def test_cloud_settings_api_updates_live_sources():
     assert source.shadow_strength == 0.4
 
 
-def test_set_parameters_applies_biome_payloads():
+def test_content_and_quality_parameter_separation():
     module = AtmosphereModule(AtmosphereSettings())
-    module.set_parameters(
+    module.set_quality_profile(
+        {
+            "cloud_steps": 32,
+            "cloud_view_distance": 300.0,
+            "cloud_shadows_enabled": False,
+            "fog_steps": 24,
+        }
+    )
+    assert module.cloud_steps == 32
+    assert module.cloud_view_distance == 300.0
+    assert module.cloud_shadows_enabled is False
+    assert module.fog.steps == 24
+
+    # Content payloads must not change performance quality parameters.
+    module.set_content_parameters(
         {
             "cloud_coverage_percent": 80,
+            "cloud_steps": 128,
+            "cloud_shadows_enabled": True,
             "fog_enabled": True,
             "fog_density": 0.06,
+            "fog_steps": 96,
             "sun_elevation": 12,
             "unknown_key": 123,
         }
     )
     assert module.cloud_coverage_percent == 80.0
+    assert module.cloud_steps == 32
+    assert module.cloud_shadows_enabled is False
+    assert module.fog.steps == 24
     assert module.fog.enabled is True
     assert module.fog.density == 0.06
     assert module.settings.sun_elevation == 12.0

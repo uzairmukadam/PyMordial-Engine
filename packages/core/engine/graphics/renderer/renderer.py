@@ -16,6 +16,7 @@ from engine import (
     VertexLayout,
 )
 from engine.graphics.device import compute_render_size, resolve_effective_scale
+from engine.graphics.types import BufferType, BufferUsage
 from engine.resources.mesh_format import build_cpu_mesh
 
 from .materials import (
@@ -841,6 +842,61 @@ void main() {
 }
 """
 
+INSTANCED_SURFACE_VERTEX = """#version 450 core
+in vec3 position;
+in vec3 normal;
+in vec2 uv0;
+in vec4 instance_row0;
+in vec4 instance_row1;
+in vec4 instance_row2;
+in vec4 instance_row3;
+uniform mat4 u_ViewProjection;
+out vec3 v_Normal;
+out vec2 v_UV;
+void main() {
+    mat4 model = mat4(instance_row0, instance_row1, instance_row2, instance_row3);
+    vec4 world = model * vec4(position, 1.0);
+    v_Normal = normalize(transpose(inverse(mat3(model))) * normal);
+    v_UV = uv0;
+    gl_Position = u_ViewProjection * world;
+}
+"""
+
+INSTANCED_SURFACE_FRAGMENT = """#version 450 core
+in vec3 v_Normal;
+in vec2 v_UV;
+uniform vec4 u_BaseColor;
+uniform vec3 u_Emissive;
+uniform vec4 u_Params;
+layout(location=0) out vec4 out_DepthColor;
+layout(location=1) out vec4 out_Normal;
+layout(location=2) out vec4 out_BaseColor;
+layout(location=3) out vec4 out_Material;
+layout(location=4) out vec4 out_Emission;
+layout(location=5) out vec4 out_Identity;
+void main() {
+    out_DepthColor = vec4(0.0);
+    out_Normal = vec4(normalize(v_Normal) * 0.5 + 0.5, 1.0);
+    out_BaseColor = u_BaseColor;
+    out_Material = vec4(u_Params.x, u_Params.y, 1.0, u_Params.z);
+    out_Emission = vec4(u_Emissive, 1.0);
+    out_Identity = vec4(0.0);
+}
+"""
+
+INSTANCED_SHADOW_VERTEX = """#version 450 core
+in vec3 position;
+in vec4 instance_row0;
+in vec4 instance_row1;
+in vec4 instance_row2;
+in vec4 instance_row3;
+uniform mat4 u_LightViewProjection;
+void main() {
+    mat4 model = mat4(instance_row0, instance_row1, instance_row2, instance_row3);
+    gl_Position = u_LightViewProjection * model * vec4(position, 1.0);
+}
+"""
+
 UNLIT_VERTEX = PBR_VERTEX
 UNLIT_FRAGMENT = """
 #version 450 core
@@ -1352,7 +1408,11 @@ class Renderer:
         self._mesh_local_bounds: dict[object, tuple] = {}
         self._bounds_array: np.ndarray | None = None
         self._batched_surface_program = None
+        self._instanced_surface_program = None
+        self._instanced_shadow_program = None
         self._shadow_static_program = None
+        self.instance_batches: dict[int, dict] = {}
+        self._next_instance_batch_id = 1
         self._static_batch_mesh = None
         self._static_batch_index_count = 0
         self._static_batch_layout = None
@@ -1471,6 +1531,128 @@ class Renderer:
             self._dynamic_entities.discard(entity)
             self._static_batch_dirty = True
         return removed
+
+    # ------------------------------------------------------------------ GPU instancing
+    @staticmethod
+    def _instance_matrix_data(transforms) -> np.ndarray:
+        array = np.asarray(transforms, dtype=np.float32)
+        if array.ndim == 1:
+            array = array.reshape(1, -1)
+        if array.shape[-1] != 16:
+            array = array.reshape(-1, 16)
+        return np.ascontiguousarray(array, dtype=np.float32)
+
+    def register_instance_batch(
+        self,
+        mesh,
+        material: RendererMaterial,
+        transforms,
+        *,
+        cast_shadow: bool = False,
+        receive_shadow: bool = True,
+    ) -> int:
+        """Register a GPU-instanced batch of repeated mesh instances.
+
+        One instanced draw renders all transforms for the shared mesh/material
+        into the G-buffer and (optionally) the shadow cascades. Use for foliage,
+        rocks, props and other repeated objects.
+        """
+        data = self._instance_matrix_data(transforms)
+        count = int(data.shape[0])
+        device = self.graphics.device
+        buffer = device.create_buffer(
+            BufferType.VERTEX,
+            BufferUsage.DYNAMIC,
+            max(1, data.nbytes),
+            data=data.tobytes(),
+        )
+        batch_id = self._next_instance_batch_id
+        self._next_instance_batch_id += 1
+        self.instance_batches[batch_id] = {
+            "mesh": mesh,
+            "material": material,
+            "buffer": buffer,
+            "capacity": max(1, data.nbytes),
+            "count": count,
+            "cast_shadow": bool(cast_shadow),
+            "receive_shadow": bool(receive_shadow),
+        }
+        return batch_id
+
+    def update_instance_batch(self, batch_id: int, transforms) -> None:
+        batch = self.instance_batches.get(int(batch_id))
+        if batch is None:
+            raise KeyError(f"Unknown instance batch {batch_id}")
+        data = self._instance_matrix_data(transforms)
+        device = self.graphics.device
+        if data.nbytes > int(batch.get("capacity", 0)):
+            device.destroy_buffer(batch["buffer"])
+            batch["buffer"] = device.create_buffer(
+                BufferType.VERTEX,
+                BufferUsage.DYNAMIC,
+                max(1, data.nbytes),
+                data=data.tobytes(),
+            )
+            batch["capacity"] = data.nbytes
+        elif data.nbytes > 0:
+            device.update_buffer(batch["buffer"], data.tobytes(), 0)
+        batch["count"] = int(data.shape[0])
+
+    def unregister_instance_batch(self, batch_id: int) -> bool:
+        batch = self.instance_batches.pop(int(batch_id), None)
+        if batch is None:
+            return False
+        try:
+            self.graphics.device.destroy_buffer(batch["buffer"])
+        except Exception:
+            pass
+        return True
+
+    def clear_instance_batches(self) -> None:
+        for batch_id in list(self.instance_batches):
+            self.unregister_instance_batch(batch_id)
+
+    def _render_instanced_batches(self, vp) -> None:
+        if not self.instance_batches or self._instanced_surface_program is None:
+            return
+        if not getattr(self, "_surface_targets", None):
+            return
+        device = self.graphics.device
+        st = self._surface_targets
+        program = self._instanced_surface_program
+        device.begin_pass(
+            st.depth,
+            clear=False,
+            extra_targets=(st.normal, st.base_color, st.material, st.emission, st.identity),
+        )
+        device.set_uniform(program, "u_ViewProjection", vp)
+        for batch in self.instance_batches.values():
+            if batch["count"] <= 0:
+                continue
+            index_count = device.mesh_index_count(batch["mesh"])
+            if index_count <= 0:
+                continue
+            mat = batch["material"]
+            shading = getattr(mat, "shading_model", None)
+            unlit = 1.0 if getattr(shading, "value", shading) == "unlit" else 0.0
+            receive = 1.0 if batch.get("receive_shadow", True) else 0.0
+            flags = unlit + (2.0 if receive > 0.5 else 0.0)
+            device.set_uniform(program, "u_BaseColor", mat.base_color)
+            device.set_uniform(program, "u_Emissive", mat.emissive)
+            device.set_uniform(
+                program,
+                "u_Params",
+                (float(mat.metallic), float(mat.roughness), flags, 0.0),
+            )
+            device.draw_instanced(
+                batch["mesh"],
+                program,
+                batch["buffer"],
+                int(batch["count"]),
+                vertex_count=0,
+                index_count=index_count,
+            )
+        device.end_pass()
 
     def register_scene_light(self, light) -> None:
         self.scene.lights.append(light)
@@ -1605,6 +1787,16 @@ class Renderer:
             "renderer_batched_surface",
             BATCHED_SURFACE_VERTEX,
             BATCHED_SURFACE_FRAGMENT,
+        )
+        self._instanced_surface_program=self._compile(
+            "renderer_instanced_surface",
+            INSTANCED_SURFACE_VERTEX,
+            INSTANCED_SURFACE_FRAGMENT,
+        )
+        self._instanced_shadow_program=self._compile(
+            "renderer_instanced_shadow",
+            INSTANCED_SHADOW_VERTEX,
+            SHADOW_FRAGMENT,
         )
         self._static_batch_layout = VertexLayout(
             attributes=(
@@ -1953,6 +2145,7 @@ void main() {
     def shutdown(self) -> None:
         if not self._initialized:
             return
+        self.clear_instance_batches()
         if self._environment_texture is not None:
             try:
                 self.graphics.device.destroy_texture(self._environment_texture)
@@ -2682,6 +2875,7 @@ void main() {
                 self._render_static_batch(vp, clear=True)
         else:
             self._render_opaque_instances(occluder_instances, vp)
+        self._render_instanced_batches(vp)
 
         # Transmissive surfaces get their own G-buffer so refraction can read
         # the glass front surface (depth/normal) without polluting the opaque
@@ -3582,6 +3776,25 @@ void main() {
                 index_count=index_count,
             )
             draw_count += 1
+        if self.instance_batches and self._instanced_shadow_program is not None:
+            device.set_uniform(
+                self._instanced_shadow_program, "u_LightViewProjection", light_vp
+            )
+            for batch in self.instance_batches.values():
+                if not batch.get("cast_shadow", False) or batch["count"] <= 0:
+                    continue
+                index_count = device.mesh_index_count(batch["mesh"])
+                if index_count <= 0:
+                    continue
+                device.draw_instanced(
+                    batch["mesh"],
+                    self._instanced_shadow_program,
+                    batch["buffer"],
+                    int(batch["count"]),
+                    vertex_count=0,
+                    index_count=index_count,
+                )
+                draw_count += 1
         device.end_pass()
         return draw_count
 

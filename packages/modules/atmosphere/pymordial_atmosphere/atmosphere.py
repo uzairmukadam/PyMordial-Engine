@@ -99,6 +99,7 @@ class AtmosphereModule(Module):
             float(self.sky.cloud_offset[1]),
         ]
         self.time_of_day_hours: float | None = None
+        self.quality_profile: dict[str, Any] = {}
 
     # ------------------------------------------------------------------ sun
     @staticmethod
@@ -169,11 +170,11 @@ class AtmosphereModule(Module):
             self.sky.star_density = float(max(0.0, min(1.0, star_density)))
         self.sync()
 
-    def set_parameters(self, parameters: dict[str, Any]) -> None:
-        """Apply a named parameter payload (e.g. a map biome) to the atmosphere.
+    def set_content_parameters(self, parameters: dict[str, Any]) -> None:
+        """Apply content/look parameters (e.g. a map biome) to the atmosphere.
 
-        Unknown keys are ignored; known keys map to the module's cloud, fog,
-        night, sun and sky controls.
+        Performance quality parameters (step counts, view distances, cloud
+        shadows) are intentionally ignored here; use ``set_quality_profile``.
         """
         if not parameters:
             return
@@ -191,11 +192,7 @@ class AtmosphereModule(Module):
             "cloud_speed": ("wind_speed", float),
             "cloud_wind_direction": ("wind_direction", float),
             "cloud_wind_direction_degrees": ("wind_direction", float),
-            "cloud_shadows_enabled": ("shadows_enabled", bool),
-            "cloud_shadows": ("shadows_enabled", bool),
             "cloud_shadow_strength": ("shadow_strength", float),
-            "cloud_steps": ("steps", int),
-            "cloud_view_distance": ("view_distance", float),
         }
         night_map = {
             "moon_phase": "moon_phase",
@@ -208,7 +205,6 @@ class AtmosphereModule(Module):
             "fog_density": ("density", float),
             "fog_base_height": ("base_height", float),
             "fog_falloff": ("falloff", float),
-            "fog_max_distance": ("max_distance", float),
             "fog_start_distance": ("start_distance", float),
             "fog_shadow_strength": ("shadow_strength", float),
             "fog_noise_strength": ("noise_strength", float),
@@ -217,7 +213,6 @@ class AtmosphereModule(Module):
             "fog_sun_scatter": ("sun_scatter", float),
             "fog_ambient_multiplier": ("ambient_multiplier", float),
             "fog_anisotropy": ("anisotropy", float),
-            "fog_steps": ("steps", int),
         }
         for key, value in parameters.items():
             name = str(key)
@@ -253,6 +248,40 @@ class AtmosphereModule(Module):
             self.set_fog(**fog_updates)
         if sun_updated:
             self.sync()
+
+    def set_quality_profile(self, parameters: dict[str, Any]) -> None:
+        """Apply global performance quality parameters (game-owned).
+
+        Kept separate from biome/content payloads so quality stays consistent
+        across the whole world. Re-applied by ``apply_quality_profile()``.
+        """
+        profile = dict(getattr(self, "quality_profile", {}) or {})
+        profile.update(dict(parameters or {}))
+        self.quality_profile = profile
+        cloud_updates: dict[str, Any] = {}
+        fog_updates: dict[str, Any] = {}
+        for key, value in profile.items():
+            name = str(key)
+            if name in ("cloud_steps",):
+                cloud_updates["steps"] = int(value)
+            elif name in ("cloud_view_distance",):
+                cloud_updates["view_distance"] = float(value)
+            elif name in ("cloud_shadows_enabled", "cloud_shadows"):
+                cloud_updates["shadows_enabled"] = bool(value)
+            elif name in ("fog_steps",):
+                fog_updates["steps"] = int(value)
+            elif name in ("fog_max_distance",):
+                fog_updates["max_distance"] = float(value)
+        if cloud_updates:
+            self.set_cloud_settings(**cloud_updates)
+        if fog_updates:
+            self.set_fog(**fog_updates)
+
+    def apply_quality_profile(self) -> None:
+        """Re-apply the last quality profile (e.g. after biome changes)."""
+        profile = getattr(self, "quality_profile", None)
+        if profile:
+            self.set_quality_profile(profile)
 
     def set_fog(self, **values: Any) -> None:
         """Update volumetric fog settings at runtime."""
