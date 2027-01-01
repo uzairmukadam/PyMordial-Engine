@@ -91,6 +91,9 @@ class DebugMenuSystem:
         self._last_panels: tuple[DebugOverlayPanel, ...] = ()
         self._last_rows: list[tuple[int, int, int]] = []
         self._last_size: tuple[int, int] = (0, 0)
+        self._app = None
+        self._imgui_backend = None
+        self._imgui_checked = False
 
     # ------------------------------------------------------------------ state
     @property
@@ -136,6 +139,32 @@ class DebugMenuSystem:
             return
         self._renderer = renderer
         self._build_graphics_options(renderer)
+        self._try_init_imgui()
+
+    def _try_init_imgui(self) -> None:
+        if self._imgui_checked:
+            return
+        self._imgui_checked = True
+        if not self.enabled or self._graphics is None:
+            return
+        try:
+            from engine.debug.imgui_backend import ImGuiDebugBackend
+
+            if not ImGuiDebugBackend.is_available():
+                return
+            backend = ImGuiDebugBackend()
+            if backend.initialize(self._graphics):
+                self._imgui_backend = backend
+        except Exception:
+            self._imgui_backend = None
+
+    def shutdown(self) -> None:
+        if self._imgui_backend is not None:
+            try:
+                self._imgui_backend.shutdown()
+            except Exception:
+                pass
+            self._imgui_backend = None
 
     def register_contributor(self, contributor: Any) -> None:
         """Register a module/game object that defines custom F3 options.
@@ -220,6 +249,7 @@ class DebugMenuSystem:
         """Per-frame update: frame timing, hotkeys, navigation and mouse."""
         if not self.enabled:
             return
+        self._app = app
         if dt is not None:
             self.monitor.record_frame(float(dt))
         elif getattr(getattr(app, "loop", None), "frame_time_ms", None):
@@ -262,6 +292,10 @@ class DebugMenuSystem:
             return
 
         self._suspend_mouse(app)
+        if self._imgui_backend is not None:
+            # ImGui owns widget interaction; only the hotkeys above and
+            # application input-blocker state are managed by the menu system.
+            return
 
         options = self._active_options()
         if self.active in (MENU_GRAPHICS, MENU_CUSTOM):
@@ -833,6 +867,17 @@ class DebugMenuSystem:
                     lambda value: setattr(presentation, "triangle_debug", value),
                 )
         self._graphics_options = options
+
+    def render_imgui(self, renderer, context: Optional[dict[str, Any]] = None) -> bool:
+        """Render the active debug menu through ImGui when available."""
+        if self._imgui_backend is None or not self.enabled or self.active == MENU_OFF:
+            return False
+        try:
+            return bool(
+                self._imgui_backend.render(self, renderer, context or {})
+            )
+        except Exception:
+            return False
 
     # ------------------------------------------------------------------ overlay
     def overlay_submission(self, context: Optional[dict[str, Any]] = None) -> Optional[DebugOverlaySnapshot]:

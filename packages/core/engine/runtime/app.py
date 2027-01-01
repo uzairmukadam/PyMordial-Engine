@@ -357,6 +357,8 @@ class Application:
         self._stopping = True
         self.loop.stop()
         # Graphics destroys GPU resources before backend/context shutdown.
+        if self.debug_menu is not None:
+            self.debug_menu.shutdown()
         if self.graphics is not None:
             self.graphics.shutdown()
             self.graphics = None

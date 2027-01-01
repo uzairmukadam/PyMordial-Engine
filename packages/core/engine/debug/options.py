@@ -66,6 +66,18 @@ class ToggleOption(DebugOption):
         except Exception:
             return "?"
 
+    def value(self) -> bool:
+        try:
+            return bool(self._getter())
+        except Exception:
+            return False
+
+    def set_value(self, value: bool) -> None:
+        try:
+            self._setter(bool(value))
+        except Exception:
+            return None
+
     def activate(self, direction: int = 0) -> None:
         try:
             self._setter(not bool(self._getter()))
@@ -118,6 +130,26 @@ class ChoiceOption(DebugOption):
         if enum_value is not None:
             return str(enum_value)
         return str(value)
+
+    def choices(self) -> tuple[Any, ...]:
+        return tuple(self._choices)
+
+    def index(self) -> int:
+        return self._index()
+
+    def value(self) -> Any:
+        if not self._choices:
+            return None
+        return self._choices[self._index()]
+
+    def format_value(self, value: Any) -> str:
+        return self._format(value)
+
+    def set_value(self, value: Any) -> None:
+        try:
+            self._setter(value)
+        except Exception:
+            return None
 
     def display_value(self) -> str:
         if not self._choices:
@@ -199,11 +231,23 @@ class NumberOption(DebugOption):
         except Exception:
             return None
 
-    def fraction(self) -> float:
+    def value(self) -> float:
         try:
-            value = float(self._getter())
+            return float(self._getter())
         except Exception:
-            value = self.minimum
+            return self.minimum
+
+    def set_value(self, value: float) -> None:
+        try:
+            clamped = max(self.minimum, min(self.maximum, float(value)))
+            if self.integer:
+                clamped = float(int(round(clamped)))
+            self._setter(int(round(clamped)) if self.integer else clamped)
+        except Exception:
+            return None
+
+    def fraction(self) -> float:
+        value = self.value()
         span = max(self.maximum - self.minimum, 1e-9)
         return max(0.0, min(1.0, (value - self.minimum) / span))
 

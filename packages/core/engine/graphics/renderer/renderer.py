@@ -4456,12 +4456,20 @@ void main() {
         self.last_overlay_submission = None
         if provider is None:
             return
+        context = self._build_overlay_context()
+        imgui_render = getattr(provider, "render_imgui", None)
+        if callable(imgui_render):
+            try:
+                if imgui_render(self, context):
+                    self.diagnostics.draw_submissions += 1
+                    return
+            except Exception:
+                pass
         builder = getattr(provider, "overlay_submission", None)
         if not callable(builder):
             builder = getattr(provider, "build_overlay_snapshot", None)
         if not callable(builder):
             return
-        context = self._build_overlay_context()
         snapshot = builder(context)
         if snapshot is None:
             if self.overlay_renderer is not None:

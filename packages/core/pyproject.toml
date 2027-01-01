@@ -15,5 +15,10 @@ dependencies = [
     "rapier3d>=0.36.0",
 ]
 
+[project.optional-dependencies]
+debug-imgui = [
+    "imgui-bundle>=1.90.0",
+]
+
 [tool.setuptools.packages.find]
 include = ["engine*"]
