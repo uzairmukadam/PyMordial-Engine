@@ -2,17 +2,16 @@
 
 Package: `pymordial-module-atmosphere` → import `pymordial_atmosphere`.
 
-Procedural sky, moving clouds and sun lighting. The Core renderer owns the
-procedural sky/cloud background pass (`SkySettings`) and the lighting primitive
-(`RenderLight`); this module owns the artistic/game policy and can optionally
-drive a Core directional light from the same sun parameters.
+Module-owned physical sky, sun lighting and (future) volumetric clouds/weather.
+Core provides only the background shader hook, `RenderLight`, and the
+volumetric rendering system.
 
 ## Public API
 
 - `AtmosphereSettings` — sun elevation/azimuth, sun light color/intensity,
-  `sun_light_cast_shadow` (default `True`), cloud animation, optional custom
-  `SkySettings`
-- `AtmosphereModule` — `pymordial.atmosphere` Core module
+  shadow toggle, optional custom `SkySettings`
+- `AtmosphereModule` — `pymordial.atmosphere` module and background pass
+- `SkySettings` — module-owned physical sky parameters
 
 ## Example
 
@@ -27,32 +26,32 @@ atmosphere = AtmosphereModule(AtmosphereSettings(
 app.add_module_instance(atmosphere)
 
 # After creating the built-in renderer:
-atmosphere.sky.zenith_color = (0.06, 0.16, 0.42)
-atmosphere.sky.horizon_color = (0.55, 0.70, 0.92)
-atmosphere.sky.cloud_coverage = 0.45
+atmosphere.sky.turbidity = 2.2
+atmosphere.sky.rayleigh_strength = 1.0
 atmosphere.bind_renderer(renderer)
 ```
 
 ## Responsibilities
 
-- `AtmosphereModule.bind_renderer(renderer)` installs the module's `SkySettings`
-  on the renderer and, when `drive_sun_light=True`, registers a Core
-  `RenderLight(kind="directional")` driven from `sun_elevation` /
-  `sun_azimuth` / `sun_light_color` / `sun_light_intensity`.
-- `on_update` drifts the cloud offset when `animate_clouds=True`.
+- `AtmosphereModule.bind_renderer(renderer)` installs the module as the
+  renderer's `BackgroundPass` and registers a Core directional `RenderLight`
+  driven by the sun parameters.
 - `set_sun(elevation=..., azimuth=...)` updates the sun and sun light live.
-- Rendering (sky gradient, sun disc/halo, cloud fbm) is done by the renderer's
-  built-in deferred background pass using the `SkySettings` fields.
+- `set_sky_enabled(...)` toggles the sky background.
+- The module supplies the `backgroundEvaluate(...)` shader and uploads its own
+  uniforms into the Core deferred background pass.
+- Rendering is performed inside the Core deferred pass for pixels without
+  geometry; Core keeps only the hook and a flat fallback color.
 
-## SkySettings fields (Core renderer)
+## SkySettings fields (module-owned)
 
-- `enabled`, `sun_direction`, `sun_color`, `sun_disc_intensity`,
-  `sun_disc_cos`, `halo_intensity`, `halo_power`
-- `zenith_color`, `horizon_color`, `ground_color`
-- `cloud_coverage`, `cloud_color`, `cloud_shadow_color`, `cloud_scale`,
-  `cloud_offset`
+- Physical sky: `turbidity`, `rayleigh_strength`, `mie_strength`,
+  `mie_directional_g`, `atmosphere_distance`, `exposure`
+- Sun: `sun_direction`, `sun_color`, `sun_disc_intensity`, `sun_disc_cos`,
+  `halo_intensity`, `halo_power`
+- Palette: `zenith_color`, `horizon_color`, `ground_color`, `night_color`
+- Reserved for future volumetric clouds: `cloud_coverage`, `cloud_color`,
+  `cloud_shadow_color`, `cloud_scale`, `cloud_offset`
 
-Nothing else is required: the renderer uses these values for pixels with no
-geometry, so the sky automatically appears behind world geometry, reflects in
-SSR where the screen-space tracer can find it, and is sampled by the
-transparent/refraction path.
+Nothing else is required: the module hook renders behind world geometry and is
+available to the renderer's reflection/refraction paths.

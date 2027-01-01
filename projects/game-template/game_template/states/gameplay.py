@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 import engine
-from engine.graphics.renderer import RendererMaterial, RenderLight
+from engine.graphics.renderer import RendererMaterial
 from pymordial_menu import Menu, MenuItem
 
 from game_template.states.base import GameState
@@ -24,13 +24,14 @@ class GameplayState(GameState):
         self._shell: "GameShell | None" = None
         self._entities: list[object] = []
         self._box_mesh = None
-        self._light: RenderLight | None = None
         self._yaw = 0.0
         self._pitch = -0.35
 
     # ------------------------------------------------------------------ setup
     def enter(self, shell: "GameShell") -> None:
         self._shell = shell
+        if getattr(shell, "atmosphere", None) is not None:
+            shell.atmosphere.set_sky_enabled(True)
         shell.app.start_world()
         app = shell.app
         renderer = shell.renderer
@@ -61,14 +62,6 @@ class GameplayState(GameState):
         add_box((0.0, -0.1, 0.0), (10.0, 0.1, 10.0), (0.18, 0.22, 0.28, 1.0))
         add_box((-1.5, 0.5, 0.0), (0.5, 0.5, 0.5), (0.9, 0.25, 0.2, 1.0))
         add_box((1.5, 0.5, -1.5), (0.5, 0.5, 0.5), (0.2, 0.65, 0.9, 1.0))
-
-        self._light = RenderLight(
-            kind="directional",
-            direction=(0.4, -1.0, 0.3),
-            color=(1.0, 0.97, 0.9),
-            intensity=3.0,
-        )
-        renderer.register_scene_light(self._light)
 
         self._yaw = 0.0
         self._pitch = -0.35
@@ -113,12 +106,6 @@ class GameplayState(GameState):
         if self._box_mesh is not None:
             shell.gfx.destroy_mesh(self._box_mesh)
             self._box_mesh = None
-        if self._light is not None:
-            try:
-                renderer.scene.lights.remove(self._light)
-            except ValueError:
-                pass
-            self._light = None
         self._shell = None
 
     # ------------------------------------------------------------------ update

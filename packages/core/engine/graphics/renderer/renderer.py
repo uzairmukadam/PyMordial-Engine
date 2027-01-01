@@ -46,7 +46,7 @@ from .volumetric_passes import VolumetricPasses
 from .particle_system import GPUParticleSystem, ParticleEmitter, ParticleOutputMode
 from .presentation import PresentationSettings, PresentationPipeline, PresentationMode
 from .debug_views import DebugView, DebugViewSettings, DebugVisualization
-from .sky import SKY_SHADER, SkySettings
+from .background import BACKGROUND_FALLBACK_SHADER
 from .triangle_viz import TriangleDebugMode, TriangleDebugSettings, TriangleVisualization
 from .debug_overlay import DebugOverlaySettings, DebugOverlay
 from .ui import UISettings, UIRenderer, UIAnchor, UIRect, UIText
@@ -687,11 +687,7 @@ void main() {
     vec2 uv = v_UV;
     float depth = texture(u_GBufferDepth, uv).r;
     if (depth <= 0.0 || depth >= 1.0) {
-        if (u_SkyEnabled == 1) {
-            out_Color = vec4(skyBackground(uv, u_InvProjection, u_InvView), 1.0);
-        } else {
-            out_Color = vec4(0.04, 0.06, 0.10, 1.0);
-        }
+        out_Color = vec4(backgroundEvaluate(uv, u_InvProjection, u_InvView), 1.0);
         return;
     }
     // Reconstruct world position from the G-buffer depth.
@@ -703,11 +699,7 @@ void main() {
 
     vec3 raw_n = texture(u_GBufferNormal, uv).rgb * 2.0 - 1.0;
     if (dot(raw_n, raw_n) < 1e-6) {
-        if (u_SkyEnabled == 1) {
-            out_Color = vec4(skyBackground(uv, u_InvProjection, u_InvView), 1.0);
-        } else {
-            out_Color = vec4(0.04, 0.06, 0.10, 1.0);
-        }
+        out_Color = vec4(backgroundEvaluate(uv, u_InvProjection, u_InvView), 1.0);
         return;
     }
     vec3 n = normalize(raw_n);
@@ -801,9 +793,6 @@ void main() {
     out_Color = vec4(result, 1.0);
 }
 """
-DEFERRED_LIGHT_FRAGMENT = DEFERRED_LIGHT_FRAGMENT.replace(
-    "void main() {", SKY_SHADER + "\nvoid main() {", 1
-)
 
 BATCHED_SURFACE_VERTEX = """#version 450 core
 in vec3 position;
@@ -1328,7 +1317,7 @@ class Renderer:
         self.graphics = graphics
         self.ecs = ecs
         self.settings = settings if settings is not None else RendererSettings()
-        self.sky_settings = SkySettings()
+        self.background_pass = None
         if overlay_provider is None:
             # Core debug menus attach to Graphics when enabled (opt-in), so
             # the built-in renderer picks them up automatically.
@@ -1523,14 +1512,38 @@ class Renderer:
         fs=self.graphics.device.create_shader(ShaderStage.FRAGMENT,fragment,name=f"{name}.frag")
         return self.graphics.device.create_program({ShaderStage.VERTEX:vs,ShaderStage.FRAGMENT:fs},name=name)
 
+    def _background_shader_source(self) -> str:
+        if self.background_pass is not None:
+            try:
+                source = self.background_pass.shader_source()
+                if source:
+                    return str(source)
+            except Exception:
+                pass
+        return BACKGROUND_FALLBACK_SHADER
+
+    def _compile_deferred_light_program(self) -> object:
+        fragment = DEFERRED_LIGHT_FRAGMENT.replace(
+            "void main() {",
+            self._background_shader_source() + "\nvoid main() {",
+            1,
+        )
+        return self._compile(
+            "renderer_deferred_light", DEFERRED_LIGHT_VERTEX, fragment
+        )
+
+    def set_background_pass(self, background_pass) -> None:
+        """Install a module-provided background/sky shader pass."""
+        self.background_pass = background_pass
+        if self._initialized:
+            self._deferred_light_program = self._compile_deferred_light_program()
+
     def initialize(self) -> None:
         if self._initialized:
             return
         self._initialized=True
         self._pbr_program=self._compile("renderer_pbr",PBR_VERTEX,PBR_FRAGMENT)
-        self._deferred_light_program=self._compile(
-            "renderer_deferred_light", DEFERRED_LIGHT_VERTEX, DEFERRED_LIGHT_FRAGMENT
-        )
+        self._deferred_light_program=self._compile_deferred_light_program()
         self._batched_surface_program=self._compile(
             "renderer_batched_surface",
             BATCHED_SURFACE_VERTEX,
@@ -3647,39 +3660,16 @@ void main() {
             return 3
         return 0
 
-    def _apply_sky_uniforms(self, program) -> None:
-        """Upload procedural sky/cloud settings to the deferred lighting pass."""
-        device = self.graphics.device
-        sky = self.sky_settings
-        if sky is None:
-            sky = SkySettings()
-        sun = np.asarray(sky.sun_direction, dtype=np.float32)
-        length = float(np.linalg.norm(sun))
-        if length < 1e-6:
-            sun = np.array([0.0, 1.0, 0.0], dtype=np.float32)
-        else:
-            sun = sun / length
-        device.set_uniform(program, "u_SkyEnabled", 1 if sky.enabled else 0)
-        device.set_uniform(program, "u_SkySunDirection", tuple(float(v) for v in sun))
-        device.set_uniform(program, "u_SkySunColor", tuple(float(v) for v in sky.sun_color))
-        device.set_uniform(program, "u_SkyZenithColor", tuple(float(v) for v in sky.zenith_color))
-        device.set_uniform(program, "u_SkyHorizonColor", tuple(float(v) for v in sky.horizon_color))
-        device.set_uniform(program, "u_SkyGroundColor", tuple(float(v) for v in sky.ground_color))
-        device.set_uniform(program, "u_SkySunDiscIntensity", float(sky.sun_disc_intensity))
-        device.set_uniform(program, "u_SkySunDiscCos", float(sky.sun_disc_cos))
-        device.set_uniform(program, "u_SkyHaloIntensity", float(sky.halo_intensity))
-        device.set_uniform(program, "u_SkyHaloPower", float(sky.halo_power))
-        device.set_uniform(program, "u_SkyCloudColor", tuple(float(v) for v in sky.cloud_color))
-        device.set_uniform(
-            program, "u_SkyCloudShadowColor", tuple(float(v) for v in sky.cloud_shadow_color)
-        )
-        device.set_uniform(program, "u_SkyCloudCoverage", float(sky.cloud_coverage))
-        device.set_uniform(program, "u_SkyCloudScale", float(sky.cloud_scale))
-        device.set_uniform(
-            program,
-            "u_SkyCloudOffset",
-            (float(sky.cloud_offset[0]), float(sky.cloud_offset[1])),
-        )
+    def _apply_background_uniforms(self, program) -> None:
+        """Ask the installed background pass to upload its own uniforms."""
+        if self.background_pass is None:
+            return
+        apply = getattr(self.background_pass, "apply_uniforms", None)
+        if callable(apply):
+            try:
+                apply(self.graphics.device, program)
+            except Exception:
+                pass
 
     def _apply_shadow_uniforms(
         self,
@@ -3942,7 +3932,7 @@ void main() {
         device.set_uniform(prog, "u_CameraPosition", tuple(float(v) for v in camera_position))
         device.set_uniform(prog, "u_ReceiveShadow", 1)
         self._apply_shadow_uniforms(prog, shadow_enabled, camera_forward)
-        self._apply_sky_uniforms(prog)
+        self._apply_background_uniforms(prog)
 
         directional = next((l for l in view.lights if l.kind == "directional"), None)
         if directional is not None:

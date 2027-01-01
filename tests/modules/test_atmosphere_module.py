@@ -7,8 +7,11 @@ from pymordial_atmosphere import AtmosphereModule, AtmosphereSettings
 
 class _FakeRenderer:
     def __init__(self):
-        self.sky_settings = None
+        self.background_pass = None
         self.lights = []
+
+    def set_background_pass(self, background_pass):
+        self.background_pass = background_pass
 
     def register_scene_light(self, light):
         self.lights.append(light)
@@ -48,7 +51,7 @@ def test_bind_renderer_installs_sky_and_directional_sun_light():
     renderer = _FakeRenderer()
     module.bind_renderer(renderer)
     try:
-        assert renderer.sky_settings is module.sky
+        assert renderer.background_pass is module
         assert module.sky.enabled is True
         assert len(renderer.lights) == 1
         light = renderer.lights[0]

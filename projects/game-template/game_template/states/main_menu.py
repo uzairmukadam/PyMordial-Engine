@@ -18,6 +18,8 @@ class MainMenuState(GameState):
     """Main menu shown when the game starts and after leaving gameplay."""
 
     def enter(self, shell: "GameShell") -> None:
+        if getattr(shell, "atmosphere", None) is not None:
+            shell.atmosphere.set_sky_enabled(False)
         gfx = shell.gfx
 
         def _scale_from_gfx() -> float:

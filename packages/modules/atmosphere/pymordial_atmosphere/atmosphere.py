@@ -14,8 +14,12 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+import numpy as np
+
 from engine import Module, build_manifest
-from engine.graphics.renderer import RenderLight, SkySettings
+from engine.graphics.renderer import RenderLight
+
+from pymordial_atmosphere.sky import SKY_SHADER, SkySettings
 
 
 @dataclass(slots=True)
@@ -30,6 +34,8 @@ class AtmosphereSettings:
     sun_light_color: tuple[float, float, float] = (1.0, 0.95, 0.85)
     sun_light_intensity: float = 3.0
     sun_light_cast_shadow: bool = True
+    # Whether the procedural sky/cloud background is rendered.
+    sky_enabled: bool = True
     # Cloud drift.
     animate_clouds: bool = True
     cloud_speed: float = 0.012
@@ -52,7 +58,7 @@ class AtmosphereModule(Module):
             if self.settings.sky is not None
             else SkySettings()
         )
-        self.sky.enabled = True
+        self.sky.enabled = bool(self.settings.sky_enabled)
         self.renderer = None
         self.sun_light: RenderLight | None = None
         self._cloud_offset: list[float] = [
@@ -79,11 +85,50 @@ class AtmosphereModule(Module):
             self.settings.sun_azimuth = float(azimuth)
         self.sync()
 
+    def set_sky_enabled(self, enabled: bool) -> None:
+        self.settings.sky_enabled = bool(enabled)
+        self.sync()
+
     # ------------------------------------------------------------------ renderer
+    def shader_source(self) -> str:
+        """Background pass shader source consumed by the Core renderer."""
+        return SKY_SHADER
+
+    def apply_uniforms(self, device, program) -> None:
+        """Upload module-owned sky uniforms to the deferred background pass."""
+        sky = self.sky
+        sun = np.asarray(sky.sun_direction, dtype=np.float32)
+        length = float(np.linalg.norm(sun))
+        if length < 1e-6:
+            sun = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+        else:
+            sun = sun / length
+        device.set_uniform(program, "u_SkyEnabled", 1 if sky.enabled else 0)
+        device.set_uniform(program, "u_SkySunDirection", tuple(float(v) for v in sun))
+        device.set_uniform(program, "u_SkySunColor", tuple(float(v) for v in sky.sun_color))
+        device.set_uniform(program, "u_SkyZenithColor", tuple(float(v) for v in sky.zenith_color))
+        device.set_uniform(program, "u_SkyHorizonColor", tuple(float(v) for v in sky.horizon_color))
+        device.set_uniform(program, "u_SkyGroundColor", tuple(float(v) for v in sky.ground_color))
+        device.set_uniform(program, "u_SkyNightColor", tuple(float(v) for v in sky.night_color))
+        device.set_uniform(program, "u_SkySunDiscIntensity", float(sky.sun_disc_intensity))
+        device.set_uniform(program, "u_SkySunDiscCos", float(sky.sun_disc_cos))
+        device.set_uniform(program, "u_SkyHaloIntensity", float(sky.halo_intensity))
+        device.set_uniform(program, "u_SkyHaloPower", float(sky.halo_power))
+        device.set_uniform(program, "u_SkyTurbidity", float(sky.turbidity))
+        device.set_uniform(program, "u_SkyRayleigh", float(sky.rayleigh_strength))
+        device.set_uniform(program, "u_SkyMie", float(sky.mie_strength))
+        device.set_uniform(program, "u_SkyMieG", float(sky.mie_directional_g))
+        device.set_uniform(program, "u_SkyAtmosphereDistance", float(sky.atmosphere_distance))
+        device.set_uniform(program, "u_SkyExposure", float(sky.exposure))
+
     def bind_renderer(self, renderer):
-        """Attach to a renderer: install sky settings and the sun light."""
+        """Attach to a renderer: install the background pass and sun light."""
         self.renderer = renderer
-        renderer.sky_settings = self.sky
+        set_background = getattr(renderer, "set_background_pass", None)
+        if callable(set_background):
+            set_background(self)
+        else:
+            renderer.sky_settings = self.sky
         if self.settings.drive_sun_light and self.sun_light is None:
             self.sun_light = RenderLight(kind="directional")
             renderer.register_scene_light(self.sun_light)
@@ -93,7 +138,7 @@ class AtmosphereModule(Module):
     def sync(self) -> None:
         """Push current settings to the sky and the optional sun light."""
         direction = self.sun_direction()
-        self.sky.enabled = True
+        self.sky.enabled = bool(self.settings.sky_enabled)
         self.sky.sun_direction = direction
         self.sky.cloud_offset = (self._cloud_offset[0], self._cloud_offset[1])
         if self.sun_light is not None:

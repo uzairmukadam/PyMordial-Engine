@@ -12,6 +12,15 @@ def test_game_template_runs_headless():
     run(GameConfig(headless=True, frames=3, width=320, height=180))
 
 
+def test_template_atmosphere_is_wired():
+    shell = GameShell(GameConfig(headless=True, width=320, height=180))
+    try:
+        assert shell.atmosphere is not None
+        assert shell.renderer.background_pass is shell.atmosphere
+    finally:
+        shell.app.shutdown()
+
+
 def test_template_custom_font_and_style_load():
     font = display_font()
     style = build_menu_style()
@@ -26,15 +35,20 @@ def test_state_switching_reuses_single_application():
     app.start()
     try:
         assert isinstance(shell.state, MainMenuState)
+        assert shell.atmosphere.sky.enabled is False
         app.step(frame_time=app.time.fixed_dt)
 
         shell.switch_state(GameplayState())
         assert isinstance(shell.state, GameplayState)
+        assert shell.atmosphere.sky.enabled is True
         app.step(frame_time=app.time.fixed_dt)
+        assert shell.atmosphere.sky.enabled is True
 
         shell.switch_state(MainMenuState())
         assert isinstance(shell.state, MainMenuState)
+        assert shell.atmosphere.sky.enabled is False
         app.step(frame_time=app.time.fixed_dt)
+        assert shell.atmosphere.sky.enabled is False
         assert shell.app is app
     finally:
         app.shutdown()

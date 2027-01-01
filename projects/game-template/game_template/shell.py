@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import engine
 from engine.graphics.renderer import Renderer, RendererSettings
+from pymordial_atmosphere import AtmosphereModule, AtmosphereSettings
 from pymordial_menu import MenuModule
 
 from game_template.config import GameConfig
@@ -62,11 +63,34 @@ class GameShell:
         self.menu_style = build_menu_style()
         self.menu_module = MenuModule(self.menu_style)
         self.menu_module.set_cursor_drawer(draw_cursor)
+        self.atmosphere = AtmosphereModule(
+            AtmosphereSettings(
+                sun_elevation=28.0,
+                sun_azimuth=35.0,
+                sun_light_color=(1.0, 0.93, 0.82),
+                sun_light_intensity=3.2,
+                sun_light_cast_shadow=True,
+                animate_clouds=True,
+                cloud_speed=0.02,
+            )
+        )
         self.app.add_module_instance(self.menu_module)
+        self.app.add_module_instance(self.atmosphere)
         self.app.add_module_instance(_StateUpdateModule(self))
 
         self.state: GameState | None = None
         self.app.loop.on_render = self._render
+        self.atmosphere.sky.zenith_color = (0.07, 0.14, 0.34)
+        self.atmosphere.sky.horizon_color = (0.56, 0.72, 0.92)
+        self.atmosphere.sky.ground_color = (0.05, 0.07, 0.1)
+        self.atmosphere.sky.cloud_coverage = 0.42
+        self.atmosphere.sky.cloud_color = (0.95, 0.97, 1.0)
+        self.atmosphere.sky.cloud_shadow_color = (0.38, 0.46, 0.6)
+        self.atmosphere.sky.cloud_scale = 1.6
+        self.atmosphere.sky.sun_color = (1.0, 0.9, 0.72)
+        self.atmosphere.sky.sun_disc_intensity = 4.0
+        self.atmosphere.bind_renderer(self.renderer)
+
         self.switch_state(MainMenuState())
 
     # ------------------------------------------------------------------ states

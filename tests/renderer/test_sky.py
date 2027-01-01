@@ -1,22 +1,30 @@
-"""Headless sky rendering test for the built-in procedural atmosphere pass."""
+"""Headless test for the Core module-provided background pass hook."""
 
 import numpy as np
 
 import engine
-from engine.graphics.renderer import Renderer, RendererSettings, SkySettings
+from engine.graphics.renderer import Renderer, RendererSettings
 
 
-def test_procedural_sky_renders_gradient_and_clouds():
+class _GradientBackgroundPass:
+    def shader_source(self) -> str:
+        return r"""
+vec3 backgroundEvaluate(vec2 uv, mat4 inv_projection, mat4 inv_view) {
+    return vec3(uv.y * 0.2 + 0.05, uv.y * 0.6 + 0.1, 1.0 - uv.y * 0.4);
+}
+"""
+
+    def apply_uniforms(self, device, program) -> None:
+        return None
+
+
+def test_module_background_pass_renders_gradient():
     app = engine.Application(engine.AppConfig(name="sky-test", headless=True))
     try:
         gfx = app.start_graphics(headless=True, width=160, height=90)
         ecs = engine.World()
         renderer = Renderer(gfx, ecs, RendererSettings())
-        renderer.sky_settings = SkySettings(
-            enabled=True,
-            sun_direction=(0.2, 0.6, -0.6),
-            cloud_coverage=0.5,
-        )
+        renderer.set_background_pass(_GradientBackgroundPass())
         renderer.initialize()
         renderer.extract_scene()
         camera = engine.PerspectiveCamera(
@@ -29,7 +37,7 @@ def test_procedural_sky_renders_gradient_and_clouds():
         ).reshape(90, 160, 4)
         rgb = data[:, :, :3]
         unique = np.unique(rgb.reshape(-1, 3), axis=0)
-        assert len(unique) > 500, "sky is not rendering a gradient/clouds"
+        assert len(unique) > 50
         top = rgb[5:10].astype(np.int32).mean(axis=0)
         bottom = rgb[80:85].astype(np.int32).mean(axis=0)
         assert not np.allclose(top, bottom, atol=2.0)

@@ -64,8 +64,9 @@ workspace.
   limits) and converts it to `engine.AppConfig`.
 - `cli.py` — parses command-line arguments and produces a `GameConfig`.
 - `app.py` — thin entry point that starts the `GameShell`.
-- `shell.py` — owns one `Application`, renderer and menu module, and switches
-  between states.
+- `shell.py` — owns one `Application`, renderer, atmosphere and menu module,
+  and switches between states. The atmosphere module provides the procedural
+  sky, drifting clouds and sun lighting.
 - `states/` — `GameState` interface, `MainMenuState`, and placeholder
   `GameplayState` with a pause menu.
 - `__main__.py` — delegates to `cli.main()`.
