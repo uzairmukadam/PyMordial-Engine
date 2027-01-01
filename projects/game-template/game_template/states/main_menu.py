@@ -46,6 +46,14 @@ class MainMenuState(GameState):
             "cloud_pattern": shell.atmosphere.cloud_pattern,
             "cloud_coverage": shell.atmosphere.cloud_coverage_percent,
             "cloud_thickness": shell.atmosphere.cloud_thickness_percent,
+            "cloud_speed": shell.atmosphere.cloud_wind_speed,
+            "cloud_direction": shell.atmosphere.cloud_wind_direction,
+            "time_of_day": (
+                shell.atmosphere.time_of_day_hours
+                if shell.atmosphere.time_of_day_hours is not None
+                else 12.0
+            ),
+            "day_cycle_speed": shell.atmosphere.settings.day_cycle_speed,
         }
 
         def _read_from_gfx() -> None:
@@ -58,6 +66,14 @@ class MainMenuState(GameState):
             pending["cloud_pattern"] = shell.atmosphere.cloud_pattern
             pending["cloud_coverage"] = shell.atmosphere.cloud_coverage_percent
             pending["cloud_thickness"] = shell.atmosphere.cloud_thickness_percent
+            pending["cloud_speed"] = shell.atmosphere.cloud_wind_speed
+            pending["cloud_direction"] = shell.atmosphere.cloud_wind_direction
+            pending["time_of_day"] = (
+                shell.atmosphere.time_of_day_hours
+                if shell.atmosphere.time_of_day_hours is not None
+                else 12.0
+            )
+            pending["day_cycle_speed"] = shell.atmosphere.settings.day_cycle_speed
 
         def _apply_pending() -> None:
             width, height = pending["resolution"]
@@ -75,7 +91,13 @@ class MainMenuState(GameState):
                 pattern=str(pending["cloud_pattern"]),
                 coverage_percent=float(pending["cloud_coverage"]),
                 thickness_percent=float(pending["cloud_thickness"]),
+                wind_speed=float(pending["cloud_speed"]),
+                wind_direction=float(pending["cloud_direction"]),
             )
+            shell.atmosphere.settings.day_cycle_speed = float(
+                pending["day_cycle_speed"]
+            )
+            shell.atmosphere.set_time_of_day(float(pending["time_of_day"]))
 
         def _cancel_and_back() -> None:
             _read_from_gfx()
@@ -148,6 +170,59 @@ class MainMenuState(GameState):
                         "cloud_thickness", float(value)
                     ),
                     formatter=lambda value: f"{int(round(float(value)))}%",
+                ),
+                SliderItem(
+                    "time_of_day",
+                    "Time of Day",
+                    minimum=0.0,
+                    maximum=24.0,
+                    step=0.5,
+                    get=lambda: pending["time_of_day"],
+                    set=lambda value: pending.__setitem__(
+                        "time_of_day", float(value)
+                    ),
+                    formatter=lambda value: (
+                        f"{int(float(value)) % 24:02d}:"
+                        f"{int(round((float(value) % 1.0) * 60)):02d}"
+                    ),
+                ),
+                SliderItem(
+                    "day_cycle_speed",
+                    "Day Cycle Speed",
+                    minimum=0.0,
+                    maximum=1.0,
+                    step=0.05,
+                    get=lambda: pending["day_cycle_speed"],
+                    set=lambda value: pending.__setitem__(
+                        "day_cycle_speed", float(value)
+                    ),
+                    formatter=lambda value: (
+                        "Off" if float(value) <= 0.0 else f"{float(value):.2f} h/s"
+                    ),
+                ),
+                SliderItem(
+                    "cloud_speed",
+                    "Cloud Speed",
+                    minimum=0.0,
+                    maximum=10.0,
+                    step=0.1,
+                    get=lambda: pending["cloud_speed"],
+                    set=lambda value: pending.__setitem__(
+                        "cloud_speed", float(value)
+                    ),
+                    formatter=lambda value: f"{float(value):.1f}",
+                ),
+                SliderItem(
+                    "cloud_direction",
+                    "Cloud Direction",
+                    minimum=0.0,
+                    maximum=355.0,
+                    step=5.0,
+                    get=lambda: pending["cloud_direction"],
+                    set=lambda value: pending.__setitem__(
+                        "cloud_direction", float(value)
+                    ),
+                    formatter=lambda value: f"{int(round(float(value)))}°",
                 ),
             ],
             secondary_items=[

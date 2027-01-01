@@ -2,7 +2,7 @@
 
 import math
 
-from pymordial_atmosphere import AtmosphereModule, AtmosphereSettings
+from pymordial_atmosphere import AtmosphereModule, AtmosphereSettings, SkySettings
 
 
 class _FakeRenderer:
@@ -128,29 +128,28 @@ def test_clouds_animate_over_time():
     assert math.isclose(module.sky.cloud_offset[1], -0.5, abs_tol=1e-6)
 
 
-def test_weather_presets_and_transitions():
-    from types import SimpleNamespace
-
+def test_cloud_wind_controls_live_sources():
     module = AtmosphereModule(AtmosphereSettings())
     renderer = _FakeRenderer()
     module.bind_renderer(renderer)
-    assert "Storm" in module.weather_names()
-    assert "Clear Day" in module.weather_names()
+    module.set_cloud_settings(wind_speed=4.0, wind_direction=90.0)
+    source = module.cloud_sources[0]
+    assert math.isclose(module.cloud_wind_speed, 4.0, abs_tol=1e-6)
+    assert math.isclose(module.cloud_wind_direction, 90.0, abs_tol=1e-6)
+    assert source.wind_speed == 4.0
+    assert math.isclose(source.wind_direction[0], 1.0, abs_tol=1e-6)
+    assert math.isclose(source.wind_direction[2], 0.0, abs_tol=1e-6)
+    assert module.sky.turbidity == SkySettings().turbidity
 
-    module.set_weather("Storm")
-    assert module.weather_name == "Storm"
-    assert module.sky.turbidity == 5.5
-    assert len(module.cloud_sources) == 1
-    assert module.cloud_sources[0].noise_style == 3
-    assert renderer.ambient_color is not None
 
-    module.transition_to_weather("Festival Sunset", duration=1.0)
-    app = SimpleNamespace(paused=False)
-    module.on_update(app, 0.5)
-    assert module.weather_name == "Festival Sunset"
-    module.on_update(app, 0.5)
-    assert len(module.cloud_sources) == 2
-    assert module.sky.turbidity == 3.0
+def test_time_of_day_controls_sun_arc():
+    module = AtmosphereModule(AtmosphereSettings())
+    module.set_time_of_day(12.0)
+    assert math.isclose(module.settings.sun_elevation, 65.0, abs_tol=1e-6)
+    module.set_time_of_day(0.0)
+    assert module.settings.sun_elevation < 0.0
+    module.set_time_of_day(6.0)
+    assert math.isclose(module.settings.sun_elevation, 0.0, abs_tol=1e-6)
 
 
 def test_cloud_settings_api_updates_live_sources():

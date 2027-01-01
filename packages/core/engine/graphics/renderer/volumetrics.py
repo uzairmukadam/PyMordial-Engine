@@ -299,6 +299,7 @@ class CloudSource(VolumeDensitySource):
     vertical_softness: float = 0.3
     noise_style: int = 0
     ambient_multiplier: float = 1.0
+    lighting_scale: float = 1.0
     wind_direction: tuple[float, float, float] = (1.0, 0.0, 0.0)
     wind_speed: float = 2.0
 

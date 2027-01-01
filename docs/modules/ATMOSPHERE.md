@@ -37,7 +37,12 @@ atmosphere.bind_renderer(renderer)
   renderer's `BackgroundPass` and registers a Core directional `RenderLight`
   driven by the sun parameters.
 - `set_sun(elevation=..., azimuth=...)` updates the sun and sun light live.
+- `set_time_of_day(hours)` drives a simple sunrise/sunset sun arc; set
+  `settings.day_cycle_speed` (hours per second) to advance it over time.
 - `set_sky_enabled(...)` toggles the sky background.
+- `set_cloud_settings(pattern=..., coverage_percent=..., thickness_percent=...,
+  wind_speed=..., wind_direction=...)` edits volumetric cloud controls live.
+  `wind_direction` is in degrees (0 = +Z, 90 = +X).
 - In physical lighting mode, sun color/intensity are derived from sun elevation,
   turbidity and Mie strength, and a sky-derived ambient color is sent to the
   renderer (`Renderer.set_ambient_light`).
@@ -55,6 +60,13 @@ atmosphere.bind_renderer(renderer)
 - Palette: `zenith_color`, `horizon_color`, `ground_color`, `night_color`
 - Reserved for future volumetric clouds: `cloud_coverage`, `cloud_color`,
   `cloud_shadow_color`, `cloud_scale`, `cloud_offset`
+
+## Weather presets
+
+The module intentionally ships no named weather presets. Games compose their
+own weather from the cloud and sky parameters above (for example by keeping a
+table of `(pattern, coverage_percent, thickness_percent, wind_speed,
+wind_direction)` values and interpolating them in game code).
 
 Nothing else is required: the module hook renders behind world geometry and is
 available to the renderer's reflection/refraction paths.
