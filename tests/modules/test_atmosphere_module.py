@@ -61,6 +61,8 @@ def test_bind_renderer_installs_sky_and_directional_sun_light():
         assert len(renderer.lights) == 1
         light = renderer.lights[0]
         assert light.kind == "directional"
+        # Sun and moon share Core's single directional light.
+        assert light.cast_shadow is True
         direction = module.sun_direction()
         assert light.direction == (-direction[0], -direction[1], -direction[2])
         assert light.intensity == 2.5
@@ -113,7 +115,12 @@ def test_physical_lighting_derives_sun_and_ambient_from_sky():
     )
     _, night_intensity = night.sun_lighting()
     assert night_intensity == 0.0
-    assert all(c == 0.0 for c in night.ambient_color())
+    night_ambient = night.ambient_color()
+    # Night keeps a dim blue ambient fill instead of going fully black.
+    assert all(0.0 < c < 0.3 for c in night_ambient)
+    assert night_ambient[2] > night_ambient[0]
+    assert all(c > 0.0 for c in night_ambient)
+    assert sum(night_ambient) < sum(high.ambient_color())
 
 
 def test_clouds_animate_over_time():
@@ -126,6 +133,70 @@ def test_clouds_animate_over_time():
     module.on_update(None, 1.0)
     assert math.isclose(module.sky.cloud_offset[0], 1.0, abs_tol=1e-6)
     assert math.isclose(module.sky.cloud_offset[1], -0.5, abs_tol=1e-6)
+
+
+def test_night_settings_control_moon_and_stars():
+    module = AtmosphereModule(AtmosphereSettings())
+    module.set_night_settings(
+        moon_phase=0.25, moon_intensity=1.8, star_density=0.05
+    )
+    assert module.sky.moon_phase == 0.25
+    assert module.sky.moon_intensity == 1.8
+    assert module.sky.star_density == 0.05
+
+    module.set_night_settings(moon_phase=2.0, moon_intensity=-1.0, star_density=-1.0)
+    assert module.sky.moon_phase == 1.0
+    assert module.sky.moon_intensity == 0.0
+    assert module.sky.star_density == 0.0
+
+    # Moon rises where the sun sets.
+    module.set_time_of_day(18.0)
+    sun = module.sun_direction()
+    moon = module.sky.moon_direction
+    assert math.isclose(moon[0], sun[0], abs_tol=1e-6)
+    assert math.isclose(moon[1], 0.0, abs_tol=1e-6)
+    assert math.isclose(moon[2], sun[2], abs_tol=1e-6)
+    # Midnight puts the moon high overhead.
+    module.set_time_of_day(0.0)
+    assert module.sky.moon_direction[1] > 0.5
+
+
+def test_moon_casts_ambient_and_shadow_lighting():
+    module = AtmosphereModule(AtmosphereSettings())
+    renderer = _FakeRenderer()
+    module.bind_renderer(renderer)
+    light = renderer.lights[0]
+
+    module.set_time_of_day(12.0)
+    _, noon_moon_intensity = module.moon_lighting()
+    assert noon_moon_intensity == 0.0
+    assert light.intensity > 0.0  # Sun owns the light during the day.
+    day_ambient = module.ambient_color()
+
+    module.set_night_settings(moon_phase=1.0, moon_intensity=1.0)
+    module.set_time_of_day(0.0)
+    night_ambient = module.ambient_color()
+    assert light.intensity > 0.0
+    assert light.cast_shadow is True
+    # Light now comes from the moon, so it points opposite the moon sky dir.
+    moon = module.sky.moon_direction
+    assert math.isclose(light.direction[0], -moon[0], abs_tol=1e-6)
+    assert math.isclose(light.direction[1], -moon[1], abs_tol=1e-6)
+    assert sum(night_ambient) > 0.0
+
+    _, full_intensity = module.moon_lighting()
+    module.set_night_settings(moon_phase=0.0)
+    _, new_intensity = module.moon_lighting()
+    assert new_intensity == 0.0
+    assert full_intensity > 0.0
+    assert day_ambient is not None
+
+    module.set_night_settings(moon_phase=1.0)
+    module.sync()
+    assert light.intensity > 0.0
+    module.settings.drive_moon_light = False
+    module.sync()
+    assert light.intensity == 0.0
 
 
 def test_cloud_wind_controls_live_sources():

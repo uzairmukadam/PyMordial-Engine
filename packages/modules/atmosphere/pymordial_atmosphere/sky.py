@@ -21,7 +21,22 @@ class SkySettings:
     zenith_color: tuple[float, float, float] = (0.08, 0.20, 0.48)
     horizon_color: tuple[float, float, float] = (0.48, 0.64, 0.86)
     ground_color: tuple[float, float, float] = (0.04, 0.05, 0.07)
-    night_color: tuple[float, float, float] = (0.004, 0.006, 0.016)
+    night_zenith_color: tuple[float, float, float] = (0.020, 0.032, 0.070)
+    night_horizon_color: tuple[float, float, float] = (0.055, 0.078, 0.150)
+    star_intensity: float = 0.85
+    # Fraction of sky cells that contain a star (0..1).
+    star_density: float = 0.014
+
+    # Moon: direction points from the scene toward the moon.
+    moon_direction: tuple[float, float, float] = (-0.35, 0.42, 0.55)
+    moon_color: tuple[float, float, float] = (0.82, 0.88, 1.0)
+    moon_intensity: float = 1.0
+    moon_disc_intensity: float = 1.4
+    moon_disc_cos: float = 0.9992
+    moon_halo_intensity: float = 0.25
+    moon_halo_power: float = 120.0
+    # Illuminated fraction: 0 = new moon, 0.5 = quarter, 1 = full moon.
+    moon_phase: float = 0.65
 
     # Physical scattering controls.
     turbidity: float = 2.0
@@ -46,7 +61,18 @@ uniform vec3 u_SkySunColor;
 uniform vec3 u_SkyZenithColor;
 uniform vec3 u_SkyHorizonColor;
 uniform vec3 u_SkyGroundColor;
-uniform vec3 u_SkyNightColor;
+uniform vec3 u_SkyNightZenithColor;
+uniform vec3 u_SkyNightHorizonColor;
+uniform float u_SkyStarIntensity;
+uniform float u_SkyStarDensity;
+uniform vec3 u_SkyMoonDirection;
+uniform vec3 u_SkyMoonColor;
+uniform float u_SkyMoonIntensity;
+uniform float u_SkyMoonDiscIntensity;
+uniform float u_SkyMoonDiscCos;
+uniform float u_SkyMoonHaloIntensity;
+uniform float u_SkyMoonHaloPower;
+uniform float u_SkyMoonPhase;
 uniform float u_SkySunDiscIntensity;
 uniform float u_SkySunDiscCos;
 uniform float u_SkyHaloIntensity;
@@ -87,12 +113,49 @@ vec3 skyEvaluate(vec3 dir) {
     color += u_SkySunColor * pow(sun_dot, max(u_SkyHaloPower, 1.0)) * u_SkyHaloIntensity;
     float disc = smoothstep(u_SkySunDiscCos, u_SkySunDiscCos + 0.0008, sun_dot);
     color += u_SkySunColor * disc * u_SkySunDiscIntensity;
+
+    float night = smoothstep(0.08, -0.18, sun_dir.y);
+
+    // Moon: phase-shaded disc plus soft halo, only visible at night.
+    vec3 moon_dir = normalize(u_SkyMoonDirection);
+    float moon_dot = max(dot(dir, moon_dir), 0.0);
+    float moon_disc = smoothstep(u_SkyMoonDiscCos, u_SkyMoonDiscCos + 0.0006, moon_dot);
+    vec3 moon = u_SkyMoonColor * pow(moon_dot, max(u_SkyMoonHaloPower, 1.0))
+        * u_SkyMoonHaloIntensity;
+    if (moon_disc > 0.0) {
+        vec3 moon_right = normalize(cross(moon_dir, vec3(0.0, 1.0, 0.0)));
+        vec3 moon_up = cross(moon_right, moon_dir);
+        float sin_radius = sqrt(max(1.0 - u_SkyMoonDiscCos * u_SkyMoonDiscCos, 1e-6));
+        vec2 mp = vec2(dot(dir, moon_right), dot(dir, moon_up)) / sin_radius;
+        float lit = clamp(u_SkyMoonPhase, 0.0, 1.0);
+        float terminator = (1.0 - 2.0 * lit) * sqrt(max(1.0 - mp.y * mp.y, 0.0));
+        float shaded = smoothstep(terminator - 0.08, terminator + 0.08, mp.x);
+        float surface = 0.05 + 0.95 * shaded;
+        moon += u_SkyMoonColor * moon_disc * surface * u_SkyMoonDiscIntensity;
+    }
+    moon *= u_SkyMoonIntensity * night * smoothstep(0.0, 0.02, dir.y);
+
     if (dir.y < 0.0) {
         float ground_t = clamp(-dir.y * 3.0, 0.0, 1.0);
         color = mix(color, u_SkyGroundColor, ground_t);
     }
-    float night = smoothstep(0.08, -0.18, sun_dir.y);
-    color = mix(color, u_SkyNightColor, night);
+    vec3 night_sky = mix(u_SkyNightHorizonColor, u_SkyNightZenithColor, t);
+    if (dir.y > 0.0) {
+        vec3 star_p = dir * 220.0;
+        vec3 star_cell = floor(star_p);
+        vec3 star_local = fract(star_p) - 0.5;
+        float star_rnd = fract(
+            sin(dot(star_cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453
+        );
+        float star_radius = mix(0.16, 0.32, star_rnd);
+        float star = smoothstep(star_radius, 0.0, length(star_local))
+            * step(1.0 - u_SkyStarDensity, star_rnd);
+        night_sky += vec3(0.85, 0.9, 1.0) * star * u_SkyStarIntensity
+            * smoothstep(0.0, 0.12, dir.y);
+    }
+    color = mix(color, night_sky, night);
+    // Added after the night blend so the moon is not overwritten by it.
+    color += moon;
     return color;
 }
 

@@ -17,6 +17,11 @@ def test_template_atmosphere_is_wired():
     try:
         assert shell.atmosphere is not None
         assert shell.renderer.background_pass is shell.atmosphere
+        # Fixed clear early-afternoon sky with moderate cumulus cover.
+        assert shell.atmosphere.time_of_day_hours == 14.0
+        assert shell.atmosphere.settings.day_cycle_speed == 0.0
+        assert shell.atmosphere.cloud_pattern == "cumulus"
+        assert 40.0 <= shell.atmosphere.cloud_coverage_percent <= 60.0
     finally:
         shell.app.shutdown()
 

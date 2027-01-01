@@ -25,8 +25,12 @@ class AtmosphereSettings:
     sun_light_color: tuple[float, float, float] = (1.0, 0.95, 0.85)
     sun_light_intensity: float = 3.0
     sun_light_cast_shadow: bool = True
+    drive_moon_light: bool = True
+    moon_light_intensity: float = 0.8
+    moon_light_cast_shadow: bool = True
     physical_lighting: bool = True
     ambient_intensity: float = 0.34
+    night_ambient_boost: float = 1.8
     sky_enabled: bool = True
     day_cycle_speed: float = 0.0  # hours per second; 0 disables
     animate_clouds: bool = True
@@ -38,8 +42,6 @@ class AtmosphereSettings:
     cloud_thickness_percent: float = 50.0
     cloud_altitude_min: float = 15.0
     cloud_altitude_max: float = 45.0
-    cloud_coverage: float = 0.58
-    cloud_density_threshold: float = 0.5
     cloud_density: float = 0.055
     cloud_noise_scale: float = 0.02
     cloud_contrast: float = 3.0
@@ -49,7 +51,6 @@ class AtmosphereSettings:
     cloud_erosion_strength: float = 0.06
     cloud_vertical_bias: float = 0.0
     cloud_vertical_softness: float = 0.3
-    cloud_noise_style: int = 0
     cloud_ambient_multiplier: float = 1.0
     cloud_lighting_scale: float = 1.0
     cloud_wind_direction_3d: tuple[float, float, float] = (1.0, 0.0, 0.35)
@@ -77,6 +78,8 @@ class AtmosphereModule(Module):
         )
         self.sky.enabled = bool(self.settings.sky_enabled)
         self.renderer = None
+        # Core integrates a single shadow-casting directional light, so the
+        # sun and moon share one RenderLight that represents the active body.
         self.sun_light: RenderLight | None = None
         self.cloud_sources: list[CloudSource] = []
         self._cloud_layers: list[dict[str, Any]] = [self._legacy_cloud_layer()]
@@ -87,15 +90,26 @@ class AtmosphereModule(Module):
         self.time_of_day_hours: float | None = None
 
     # ------------------------------------------------------------------ sun
-    def sun_direction(self) -> tuple[float, float, float]:
-        elevation = math.radians(float(self.settings.sun_elevation))
-        azimuth = math.radians(float(self.settings.sun_azimuth))
+    @staticmethod
+    def _direction_from(
+        elevation_degrees: float, azimuth_degrees: float
+    ) -> tuple[float, float, float]:
+        elevation = math.radians(float(elevation_degrees))
+        azimuth = math.radians(float(azimuth_degrees))
         cos_elev = math.cos(elevation)
         return (
             cos_elev * math.sin(azimuth),
             math.sin(elevation),
             -cos_elev * math.cos(azimuth),
         )
+
+    def sun_direction(self) -> tuple[float, float, float]:
+        return self._direction_from(
+            self.settings.sun_elevation, self.settings.sun_azimuth
+        )
+
+    def moon_direction(self) -> tuple[float, float, float]:
+        return tuple(float(v) for v in self.sky.moon_direction)
 
     def set_sun(self, elevation: float | None = None, azimuth: float | None = None) -> None:
         if elevation is not None:
@@ -115,6 +129,33 @@ class AtmosphereModule(Module):
         daylight = math.sin((hours - 6.0) / 12.0 * math.pi)
         self.settings.sun_elevation = 65.0 * daylight
         self.settings.sun_azimuth = 90.0 + (hours - 12.0) * 15.0
+        # The moon rises where the sun sets and arcs across the night sky.
+        moon_elevation = 65.0 * math.sin((hours - 18.0) / 12.0 * math.pi)
+        moon_azimuth = 90.0 + (hours - 12.0) * 15.0
+        self.sky.moon_direction = self._direction_from(
+            moon_elevation, moon_azimuth
+        )
+        self.sync()
+
+    def set_night_settings(
+        self,
+        *,
+        moon_phase: float | None = None,
+        moon_intensity: float | None = None,
+        star_density: float | None = None,
+    ) -> None:
+        """Edit night-sky look at runtime.
+
+        ``moon_phase`` is the illuminated fraction (0 = new, 1 = full),
+        ``moon_intensity`` scales the moon disc and halo, and ``star_density``
+        is the fraction of sky cells containing a star (0..1).
+        """
+        if moon_phase is not None:
+            self.sky.moon_phase = float(max(0.0, min(1.0, moon_phase)))
+        if moon_intensity is not None:
+            self.sky.moon_intensity = float(max(0.0, moon_intensity))
+        if star_density is not None:
+            self.sky.star_density = float(max(0.0, min(1.0, star_density)))
         self.sync()
 
     # ------------------------------------------------------------------ lighting
@@ -149,15 +190,93 @@ class AtmosphereModule(Module):
             intensity,
         )
 
+    def _moon_visibility(self) -> float:
+        """Moon light strength from elevation, night time and moon phase."""
+        moon = np.asarray(self.moon_direction(), dtype=np.float64)
+        elevation = max(float(moon[1]), 0.0)
+        elevation_factor = max(0.0, min(1.0, elevation * 2.3))
+        sun_elevation = math.sin(math.radians(float(self.settings.sun_elevation)))
+        night_factor = max(0.0, min(1.0, (-sun_elevation + 0.05) * 3.0))
+        phase = max(0.0, min(1.0, float(self.sky.moon_phase)))
+        return (
+            elevation_factor
+            * night_factor
+            * phase
+            * max(0.0, float(self.sky.moon_intensity))
+        )
+
+    def moon_lighting(self) -> tuple[tuple[float, float, float], float]:
+        visibility = self._moon_visibility()
+        color = tuple(float(v) for v in self.sky.moon_color)
+        return color, float(self.settings.moon_light_intensity) * visibility
+
+    @staticmethod
+    def _unit(vector) -> np.ndarray:
+        array = np.asarray(vector, dtype=np.float64)
+        length = float(np.linalg.norm(array))
+        if length < 1e-6:
+            return np.array([0.0, 1.0, 0.0], dtype=np.float64)
+        return array / length
+
+    def celestial_lighting(
+        self,
+    ) -> tuple[tuple[float, float, float], tuple[float, float, float], float, bool]:
+        """Pick/blend the sun and moon into Core's single directional light.
+
+        Returns ``(direction_to_body, color, intensity, cast_shadow)`` where
+        the direction points from the scene toward the emitting body.
+        """
+        sun_dir = self._unit(self.sun_direction())
+        sun_color, sun_intensity = self.sun_lighting()
+        if not self.settings.drive_sun_light:
+            sun_intensity = 0.0
+        moon_dir = self._unit(self.moon_direction())
+        moon_color, moon_intensity = self.moon_lighting()
+        if not self.settings.drive_moon_light:
+            moon_intensity = 0.0
+        total = float(sun_intensity) + float(moon_intensity)
+        if total <= 1e-6:
+            return (
+                tuple(float(v) for v in sun_dir),
+                tuple(float(v) for v in sun_color),
+                0.0,
+                bool(self.settings.sun_light_cast_shadow),
+            )
+        sun_weight = float(sun_intensity) / total
+        direction = self._unit(sun_dir * sun_weight + moon_dir * (1.0 - sun_weight))
+        color = tuple(
+            float(sun_color[i] * sun_weight + moon_color[i] * (1.0 - sun_weight))
+            for i in range(3)
+        )
+        cast_shadow = (
+            bool(self.settings.moon_light_cast_shadow)
+            if sun_weight < 0.5
+            else bool(self.settings.sun_light_cast_shadow)
+        )
+        return tuple(float(v) for v in direction), color, total, cast_shadow
+
     def ambient_color(self) -> tuple[float, float, float]:
         direction = np.asarray(self.sun_direction(), dtype=np.float64)
-        elevation = max(float(direction[1]), 0.0)
-        day_factor = max(0.0, min(1.0, elevation * 2.2))
+        elevation = float(direction[1])
+        day_factor = max(0.0, min(1.0, max(elevation, 0.0) * 2.2))
+        night_factor = max(0.0, min(1.0, (-elevation + 0.05) * 3.0))
         zenith = np.asarray(self.sky.zenith_color, dtype=np.float64)
         horizon = np.asarray(self.sky.horizon_color, dtype=np.float64)
-        base = zenith * 0.45 + horizon * 0.55
+        night_zenith = np.asarray(self.sky.night_zenith_color, dtype=np.float64)
+        night_horizon = np.asarray(self.sky.night_horizon_color, dtype=np.float64)
+        day_base = zenith * 0.45 + horizon * 0.55
+        night_base = night_zenith * 0.45 + night_horizon * 0.55
+        intensity = float(self.settings.ambient_intensity)
+        moon_base = (
+            np.asarray(self.sky.moon_color, dtype=np.float64)
+            * self._moon_visibility()
+        )
         color = np.clip(
-            base * day_factor * float(self.settings.ambient_intensity), 0.0, 1.0
+            day_base * day_factor * intensity
+            + night_base * night_factor * intensity * float(self.settings.night_ambient_boost)
+            + moon_base * float(self.settings.moon_light_intensity) * 0.25,
+            0.0,
+            1.0,
         )
         return (float(color[0]), float(color[1]), float(color[2]))
 
@@ -179,7 +298,28 @@ class AtmosphereModule(Module):
         device.set_uniform(program, "u_SkyZenithColor", tuple(float(v) for v in sky.zenith_color))
         device.set_uniform(program, "u_SkyHorizonColor", tuple(float(v) for v in sky.horizon_color))
         device.set_uniform(program, "u_SkyGroundColor", tuple(float(v) for v in sky.ground_color))
-        device.set_uniform(program, "u_SkyNightColor", tuple(float(v) for v in sky.night_color))
+        device.set_uniform(
+            program, "u_SkyNightZenithColor", tuple(float(v) for v in sky.night_zenith_color)
+        )
+        device.set_uniform(
+            program, "u_SkyNightHorizonColor", tuple(float(v) for v in sky.night_horizon_color)
+        )
+        device.set_uniform(program, "u_SkyStarIntensity", float(sky.star_intensity))
+        device.set_uniform(program, "u_SkyStarDensity", float(sky.star_density))
+        moon = np.asarray(sky.moon_direction, dtype=np.float32)
+        moon_length = float(np.linalg.norm(moon))
+        if moon_length < 1e-6:
+            moon = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+        else:
+            moon = moon / moon_length
+        device.set_uniform(program, "u_SkyMoonDirection", tuple(float(v) for v in moon))
+        device.set_uniform(program, "u_SkyMoonColor", tuple(float(v) for v in sky.moon_color))
+        device.set_uniform(program, "u_SkyMoonIntensity", float(sky.moon_intensity))
+        device.set_uniform(program, "u_SkyMoonDiscIntensity", float(sky.moon_disc_intensity))
+        device.set_uniform(program, "u_SkyMoonDiscCos", float(sky.moon_disc_cos))
+        device.set_uniform(program, "u_SkyMoonHaloIntensity", float(sky.moon_halo_intensity))
+        device.set_uniform(program, "u_SkyMoonHaloPower", float(sky.moon_halo_power))
+        device.set_uniform(program, "u_SkyMoonPhase", float(sky.moon_phase))
         device.set_uniform(program, "u_SkySunDiscIntensity", float(sky.sun_disc_intensity))
         device.set_uniform(program, "u_SkySunDiscCos", float(sky.sun_disc_cos))
         device.set_uniform(program, "u_SkyHaloIntensity", float(sky.halo_intensity))
@@ -202,8 +342,6 @@ class AtmosphereModule(Module):
             "thickness_percent": float(s.cloud_thickness_percent),
             "altitude_min": float(s.cloud_altitude_min),
             "altitude_max": float(s.cloud_altitude_max),
-            "coverage": float(s.cloud_coverage),
-            "density_threshold": float(s.cloud_density_threshold),
             "density": float(s.cloud_density),
             "noise_scale": float(s.cloud_noise_scale),
             "contrast": float(s.cloud_contrast),
@@ -213,7 +351,6 @@ class AtmosphereModule(Module):
             "erosion_strength": float(s.cloud_erosion_strength),
             "vertical_bias": float(s.cloud_vertical_bias),
             "vertical_softness": float(s.cloud_vertical_softness),
-            "noise_style": int(s.cloud_noise_style),
             "ambient_multiplier": float(s.cloud_ambient_multiplier),
             "lighting_scale": float(s.cloud_lighting_scale),
             "wind_direction": tuple(float(v) for v in s.cloud_wind_direction_3d),
@@ -238,8 +375,6 @@ class AtmosphereModule(Module):
             density=float(layer.get("density", 0.055)),
             altitude_min=float(layer.get("altitude_min", 15.0)),
             altitude_max=float(layer.get("altitude_max", 45.0)),
-            coverage=float(layer.get("coverage", 0.58)),
-            density_threshold=float(layer.get("density_threshold", 0.5)),
             coverage_percent=float(layer.get("coverage_percent", 35.0)),
             thickness_percent=float(layer.get("thickness_percent", 50.0)),
             noise_scale=float(layer.get("noise_scale", 0.02)),
@@ -270,8 +405,6 @@ class AtmosphereModule(Module):
         source.altitude_min = float(layer.get("altitude_min", 15.0))
         source.altitude_max = float(layer.get("altitude_max", 45.0))
         source.bounds = (-1e4, source.altitude_min, -1e4, 1e4, source.altitude_max, 1e4)
-        source.coverage = float(layer.get("coverage", 0.58))
-        source.density_threshold = float(layer.get("density_threshold", 0.5))
         source.coverage_percent = float(layer.get("coverage_percent", 35.0))
         source.thickness_percent = float(layer.get("thickness_percent", 50.0))
         source.noise_scale = float(layer.get("noise_scale", 0.02))
@@ -343,7 +476,9 @@ class AtmosphereModule(Module):
             set_background(self)
         else:
             renderer.sky_settings = self.sky
-        if self.settings.drive_sun_light and self.sun_light is None:
+        if (
+            self.settings.drive_sun_light or self.settings.drive_moon_light
+        ) and self.sun_light is None:
             self.sun_light = RenderLight(kind="directional")
             renderer.register_scene_light(self.sun_light)
         self._apply_cloud_layers(self._cloud_layers)
@@ -426,7 +561,6 @@ class AtmosphereModule(Module):
         for layer in self._cloud_layers:
             if pattern is not None:
                 layer["pattern"] = str(pattern)
-                layer["noise_style"] = self._cloud_noise_style(layer)
             if coverage_percent is not None:
                 layer["coverage_percent"] = float(
                     max(0.0, min(100.0, coverage_percent))
@@ -449,18 +583,18 @@ class AtmosphereModule(Module):
         self.sky.enabled = bool(self.settings.sky_enabled)
         self.sky.sun_direction = direction
         self.sky.cloud_offset = (self._cloud_offset[0], self._cloud_offset[1])
-        sun_color, sun_intensity = self.sun_lighting()
         if self.sun_light is not None:
+            light_direction, light_color, light_intensity, cast_shadow = (
+                self.celestial_lighting()
+            )
             self.sun_light.direction = (
-                -direction[0],
-                -direction[1],
-                -direction[2],
+                -light_direction[0],
+                -light_direction[1],
+                -light_direction[2],
             )
-            self.sun_light.color = sun_color
-            self.sun_light.intensity = (
-                sun_intensity if self.settings.drive_sun_light else 0.0
-            )
-            self.sun_light.cast_shadow = bool(self.settings.sun_light_cast_shadow)
+            self.sun_light.color = light_color
+            self.sun_light.intensity = light_intensity
+            self.sun_light.cast_shadow = cast_shadow
         if self.renderer is not None:
             set_ambient = getattr(self.renderer, "set_ambient_light", None)
             if callable(set_ambient):

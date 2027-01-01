@@ -45,7 +45,18 @@ atmosphere.bind_renderer(renderer)
   `wind_direction` is in degrees (0 = +Z, 90 = +X).
 - In physical lighting mode, sun color/intensity are derived from sun elevation,
   turbidity and Mie strength, and a sky-derived ambient color is sent to the
-  renderer (`Renderer.set_ambient_light`).
+  renderer (`Renderer.set_ambient_light`). At night the ambient fades to a dim
+  blue fill controlled by `AtmosphereSettings.night_ambient_boost`.
+- The night sky uses a `night_horizon_color` → `night_zenith_color` gradient
+  with procedural stars and a phase-shaded moon, so it stays readable instead
+  of going black. `set_night_settings(moon_phase=..., moon_intensity=...,
+  star_density=...)` edits these live; `set_time_of_day(hours)` also arcs the
+  moon so it rises where the sun sets.
+- Sun and moon share Core's single shadow-casting directional `RenderLight`
+  (`celestial_lighting()` blends them by intensity; `drive_sun_light`,
+  `drive_moon_light`, `moon_light_intensity`, `moon_light_cast_shadow`), so
+  the moon casts the same cascaded shadows as the sun at night. The moon also
+  adds a phase- and elevation-scaled ambient contribution (`moon_lighting()`).
 - The module supplies the `backgroundEvaluate(...)` shader and uploads its own
   uniforms into the Core deferred background pass.
 - Rendering is performed inside the Core deferred pass for pixels without
@@ -57,7 +68,12 @@ atmosphere.bind_renderer(renderer)
   `mie_directional_g`, `atmosphere_distance`, `exposure`
 - Sun: `sun_direction`, `sun_color`, `sun_disc_intensity`, `sun_disc_cos`,
   `halo_intensity`, `halo_power`
-- Palette: `zenith_color`, `horizon_color`, `ground_color`, `night_color`
+- Palette: `zenith_color`, `horizon_color`, `ground_color`,
+  `night_zenith_color`, `night_horizon_color`, `star_intensity`,
+  `star_density`
+- Moon: `moon_direction`, `moon_color`, `moon_intensity`,
+  `moon_disc_intensity`, `moon_disc_cos`, `moon_halo_intensity`,
+  `moon_halo_power`, `moon_phase` (illuminated fraction, 0 = new, 1 = full)
 - Reserved for future volumetric clouds: `cloud_coverage`, `cloud_color`,
   `cloud_shadow_color`, `cloud_scale`, `cloud_offset`
 

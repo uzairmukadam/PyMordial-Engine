@@ -94,11 +94,14 @@ Fly camera controls:
 - **ESC** — pause menu
 
 The **Options** screen is owned by the template itself and uses the module's
-generic `ChoiceItem` and `SliderItem` controls to edit resolution, scaling,
-window type, cloud pattern, cloud coverage, cloud thickness, cloud speed,
-cloud direction, time of day and day cycle speed without changing the menu
-module. Changes are staged locally; **Apply** commits them and **Back**
-discards them.
+generic `ChoiceItem` and `SliderItem` controls to edit resolution, scaling and
+window type without changing the menu module. Changes are staged locally;
+**Apply** commits them and **Back** discards them.
+
+The template's atmosphere is intentionally fixed: a clear sky with 50% cumulus
+cloud cover at 14:00 and no day/night cycle. The Atmosphere module still exposes
+all sky, cloud, weather and night parameters through its API for games that want
+dynamic weather.
 
 ## Debug menus
 

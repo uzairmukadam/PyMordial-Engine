@@ -63,21 +63,20 @@ class GameShell:
         self.menu_style = build_menu_style()
         self.menu_module = MenuModule(self.menu_style)
         self.menu_module.set_cursor_drawer(draw_cursor)
+        # Fixed, pleasant early-afternoon sky: no day/night cycle.
         self.atmosphere = AtmosphereModule(
             AtmosphereSettings(
-                sun_elevation=28.0,
-                sun_azimuth=35.0,
                 sun_light_color=(1.0, 0.93, 0.82),
                 sun_light_intensity=3.2,
                 sun_light_cast_shadow=True,
                 animate_clouds=True,
-                cloud_speed=0.02,
-                cloud_altitude_min=15.0,
-                cloud_altitude_max=45.0,
-                cloud_coverage=0.58,
+                cloud_pattern="cumulus",
+                cloud_coverage_percent=50.0,
+                cloud_thickness_percent=50.0,
                 cloud_density=0.055,
                 cloud_noise_scale=0.02,
                 cloud_wind_speed=1.5,
+                day_cycle_speed=0.0,
             )
         )
         self.app.add_module_instance(self.menu_module)
@@ -89,13 +88,10 @@ class GameShell:
         self.atmosphere.sky.zenith_color = (0.07, 0.14, 0.34)
         self.atmosphere.sky.horizon_color = (0.56, 0.72, 0.92)
         self.atmosphere.sky.ground_color = (0.05, 0.07, 0.1)
-        self.atmosphere.sky.cloud_coverage = 0.42
-        self.atmosphere.sky.cloud_color = (0.95, 0.97, 1.0)
-        self.atmosphere.sky.cloud_shadow_color = (0.38, 0.46, 0.6)
-        self.atmosphere.sky.cloud_scale = 1.6
         self.atmosphere.sky.sun_color = (1.0, 0.9, 0.72)
         self.atmosphere.sky.sun_disc_intensity = 4.0
         self.atmosphere.bind_renderer(self.renderer)
+        self.atmosphere.set_time_of_day(14.0)
 
         self.switch_state(MainMenuState())
 
