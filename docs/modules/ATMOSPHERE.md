@@ -77,14 +77,34 @@ atmosphere.bind_renderer(renderer)
 - Reserved for future volumetric clouds: `cloud_coverage`, `cloud_color`,
   `cloud_shadow_color`, `cloud_scale`, `cloud_offset`
 
+## Volumetric fog
+
+`AtmosphereSettings.fog` / `atmosphere.fog` holds `FogSettings`:
+
+- `enabled`, `density`, `base_height`, `falloff`, `start_distance`,
+  `max_distance`, `shadow_strength`
+- `scattering_color`, `anisotropy`, `sun_scatter`, `ambient_multiplier`
+- `noise_strength`, `noise_scale`, `wind_speed`, `wind_direction_degrees`
+- `quality` (`low`/`medium`/`high`/`ultra` raymarch steps)
+
+The module registers a Core `FogSource` with the renderer. Core runs a
+depth-aware raymarched height-fog pass over the opaque HDR frame before cloud
+layers, lit by the active directional light and ambient color. The marcher
+samples the directional shadow cascades, so geometry blocking the sun produces
+volumetric light shafts; `shadow_strength` scales that shafting. Use
+`atmosphere.set_fog(density=..., falloff=..., ...)` to edit it live. Fog is
+disabled while the sky is hidden (menus).
+
 ## Debug options
 
 `AtmosphereModule.register_debug_options(options)` exposes the module's
 parameters to the Core F3 menu with ranges and formatters: cloud pattern,
 coverage, thickness, speed and direction; time of day and day cycle; moon
 phase, brightness, moonlight and star density; sun elevation/azimuth, ambient
-intensity and sky exposure, plus sky/cloud toggles. Getters read live module
-state, so the rows stay accurate when a game changes values elsewhere.
+intensity and sky exposure, plus sky/cloud toggles and a `VOLUMETRIC FOG`
+section (toggle, density, base height, falloff, max distance, sun scatter,
+ambient, anisotropy, noise, wind). Getters read live module state, so the rows
+stay accurate when a game changes values elsewhere.
 
 ## Weather presets
 

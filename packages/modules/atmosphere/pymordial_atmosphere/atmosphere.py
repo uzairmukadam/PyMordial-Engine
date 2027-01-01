@@ -10,8 +10,9 @@ import numpy as np
 
 from engine import Module, build_manifest
 from engine.graphics.renderer import RenderLight
-from engine.graphics.renderer.volumetrics import CloudSource, VolumeMaterial
+from engine.graphics.renderer.volumetrics import CloudSource, FogSource, VolumeMaterial
 
+from pymordial_atmosphere.fog import FogSettings
 from pymordial_atmosphere.sky import SKY_SHADER, SkySettings
 
 
@@ -60,6 +61,7 @@ class AtmosphereSettings:
     cloud_anisotropy: float = 0.35
     cloud_quality: str = "high"
     sky: SkySettings | None = None
+    fog: FogSettings | None = None
 
 
 class AtmosphereModule(Module):
@@ -77,7 +79,13 @@ class AtmosphereModule(Module):
             else SkySettings()
         )
         self.sky.enabled = bool(self.settings.sky_enabled)
+        self.fog = (
+            self.settings.fog
+            if self.settings.fog is not None
+            else FogSettings()
+        )
         self.renderer = None
+        self.fog_source: FogSource | None = None
         # Core integrates a single shadow-casting directional light, so the
         # sun and moon share one RenderLight that represents the active body.
         self.sun_light: RenderLight | None = None
@@ -156,6 +164,14 @@ class AtmosphereModule(Module):
             self.sky.moon_intensity = float(max(0.0, moon_intensity))
         if star_density is not None:
             self.sky.star_density = float(max(0.0, min(1.0, star_density)))
+        self.sync()
+
+    def set_fog(self, **values: Any) -> None:
+        """Update volumetric fog settings at runtime."""
+        for key, value in values.items():
+            if not hasattr(self.fog, key):
+                raise AttributeError(f"Unknown fog setting '{key}'")
+            setattr(self.fog, key, value)
         self.sync()
 
     # ------------------------------------------------------------------ debug options
@@ -336,6 +352,144 @@ class AtmosphereModule(Module):
             lambda value: self._set_sky("exposure", float(value)),
             step=0.05,
             formatter=lambda value: f"{float(value):.2f}",
+        )
+
+        fog_section = "VOLUMETRIC FOG"
+        options.add_toggle(
+            fog_section,
+            "FOG",
+            lambda: bool(self.fog.enabled),
+            lambda value: self.set_fog(enabled=bool(value)),
+        )
+        options.add_number(
+            fog_section,
+            "DENSITY",
+            0.0,
+            0.2,
+            lambda: float(self.fog.density),
+            lambda value: self.set_fog(density=float(value)),
+            step=0.005,
+            formatter=lambda value: f"{float(value):.3f}",
+        )
+        options.add_number(
+            fog_section,
+            "BASE HEIGHT",
+            -50.0,
+            100.0,
+            lambda: float(self.fog.base_height),
+            lambda value: self.set_fog(base_height=float(value)),
+            step=1.0,
+            formatter=lambda value: f"{float(value):.1f}",
+        )
+        options.add_number(
+            fog_section,
+            "FALLOFF",
+            0.0,
+            1.0,
+            lambda: float(self.fog.falloff),
+            lambda value: self.set_fog(falloff=float(value)),
+            step=0.01,
+            formatter=lambda value: f"{float(value):.2f}",
+        )
+        options.add_number(
+            fog_section,
+            "MAX DISTANCE",
+            10.0,
+            1000.0,
+            lambda: float(self.fog.max_distance),
+            lambda value: self.set_fog(max_distance=float(value)),
+            step=10.0,
+            formatter=lambda value: f"{int(round(float(value)))} M",
+        )
+        options.add_number(
+            fog_section,
+            "START DISTANCE",
+            0.0,
+            100.0,
+            lambda: float(self.fog.start_distance),
+            lambda value: self.set_fog(start_distance=float(value)),
+            step=1.0,
+            formatter=lambda value: f"{float(value):.1f} M",
+        )
+        options.add_number(
+            fog_section,
+            "LIGHT SHAFTS",
+            0.0,
+            1.0,
+            lambda: float(self.fog.shadow_strength),
+            lambda value: self.set_fog(shadow_strength=float(value)),
+            step=0.05,
+            formatter=lambda value: f"{float(value):.2f}",
+        )
+        options.add_number(
+            fog_section,
+            "SUN SCATTER",
+            0.0,
+            4.0,
+            lambda: float(self.fog.sun_scatter),
+            lambda value: self.set_fog(sun_scatter=float(value)),
+            step=0.1,
+            formatter=lambda value: f"{float(value):.2f}",
+        )
+        options.add_number(
+            fog_section,
+            "AMBIENT",
+            0.0,
+            3.0,
+            lambda: float(self.fog.ambient_multiplier),
+            lambda value: self.set_fog(ambient_multiplier=float(value)),
+            step=0.1,
+            formatter=lambda value: f"{float(value):.2f}",
+        )
+        options.add_number(
+            fog_section,
+            "ANISOTROPY",
+            -0.9,
+            0.9,
+            lambda: float(self.fog.anisotropy),
+            lambda value: self.set_fog(anisotropy=float(value)),
+            step=0.05,
+            formatter=lambda value: f"{float(value):.2f}",
+        )
+        options.add_number(
+            fog_section,
+            "NOISE",
+            0.0,
+            1.0,
+            lambda: float(self.fog.noise_strength),
+            lambda value: self.set_fog(noise_strength=float(value)),
+            step=0.05,
+            formatter=lambda value: f"{float(value):.2f}",
+        )
+        options.add_number(
+            fog_section,
+            "NOISE SCALE",
+            0.005,
+            0.2,
+            lambda: float(self.fog.noise_scale),
+            lambda value: self.set_fog(noise_scale=float(value)),
+            step=0.005,
+            formatter=lambda value: f"{float(value):.3f}",
+        )
+        options.add_number(
+            fog_section,
+            "WIND SPEED",
+            0.0,
+            5.0,
+            lambda: float(self.fog.wind_speed),
+            lambda value: self.set_fog(wind_speed=float(value)),
+            step=0.1,
+            formatter=lambda value: f"{float(value):.1f}",
+        )
+        options.add_number(
+            fog_section,
+            "WIND DIRECTION",
+            0.0,
+            360.0,
+            lambda: float(self.fog.wind_direction_degrees),
+            lambda value: self.set_fog(wind_direction_degrees=float(value)),
+            step=5.0,
+            formatter=lambda value: f"{int(round(float(value)))} DEG",
         )
 
     def _set_setting(self, attr: str, value: float) -> None:
@@ -660,6 +814,34 @@ class AtmosphereModule(Module):
         allowed = bool(self.settings.clouds_enabled and self.sky.enabled)
         for source, layer in zip(self.cloud_sources, self._cloud_layers):
             source.enabled = allowed and bool(layer.get("enabled", True))
+        if self.fog_source is not None:
+            self._sync_fog_source()
+
+    def _sync_fog_source(self) -> None:
+        source = self.fog_source
+        if source is None:
+            return
+        f = self.fog
+        source.density = float(max(0.0, f.density))
+        source.base_height = float(f.base_height)
+        source.falloff = float(max(0.0, f.falloff))
+        source.start_distance = float(max(0.0, f.start_distance))
+        source.max_distance = float(max(1.0, f.max_distance))
+        source.shadow_strength = float(max(0.0, min(1.0, f.shadow_strength)))
+        source.scattering_color = tuple(float(v) for v in f.scattering_color)
+        source.anisotropy = float(max(-0.9, min(0.9, f.anisotropy)))
+        source.sun_scatter = float(max(0.0, f.sun_scatter))
+        source.ambient_multiplier = float(max(0.0, f.ambient_multiplier))
+        source.noise_strength = float(max(0.0, min(1.0, f.noise_strength)))
+        source.noise_scale = float(max(0.001, f.noise_scale))
+        source.wind_speed = float(max(0.0, f.wind_speed))
+        source.wind_direction = self._wind_vector(f.wind_direction_degrees)
+        source.quality = str(f.quality)
+        source.enabled = bool(
+            f.enabled and self.sky.enabled and source.density > 0.0
+        )
+        source.material.scattering_color = source.scattering_color
+        source.material.anisotropy = source.anisotropy
 
     def bind_renderer(self, renderer):
         self.renderer = renderer
@@ -673,6 +855,14 @@ class AtmosphereModule(Module):
         ) and self.sun_light is None:
             self.sun_light = RenderLight(kind="directional")
             renderer.register_scene_light(self.sun_light)
+        if self.fog_source is None:
+            register_source = getattr(renderer, "register_volume_source", None)
+            if callable(register_source):
+                try:
+                    self.fog_source = FogSource(source_id="atmosphere_fog")
+                    register_source(self.fog_source)
+                except Exception:
+                    self.fog_source = None
         self._apply_cloud_layers(self._cloud_layers)
         self.sync()
         return renderer
@@ -811,4 +1001,6 @@ class AtmosphereModule(Module):
             self._cloud_offset[1] += float(wy) * speed
         for source in self.cloud_sources:
             source.animated_offset += dt
+        if self.fog_source is not None and self.fog.enabled:
+            self.fog_source.animated_offset += dt
         self.sync()

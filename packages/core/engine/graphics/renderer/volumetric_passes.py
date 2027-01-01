@@ -449,6 +449,173 @@ void main() {
             ShaderStage.FRAGMENT: gfx.create_shader(ShaderStage.FRAGMENT, cloud_frag, "vol_cloud.frag"),
         }, name="vol_cloud_composition")
 
+        # Depth-aware raymarched volumetric height fog over the opaque HDR frame.
+        fog_frag = """#version 450 core
+in vec2 v_UV;
+layout(location=0) out vec4 out_Color;
+uniform sampler2D u_OpaqueHDR;
+uniform sampler2D u_SceneDepth;
+uniform mat4 u_InvProjection;
+uniform mat4 u_InvView;
+uniform vec3 u_CameraPosition;
+uniform vec3 u_SunDirection;
+uniform vec3 u_SunColor;
+uniform float u_SunIntensity;
+uniform vec3 u_AmbientColor;
+uniform float u_FarPlane;
+uniform float u_FogDensity;
+uniform float u_FogHeight;
+uniform float u_FogFalloff;
+uniform float u_FogMaxDistance;
+uniform vec3 u_FogScatteringColor;
+uniform float u_FogAnisotropy;
+uniform float u_FogSunIntensity;
+uniform float u_FogAmbientMultiplier;
+uniform float u_FogNoiseStrength;
+uniform float u_FogNoiseScale;
+uniform vec3 u_FogWindDirection;
+uniform float u_FogWindSpeed;
+uniform float u_FogTime;
+uniform float u_FogStart;
+uniform float u_FogShadowStrength;
+uniform int u_FogSteps;
+uniform int u_ShadowEnabled;
+uniform sampler2D u_ShadowMap0;
+uniform sampler2D u_ShadowMap1;
+uniform sampler2D u_ShadowMap2;
+uniform sampler2D u_ShadowMap3;
+uniform mat4 u_ShadowMatrix0;
+uniform mat4 u_ShadowMatrix1;
+uniform mat4 u_ShadowMatrix2;
+uniform mat4 u_ShadowMatrix3;
+uniform vec4 u_CascadeSplits;
+uniform int u_CascadeCount;
+uniform vec3 u_CameraForward;
+
+float fog_shadow_lookup(int index, vec2 uv) {
+    if (index == 0) return texture(u_ShadowMap0, uv).r;
+    if (index == 1) return texture(u_ShadowMap1, uv).r;
+    if (index == 2) return texture(u_ShadowMap2, uv).r;
+    return texture(u_ShadowMap3, uv).r;
+}
+
+// Light shaft visibility: geometry shadowing along the fog sample.
+float fog_sun_visibility(vec3 world_pos) {
+    if (u_ShadowEnabled == 0 || u_FogShadowStrength <= 0.0) return 1.0;
+    vec3 forward = normalize(u_CameraForward);
+    float depth = dot(world_pos - u_CameraPosition, forward);
+    int count = max(u_CascadeCount, 1);
+    int index = 0;
+    if (count > 1 && depth > u_CascadeSplits.x) index = 1;
+    if (count > 2 && depth > u_CascadeSplits.y) index = 2;
+    if (count > 3 && depth > u_CascadeSplits.z) index = 3;
+    if (index >= count) return 1.0;
+    vec4 lp;
+    if (index == 0) lp = u_ShadowMatrix0 * vec4(world_pos, 1.0);
+    else if (index == 1) lp = u_ShadowMatrix1 * vec4(world_pos, 1.0);
+    else if (index == 2) lp = u_ShadowMatrix2 * vec4(world_pos, 1.0);
+    else lp = u_ShadowMatrix3 * vec4(world_pos, 1.0);
+    if (abs(lp.w) < 1e-6) return 1.0;
+    vec3 p = lp.xyz / lp.w;
+    p = p * 0.5 + 0.5;
+    if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 ||
+        p.z < 0.0 || p.z > 1.0) return 1.0;
+    float stored = fog_shadow_lookup(index, p.xy);
+    if (stored < 0.0 || stored > 1.0) return 1.0;
+    return (p.z - 0.0015 > stored) ? 0.0 : 1.0;
+}
+
+float fog_hash(vec3 p) {
+    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.x + p.y) * p.z);
+}
+float fog_noise(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    vec3 u = f * f * (3.0 - 2.0 * f);
+    float n000 = fog_hash(i);
+    float n100 = fog_hash(i + vec3(1.0, 0.0, 0.0));
+    float n010 = fog_hash(i + vec3(0.0, 1.0, 0.0));
+    float n110 = fog_hash(i + vec3(1.0, 1.0, 0.0));
+    float n001 = fog_hash(i + vec3(0.0, 0.0, 1.0));
+    float n101 = fog_hash(i + vec3(1.0, 0.0, 1.0));
+    float n011 = fog_hash(i + vec3(0.0, 1.0, 1.0));
+    float n111 = fog_hash(i + vec3(1.0, 1.0, 1.0));
+    float x00 = mix(n000, n100, u.x);
+    float x10 = mix(n010, n110, u.x);
+    float x01 = mix(n001, n101, u.x);
+    float x11 = mix(n011, n111, u.x);
+    return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z);
+}
+void main() {
+    vec2 uv = v_UV;
+    vec3 opaque = texture(u_OpaqueHDR, uv).rgb;
+    float depth = texture(u_SceneDepth, uv).r;
+    vec4 view_h = u_InvProjection * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+    vec3 view_dir = normalize(view_h.xyz / max(abs(view_h.w), 1e-6));
+    vec3 dir = normalize((u_InvView * vec4(view_dir, 0.0)).xyz);
+    float scene_dist = u_FarPlane;
+    if (depth > 0.0 && depth < 1.0) {
+        vec4 vp = u_InvProjection * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+        vec3 vpos = vp.xyz / max(abs(vp.w), 1e-6);
+        scene_dist = min(u_FarPlane, length(vpos));
+    }
+    float march_dist = min(scene_dist, u_FogMaxDistance);
+    if (march_dist <= 0.0 || u_FogDensity <= 0.0) {
+        out_Color = vec4(opaque, 1.0);
+        return;
+    }
+    float t_start = clamp(u_FogStart, 0.0, march_dist);
+    float march_span = march_dist - t_start;
+    if (march_span <= 0.0) {
+        out_Color = vec4(opaque, 1.0);
+        return;
+    }
+    int steps = max(u_FogSteps, 1);
+    float dt = march_span / float(steps);
+    float jitter = fract(
+        52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))
+    );
+    vec3 sun_dir = normalize(u_SunDirection);
+    float g = clamp(u_FogAnisotropy, -0.9, 0.9);
+    float denom = max(1.0 + g * g - 2.0 * g * dot(dir, sun_dir), 1e-4);
+    float phase = (1.0 - g * g) / (12.56637 * pow(denom, 1.5));
+    vec3 sun_light = u_SunColor * u_SunIntensity * phase * u_FogSunIntensity * 4.0;
+    vec3 ambient = u_AmbientColor * u_FogAmbientMultiplier;
+    vec3 wind = u_FogWindDirection * u_FogWindSpeed * u_FogTime;
+    float falloff = max(u_FogFalloff, 1e-4);
+    vec3 radiance = vec3(0.0);
+    float transmittance = 1.0;
+    float shaft_strength = clamp(u_FogShadowStrength, 0.0, 1.0);
+    for (int i = 0; i < steps; ++i) {
+        float t = t_start + (float(i) + mix(0.5, jitter, 0.8)) * dt;
+        vec3 p = u_CameraPosition + dir * t;
+        float height_density = exp(-max(p.y - u_FogHeight, 0.0) * falloff);
+        float density = u_FogDensity * height_density;
+        if (u_FogNoiseStrength > 0.0) {
+            float n = fog_noise((p + wind) * max(u_FogNoiseScale, 1e-4));
+            density *= mix(1.0, n * 2.0, clamp(u_FogNoiseStrength, 0.0, 1.0));
+        }
+        if (density <= 1e-6) continue;
+        vec3 extinction = u_FogScatteringColor * density;
+        vec3 T = exp(-extinction * dt);
+        float t_avg = (T.r + T.g + T.b) / 3.0;
+        float visibility = mix(
+            1.0, fog_sun_visibility(p), shaft_strength
+        );
+        vec3 light = sun_light * visibility + ambient;
+        radiance += transmittance * u_FogScatteringColor * light * (1.0 - t_avg);
+        transmittance *= t_avg;
+    }
+    out_Color = vec4(opaque * transmittance + radiance, 1.0);
+}
+"""
+        self._programs["fog_composition"] = gfx.create_program({
+            ShaderStage.VERTEX: gfx.create_shader(ShaderStage.VERTEX, fs_vert, "vol_fog.vert"),
+            ShaderStage.FRAGMENT: gfx.create_shader(ShaderStage.FRAGMENT, fog_frag, "vol_fog.frag"),
+        }, name="vol_fog_composition")
+
     # ------------------------------------------------------------------ passes
     def render_density_injection(
         self,
@@ -631,6 +798,106 @@ void main() {
         gfx.device.set_uniform(prog, "u_CloudLightingScale", float(cloud.get("lighting_scale", 1.0)))
         gfx.device.set_uniform(prog, "u_CloudNoiseStyle", int(cloud.get("noise_style", 0)))
         gfx.device.set_uniform(prog, "u_CloudSteps", int(cloud.get("steps", 32)))
+        gfx.device.draw_indexed(self._resources.fullscreen_mesh, prog, index_count=3, instance_count=1)
+        gfx.device.end_pass()
+        self.diagnostics["composition_passes"] += 1
+
+    def render_fog_composition(
+        self,
+        opaque_hdr_tex: TextureHandle,
+        scene_depth_tex: TextureHandle,
+        inv_projection: np.ndarray,
+        inv_view: np.ndarray,
+        camera_position: tuple[float, float, float],
+        sun_direction: tuple[float, float, float],
+        sun_color: tuple[float, float, float],
+        sun_intensity: float,
+        ambient_color: tuple[float, float, float],
+        far_plane: float,
+        fog: dict,
+        shadow: dict | None = None,
+        output_target: object | None = None,
+    ) -> None:
+        """Raymarch module-configured height fog and composite over HDR."""
+        prog = self._programs.get("fog_composition")
+        if prog is None:
+            return
+        gfx = self.graphics
+        gfx.device.begin_pass(output_target, clear=True)
+        gfx.device.bind_texture(opaque_hdr_tex, unit=0)
+        gfx.device.bind_texture(scene_depth_tex, unit=1)
+        gfx.device.set_uniform(prog, "u_OpaqueHDR", 0)
+        gfx.device.set_uniform(prog, "u_SceneDepth", 1)
+        gfx.device.set_uniform(prog, "u_InvProjection", inv_projection)
+        gfx.device.set_uniform(prog, "u_InvView", inv_view)
+        gfx.device.set_uniform(prog, "u_CameraPosition", tuple(float(v) for v in camera_position))
+        gfx.device.set_uniform(prog, "u_SunDirection", tuple(float(v) for v in sun_direction))
+        gfx.device.set_uniform(prog, "u_SunColor", tuple(float(v) for v in sun_color))
+        gfx.device.set_uniform(prog, "u_SunIntensity", float(sun_intensity))
+        gfx.device.set_uniform(prog, "u_AmbientColor", tuple(float(v) for v in ambient_color))
+        gfx.device.set_uniform(prog, "u_FarPlane", float(far_plane))
+        gfx.device.set_uniform(prog, "u_FogDensity", float(fog.get("density", 0.02)))
+        gfx.device.set_uniform(prog, "u_FogHeight", float(fog.get("height", 0.0)))
+        gfx.device.set_uniform(prog, "u_FogFalloff", float(fog.get("falloff", 0.15)))
+        gfx.device.set_uniform(prog, "u_FogMaxDistance", float(fog.get("max_distance", 250.0)))
+        gfx.device.set_uniform(
+            prog,
+            "u_FogScatteringColor",
+            tuple(float(v) for v in fog.get("scattering_color", (0.78, 0.85, 0.95))),
+        )
+        gfx.device.set_uniform(prog, "u_FogAnisotropy", float(fog.get("anisotropy", 0.4)))
+        gfx.device.set_uniform(prog, "u_FogSunIntensity", float(fog.get("sun_scatter", 1.0)))
+        gfx.device.set_uniform(
+            prog, "u_FogAmbientMultiplier", float(fog.get("ambient_multiplier", 1.0))
+        )
+        gfx.device.set_uniform(prog, "u_FogNoiseStrength", float(fog.get("noise_strength", 0.0)))
+        gfx.device.set_uniform(prog, "u_FogNoiseScale", float(fog.get("noise_scale", 0.05)))
+        gfx.device.set_uniform(
+            prog,
+            "u_FogWindDirection",
+            tuple(float(v) for v in fog.get("wind_direction", (1.0, 0.0, 0.0))),
+        )
+        gfx.device.set_uniform(prog, "u_FogWindSpeed", float(fog.get("wind_speed", 0.5)))
+        gfx.device.set_uniform(prog, "u_FogTime", float(fog.get("time", 0.0)))
+        gfx.device.set_uniform(prog, "u_FogStart", float(fog.get("start_distance", 0.0)))
+        gfx.device.set_uniform(
+            prog, "u_FogShadowStrength", float(fog.get("shadow_strength", 1.0))
+        )
+        gfx.device.set_uniform(prog, "u_FogSteps", int(fog.get("steps", 32)))
+
+        shadow_enabled = bool(shadow and shadow.get("enabled", False))
+        gfx.device.set_uniform(prog, "u_ShadowEnabled", 1 if shadow_enabled else 0)
+        matrices = list(shadow.get("matrices", ())) if shadow else []
+        identity = np.eye(4, dtype=np.float32)
+        for i in range(4):
+            matrix = (
+                matrices[i]
+                if i < len(matrices)
+                else (matrices[0] if matrices else identity)
+            )
+            gfx.device.set_uniform(prog, f"u_ShadowMatrix{i}", matrix)
+            gfx.device.set_uniform(prog, f"u_ShadowMap{i}", 4 + i)
+            targets = list(shadow.get("textures", ())) if shadow else []
+            target = (
+                targets[i]
+                if i < len(targets)
+                else (targets[0] if targets else None)
+            )
+            if target is not None:
+                gfx.device.bind_texture(target, unit=4 + i)
+        splits = list(shadow.get("splits", ())) if shadow else []
+        while len(splits) < 4:
+            splits.append(1e9)
+        gfx.device.set_uniform(
+            prog, "u_CascadeSplits", tuple(float(s) for s in splits[:4])
+        )
+        gfx.device.set_uniform(
+            prog, "u_CascadeCount", int(shadow.get("count", 1) if shadow else 1)
+        )
+        forward = shadow.get("camera_forward", (0.0, 0.0, -1.0)) if shadow else (0.0, 0.0, -1.0)
+        gfx.device.set_uniform(
+            prog, "u_CameraForward", tuple(float(v) for v in forward)
+        )
         gfx.device.draw_indexed(self._resources.fullscreen_mesh, prog, index_count=3, instance_count=1)
         gfx.device.end_pass()
         self.diagnostics["composition_passes"] += 1

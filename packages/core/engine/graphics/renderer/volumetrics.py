@@ -23,6 +23,7 @@ class VolumeSourceType(str, Enum):
     LOCAL_SPHERE = "local_sphere"
     PROCEDURAL = "procedural"
     CLOUD = "cloud"
+    FOG = "fog"
     PARTICLE_DENSITY = "particle_density"
     CUSTOM = "custom"
 
@@ -339,6 +340,36 @@ class CloudSource(VolumeDensitySource):
         return float(n) * h_falloff * float(self.density) * self.material.density_multiplier
 
 
+@dataclass(slots=True)
+class FogSource(VolumeDensitySource):
+    """Raymarched height-fog configuration consumed by the fog pass."""
+
+    base_height: float = 0.0
+    falloff: float = 0.15
+    start_distance: float = 0.0
+    max_distance: float = 250.0
+    shadow_strength: float = 1.0
+    scattering_color: tuple[float, float, float] = (0.78, 0.85, 0.95)
+    anisotropy: float = 0.4
+    sun_scatter: float = 1.0
+    ambient_multiplier: float = 1.0
+    noise_strength: float = 0.0
+    noise_scale: float = 0.05
+    wind_speed: float = 0.5
+    wind_direction: tuple[float, float, float] = (1.0, 0.0, 0.0)
+
+    def __post_init__(self) -> None:
+        VolumeDensitySource.__post_init__(self)
+        self.source_type = VolumeSourceType.FOG
+        self.bounds = (-1e5, -1e4, -1e5, 1e5, 1e4, 1e5)
+        self.material = VolumeMaterial(
+            density_multiplier=1.0,
+            scattering_color=self.scattering_color,
+            absorption_color=(0.0, 0.0, 0.0),
+            anisotropy=self.anisotropy,
+        )
+
+
 __all__ = [
     "VolumeSourceType",
     "VolumeMaterial",
@@ -349,4 +380,5 @@ __all__ = [
     "LocalSphereSource",
     "ProceduralSource",
     "CloudSource",
+    "FogSource",
 ]

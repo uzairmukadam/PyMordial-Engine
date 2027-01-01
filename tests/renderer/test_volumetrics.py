@@ -15,6 +15,10 @@ Tests:
 import numpy as np
 
 from engine.graphics.renderer import (
+    FogSource,
+    RenderLight,
+    Renderer,
+    RendererSettings,
     VolumeMaterial,
     VolumeDensitySource,
     VolumeSourceType,
@@ -312,3 +316,36 @@ def test_source_update_does_not_allocate():
     initial_offset = source.animated_offset
     source.update(time=1.0, dt=0.016)
     assert source.animated_offset != initial_offset or source.motion_enabled is False
+
+
+def test_fog_source_raymarches_headless():
+    """Fog source compiles its shader and runs a depth-aware pass."""
+    app = engine.Application(engine.AppConfig(name="fog-render", headless=True))
+    try:
+        gfx = app.start_graphics(headless=True, width=160, height=90)
+        renderer = Renderer(gfx, app.ecs, RendererSettings())
+        renderer.initialize()
+        fog = FogSource(
+            source_id="fog",
+            enabled=True,
+            density=0.05,
+            noise_strength=0.4,
+            wind_speed=1.0,
+        )
+        renderer.register_volume_source(fog)
+        sun = RenderLight(kind="directional")
+        sun.direction = (0.4, -1.0, 0.3)
+        sun.intensity = 2.0
+        sun.cast_shadow = True
+        renderer.register_scene_light(sun)
+        renderer.extract_scene()
+        camera = engine.PerspectiveCamera(
+            position=np.array([0.0, 2.0, 6.0], dtype=np.float32),
+            target=np.array([0.0, 0.0, 0.0], dtype=np.float32),
+        )
+        view = renderer.create_view(camera)
+        renderer.render_frame(view)
+        assert renderer.diagnostics.volumetric_composition_passes >= 1
+        renderer.shutdown()
+    finally:
+        app.shutdown()

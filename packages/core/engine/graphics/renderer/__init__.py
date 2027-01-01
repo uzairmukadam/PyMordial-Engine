@@ -61,6 +61,7 @@ from .volumetrics import (
     LocalSphereSource,
     ProceduralSource,
     CloudSource,
+    FogSource,
 )
 from .froxel import FroxelGrid
 
@@ -85,7 +86,7 @@ __all__ = [
     "GPUParticleSystem", "ParticleEmitter", "ParticleOutputMode",
     "VolumeSourceType", "VolumeMaterial", "VolumeDensitySource",
     "GlobalAtmosphereSource", "HeightFogSource", "LocalBoxSource",
-    "LocalSphereSource", "ProceduralSource", "CloudSource",
+    "LocalSphereSource", "ProceduralSource", "CloudSource", "FogSource",
     "FroxelGrid",
     "PresentationSettings", "PresentationPipeline", "PresentationMode",
     "DebugView", "DebugViewSettings", "DebugVisualization",

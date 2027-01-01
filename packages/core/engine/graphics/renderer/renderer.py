@@ -2394,6 +2394,99 @@ void main() {
                 depth_tex, inv_view_proj, near_plane, far_plane, time,
             )
 
+        directional = next((l for l in view.lights if l.kind == "directional"), None)
+        if directional is not None:
+            light_dir = np.asarray(directional.direction, dtype=np.float32)
+            length = float(np.linalg.norm(light_dir))
+            sun_dir = (0.0, 1.0, 0.0) if length < 1e-6 else tuple(float(v) for v in (-light_dir / length))
+            sun_color = tuple(float(v) for v in directional.color)
+            sun_intensity = float(directional.intensity)
+        else:
+            sun_dir = (0.0, 1.0, 0.0)
+            sun_color = (1.0, 1.0, 1.0)
+            sun_intensity = 0.0
+
+        quality_steps = {"low": 24, "medium": 40, "high": 56, "ultra": 72}
+
+        # Depth-aware raymarched volumetric fog, before clouds so cloud layers
+        # composite over the fogged scene.
+        fog_sources = [
+            s for s in vsys.active_sources()
+            if getattr(s, "source_type", None) == VolumeSourceType.FOG
+        ]
+        if fog_sources and self._hdr_target is not None:
+            fog_source = fog_sources[0]
+            camera_forward = self._camera_basis(view.camera)[1]
+            fog_params = {
+                "density": float(getattr(fog_source, "density", 0.02)),
+                "height": float(getattr(fog_source, "base_height", 0.0)),
+                "falloff": float(getattr(fog_source, "falloff", 0.15)),
+                "max_distance": float(getattr(fog_source, "max_distance", 250.0)),
+                "scattering_color": tuple(
+                    float(v)
+                    for v in getattr(fog_source, "scattering_color", (0.78, 0.85, 0.95))
+                ),
+                "anisotropy": float(getattr(fog_source, "anisotropy", 0.4)),
+                "sun_scatter": float(getattr(fog_source, "sun_scatter", 1.0)),
+                "ambient_multiplier": float(
+                    getattr(fog_source, "ambient_multiplier", 1.0)
+                ),
+                "noise_strength": float(getattr(fog_source, "noise_strength", 0.0)),
+                "noise_scale": float(getattr(fog_source, "noise_scale", 0.05)),
+                "wind_direction": tuple(
+                    float(v)
+                    for v in getattr(fog_source, "wind_direction", (1.0, 0.0, 0.0))
+                ),
+                "wind_speed": float(getattr(fog_source, "wind_speed", 0.5)),
+                "time": float(getattr(fog_source, "animated_offset", 0.0)),
+                "start_distance": float(getattr(fog_source, "start_distance", 0.0)),
+                "shadow_strength": float(getattr(fog_source, "shadow_strength", 1.0)),
+                "steps": quality_steps.get(
+                    str(getattr(fog_source, "quality", "medium")).lower(), 32
+                ),
+            }
+            fog_shadow = None
+            if (
+                bool(getattr(self.settings.shadow, "enabled", True))
+                and self._cascade_matrices
+            ):
+                fog_shadow = {
+                    "enabled": True,
+                    "textures": [
+                        t.depth_texture if t is not None else None
+                        for t in self._shadow_targets[:4]
+                    ],
+                    "matrices": tuple(self._cascade_matrices[:4]),
+                    "splits": tuple(self._cascade_splits[:4]),
+                    "count": len(self._cascade_matrices),
+                    "camera_forward": camera_forward,
+                }
+            fog_hdr_input = self._hdr_target.color_texture
+            if self._hdr_scratch_target is not None and self._copy_program is not None:
+                self.graphics.device.begin_pass(self._hdr_scratch_target, clear=True)
+                self.graphics.device.bind_texture(self._hdr_target.color_texture, unit=0)
+                self.graphics.device.set_uniform(self._copy_program, "u_Source", 0)
+                self.graphics.device.draw_indexed(
+                    self._fullscreen_mesh, self._copy_program, index_count=3, instance_count=1
+                )
+                self.graphics.device.end_pass()
+                fog_hdr_input = self._hdr_scratch_target.color_texture
+            vp_sys.render_fog_composition(
+                opaque_hdr_tex=fog_hdr_input,
+                scene_depth_tex=depth_tex,
+                inv_projection=inv_proj,
+                inv_view=inv_view,
+                camera_position=tuple(float(v) for v in camera_position),
+                sun_direction=sun_dir,
+                sun_color=sun_color,
+                sun_intensity=sun_intensity,
+                ambient_color=tuple(float(v) for v in self.settings.ambient_color),
+                far_plane=far_plane,
+                fog=fog_params,
+                shadow=fog_shadow,
+                output_target=self._hdr_target,
+            )
+
         # Phase 2: GPU particle simulation.
         vp_sys.render_particle_simulation(
             gravity=(0.0, -9.81, 0.0),
@@ -2415,18 +2508,6 @@ void main() {
             grid_depth=grid.depth_slices,
         )
 
-        directional = next((l for l in view.lights if l.kind == "directional"), None)
-        if directional is not None:
-            light_dir = np.asarray(directional.direction, dtype=np.float32)
-            length = float(np.linalg.norm(light_dir))
-            sun_dir = (0.0, 1.0, 0.0) if length < 1e-6 else tuple(float(v) for v in (-light_dir / length))
-            sun_color = tuple(float(v) for v in directional.color)
-            sun_intensity = float(directional.intensity)
-        else:
-            sun_dir = (0.0, 1.0, 0.0)
-            sun_color = (1.0, 1.0, 1.0)
-            sun_intensity = 0.0
-        quality_steps = {"low": 24, "medium": 40, "high": 56, "ultra": 72}
         for cloud_source in cloud_sources:
             # Copy the current HDR result so each layer can composite over the
             # previous layers without a texture feedback loop.

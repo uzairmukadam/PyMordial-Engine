@@ -10,6 +10,7 @@ class _FakeRenderer:
         self.background_pass = None
         self.ambient_color = None
         self.lights = []
+        self.volume_sources = {}
 
     def set_background_pass(self, background_pass):
         self.background_pass = background_pass
@@ -19,6 +20,12 @@ class _FakeRenderer:
 
     def register_scene_light(self, light):
         self.lights.append(light)
+
+    def register_volume_source(self, source):
+        self.volume_sources[source.source_id] = source
+
+    def unregister_volume_source(self, source_id):
+        return self.volume_sources.pop(source_id, None) is not None
 
 
 def test_sun_direction_from_elevation_and_azimuth():
@@ -241,6 +248,36 @@ def test_cloud_settings_api_updates_live_sources():
     assert module.cloud_thickness_percent == 85.0
 
 
+def test_volumetric_fog_source_registers_and_tracks_settings():
+    module = AtmosphereModule(AtmosphereSettings())
+    renderer = _FakeRenderer()
+    module.bind_renderer(renderer)
+    source = module.fog_source
+    assert source is not None
+    assert renderer.volume_sources["atmosphere_fog"] is source
+    assert source.enabled is False
+
+    module.set_fog(
+        enabled=True,
+        density=0.08,
+        falloff=0.3,
+        noise_strength=0.6,
+        wind_direction_degrees=90.0,
+    )
+    assert source.enabled is True
+    assert source.density == 0.08
+    assert source.falloff == 0.3
+    assert source.noise_strength == 0.6
+    assert math.isclose(source.wind_direction[0], 1.0, abs_tol=1e-6)
+    assert source.source_type.value == "fog"
+
+    # Fog stays off while the sky is hidden (e.g. main menu).
+    module.set_sky_enabled(False)
+    assert source.enabled is False
+    module.set_sky_enabled(True)
+    assert source.enabled is True
+
+
 def test_register_debug_options_exposes_live_parameters():
     from engine.debug import DebugOptions
 
@@ -285,6 +322,11 @@ def test_register_debug_options_exposes_live_parameters():
     assert module.settings.sun_elevation == 10.0
     _option("MOON PHASE").set_value(0.5)
     assert module.sky.moon_phase == 0.5
+
+    _option("FOG").set_value(True)
+    assert module.fog.enabled is True
+    _option("DENSITY").set_value(0.05)
+    assert module.fog.density == 0.05
 
 
 def test_atmosphere_animation_pauses_with_application():
