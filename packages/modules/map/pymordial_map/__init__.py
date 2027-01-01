@@ -1,5 +1,6 @@
 """Data-driven chunked map streaming module."""
 
+from pymordial_map.biomes import BiomeDefinition
 from pymordial_map.definition import (
     ChunkDefinition,
     MapDefinition,
@@ -36,6 +37,7 @@ from pymordial_map.schema import (
 from pymordial_map.triggers import MapTrigger
 
 __all__ = [
+    "BiomeDefinition",
     "SCHEMA_VERSION",
     "MapValidationError",
     "ValidationReport",

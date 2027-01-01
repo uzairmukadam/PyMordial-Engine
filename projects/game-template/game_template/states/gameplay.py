@@ -88,6 +88,17 @@ class GameplayState(GameState):
             policy=policy,
             max_concurrent_loads=2,
         )
+        self._streamer.pin_chunk("0_0")
+
+        # Biomes drive the atmosphere: cell biomes + trigger biome overrides.
+        def _apply_biome(event=None, trigger=None, streamer=None) -> None:
+            params = (streamer or self._streamer).biome_parameters()
+            if params:
+                shell.atmosphere.set_parameters(params)
+
+        self._apply_biome = _apply_biome
+        self._streamer.add_event_listener("biome_changed", _apply_biome)
+        _apply_biome()
 
         self._yaw = 0.0
         self._pitch = -0.12

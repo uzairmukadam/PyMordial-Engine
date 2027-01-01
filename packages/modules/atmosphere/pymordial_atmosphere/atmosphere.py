@@ -169,6 +169,91 @@ class AtmosphereModule(Module):
             self.sky.star_density = float(max(0.0, min(1.0, star_density)))
         self.sync()
 
+    def set_parameters(self, parameters: dict[str, Any]) -> None:
+        """Apply a named parameter payload (e.g. a map biome) to the atmosphere.
+
+        Unknown keys are ignored; known keys map to the module's cloud, fog,
+        night, sun and sky controls.
+        """
+        if not parameters:
+            return
+        cloud_updates: dict[str, Any] = {}
+        night_updates: dict[str, Any] = {}
+        fog_updates: dict[str, Any] = {}
+        sun_updated = False
+        cloud_map = {
+            "cloud_pattern": ("pattern", str),
+            "cloud_coverage_percent": ("coverage_percent", float),
+            "cloud_coverage": ("coverage_percent", float),
+            "cloud_thickness_percent": ("thickness_percent", float),
+            "cloud_thickness": ("thickness_percent", float),
+            "cloud_wind_speed": ("wind_speed", float),
+            "cloud_speed": ("wind_speed", float),
+            "cloud_wind_direction": ("wind_direction", float),
+            "cloud_wind_direction_degrees": ("wind_direction", float),
+            "cloud_shadows_enabled": ("shadows_enabled", bool),
+            "cloud_shadows": ("shadows_enabled", bool),
+            "cloud_shadow_strength": ("shadow_strength", float),
+            "cloud_steps": ("steps", int),
+            "cloud_view_distance": ("view_distance", float),
+        }
+        night_map = {
+            "moon_phase": "moon_phase",
+            "moon_intensity": "moon_intensity",
+            "star_density": "star_density",
+        }
+        fog_map = {
+            "fog_enabled": ("enabled", bool),
+            "fog": ("enabled", bool),
+            "fog_density": ("density", float),
+            "fog_base_height": ("base_height", float),
+            "fog_falloff": ("falloff", float),
+            "fog_max_distance": ("max_distance", float),
+            "fog_start_distance": ("start_distance", float),
+            "fog_shadow_strength": ("shadow_strength", float),
+            "fog_noise_strength": ("noise_strength", float),
+            "fog_noise_scale": ("noise_scale", float),
+            "fog_wind_speed": ("wind_speed", float),
+            "fog_sun_scatter": ("sun_scatter", float),
+            "fog_ambient_multiplier": ("ambient_multiplier", float),
+            "fog_anisotropy": ("anisotropy", float),
+            "fog_steps": ("steps", int),
+        }
+        for key, value in parameters.items():
+            name = str(key)
+            if name in ("time_of_day", "time_of_day_hours"):
+                self.set_time_of_day(float(value))
+            elif name == "day_cycle_speed":
+                self.settings.day_cycle_speed = float(value)
+            elif name == "sun_elevation":
+                self.settings.sun_elevation = float(value)
+                sun_updated = True
+            elif name == "sun_azimuth":
+                self.settings.sun_azimuth = float(value)
+                sun_updated = True
+            elif name == "ambient_intensity":
+                self.settings.ambient_intensity = float(value)
+            elif name == "night_ambient_boost":
+                self.settings.night_ambient_boost = float(value)
+            elif name == "sky_exposure":
+                self.sky.exposure = float(value)
+            elif name in cloud_map:
+                target, cast = cloud_map[name]
+                cloud_updates[target] = cast(value)
+            elif name in night_map:
+                night_updates[night_map[name]] = float(value)
+            elif name in fog_map:
+                target, cast = fog_map[name]
+                fog_updates[target] = cast(value)
+        if cloud_updates:
+            self.set_cloud_settings(**cloud_updates)
+        if night_updates:
+            self.set_night_settings(**night_updates)
+        if fog_updates:
+            self.set_fog(**fog_updates)
+        if sun_updated:
+            self.sync()
+
     def set_fog(self, **values: Any) -> None:
         """Update volumetric fog settings at runtime."""
         for key, value in values.items():

@@ -106,6 +106,36 @@ def validate_map_dict(data: Mapping[str, Any]) -> ValidationReport:
             errors.append("layers must be an object")
         else:
             layer_names = {str(name) for name in layers.keys()}
+            for layer_name, layer_cfg in layers.items():
+                if not isinstance(layer_cfg, Mapping):
+                    errors.append(f"layers[{layer_name}] must be an object")
+                    continue
+                mode = str(layer_cfg.get("mode", "streamed")).lower()
+                if mode not in ("streamed", "always", "trigger_only", "disabled"):
+                    errors.append(
+                        f"layers[{layer_name}].mode must be streamed/always/"
+                        "trigger_only/disabled"
+                    )
+
+    biome_names: set[str] = set()
+    biomes = data.get("biomes")
+    if biomes is not None:
+        if isinstance(biomes, Mapping):
+            biome_names = {str(name) for name in biomes.keys()}
+            for name, cfg in biomes.items():
+                if not isinstance(cfg, Mapping):
+                    errors.append(f"biomes[{name}] must be an object")
+        elif isinstance(biomes, (list, tuple)):
+            for index, cfg in enumerate(biomes):
+                if not isinstance(cfg, Mapping) or not cfg.get("name"):
+                    errors.append(f"biomes[{index}] must be an object with a name")
+                else:
+                    biome_names.add(str(cfg["name"]))
+        else:
+            errors.append("biomes must be an object or list")
+    default_biome = data.get("default_biome")
+    if default_biome is not None and biome_names and str(default_biome) not in biome_names:
+        errors.append(f"default_biome references unknown biome '{default_biome}'")
 
     raw_cells = data.get("cells", data.get("chunks"))
     if raw_cells is None:
@@ -153,6 +183,9 @@ def validate_map_dict(data: Mapping[str, Any]) -> ValidationReport:
         layer = raw_cell.get("layer")
         if layer is not None and layer_names and str(layer) not in layer_names:
             errors.append(f"{path}.layer references unknown layer '{layer}'")
+        biome = raw_cell.get("biome")
+        if biome is not None and biome_names and str(biome) not in biome_names:
+            errors.append(f"{path}.biome references unknown biome '{biome}'")
 
         nodes = raw_cell.get("nodes")
         if nodes is not None and not isinstance(nodes, (list, tuple)):
@@ -168,7 +201,26 @@ def validate_map_dict(data: Mapping[str, Any]) -> ValidationReport:
             continue
         if not trigger.get("id") and not trigger.get("trigger_id"):
             errors.append(f"{path} is missing an id")
-        _check_bounds(trigger.get("bounds"), f"{path}.bounds", errors)
+        trigger_biome = trigger.get("biome")
+        if trigger_biome is not None and biome_names and str(trigger_biome) not in biome_names:
+            errors.append(f"{path}.biome references unknown biome '{trigger_biome}'")
+        shape = str(trigger.get("shape", "box")).lower()
+        if shape == "sphere":
+            center = trigger.get("center", trigger.get("position"))
+            if (
+                not isinstance(center, (list, tuple))
+                or len(center) != 3
+                or not all(_is_number(v) for v in center)
+            ):
+                errors.append(f"{path}.center must be three numbers")
+            if not _is_number(trigger.get("radius", 0.0)) or float(
+                trigger.get("radius", 0.0)
+            ) <= 0.0:
+                errors.append(f"{path}.radius must be a positive number")
+        elif shape == "box":
+            _check_bounds(trigger.get("bounds"), f"{path}.bounds", errors)
+        else:
+            errors.append(f"{path}.shape must be 'box' or 'sphere'")
 
     return ValidationReport(errors, warnings)
 

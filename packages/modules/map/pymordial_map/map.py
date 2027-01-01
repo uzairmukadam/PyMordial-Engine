@@ -71,6 +71,7 @@ class _TriggerBinding:
     inside: bool = False
     fired_this_entry: bool = False
     completed_once: bool = False
+    cooldown_remaining: float = 0.0
 
 
 class MapComponentRegistry:
@@ -146,6 +147,31 @@ class MapStreamer:
         self._triggers: dict[str, _TriggerBinding] = {}
         self._persistent_state: dict[str, dict[str, Any]] = {}
         self._waiting_on_deps: set[str] = set()
+        self.state: dict[str, Any] = {}
+        self._layer_enabled: dict[str, bool] = {
+            name: cfg.get("mode", "streamed") != "disabled"
+            for name, cfg in definition.layers.items()
+        }
+        # Stable world IDs and persistent per-entity deltas (doors, pickups...).
+        self._entity_state: dict[str, dict[str, Any]] = {}
+        self._trigger_once_state: dict[str, bool] = {}
+        self._entity_ids: dict[Any, str] = {}
+        self._entities_by_id: dict[str, Any] = {}
+        self.active_biome: Optional[str] = definition.default_biome
+        # Streaming runtime depth: pinned chunks, cancellable loads, budgets.
+        self._pinned: set[str] = set()
+        self._cancelled: set[str] = set()
+        self.update_budget_ms: float = 0.0  # 0 = unlimited per-frame update
+        self._diagnostics: dict[str, Any] = {
+            "loads_started": 0,
+            "loads_completed": 0,
+            "loads_cancelled": 0,
+            "loads_failed": 0,
+            "updates": 0,
+            "last_update_ms": 0.0,
+            "peak_update_ms": 0.0,
+        }
+        self._event_listeners: dict[str, list[Callable[[str, MapTrigger, "MapStreamer"], None]]] = {}
         self.source = MapChunkSource(definition)
         if not getattr(app.world, "is_active", False):
             app.start_world()
@@ -156,6 +182,8 @@ class MapStreamer:
             on_chunk_loaded=self._handle_chunk_loaded,
             on_chunk_unloaded=self._handle_chunk_unloaded,
         )
+        for trigger in definition.triggers:
+            self.add_trigger(trigger)
 
     # ------------------------------------------------------------------ queries
     def status_of(self, chunk_id: str) -> ChunkStatus:
@@ -191,12 +219,85 @@ class MapStreamer:
     def clear_state(self, chunk_id: Optional[str] = None) -> None:
         if chunk_id is None:
             self._persistent_state.clear()
+            self._entity_state.clear()
+            self._trigger_once_state.clear()
             return
         key = str(chunk_id)
         self._persistent_state.pop(key, None)
+        for world_id in [
+            wid for wid in self._entity_state if wid.startswith(f"{key}:")
+        ]:
+            self._entity_state.pop(world_id, None)
         loaded = self.chunks.get(key)
         if loaded is not None:
             loaded.state = {}
+
+    # ------------------------------------------------------------------ stable identity / state
+    def entity_id(self, entity) -> Optional[str]:
+        """Stable world id for a streamed entity (survives unload/reload)."""
+        return self._entity_ids.get(entity)
+
+    def entity_for_id(self, world_id: str):
+        return self._entities_by_id.get(str(world_id))
+
+    def entity_state_for_id(self, world_id: str) -> dict[str, Any]:
+        return self._entity_state.setdefault(str(world_id), {})
+
+    def entity_state(self, entity) -> Optional[dict[str, Any]]:
+        world_id = self._entity_ids.get(entity)
+        if world_id is None:
+            return None
+        return self.entity_state_for_id(world_id)
+
+    def set_entity_state(self, entity, key: str, value: Any) -> None:
+        world_id = self._entity_ids.get(entity)
+        if world_id is None:
+            return
+        self.entity_state_for_id(world_id)[str(key)] = value
+
+    # ------------------------------------------------------------------ save / load
+    def save_state(self) -> dict[str, Any]:
+        """Serialize persistent world state (chunk, entity, triggers, layers)."""
+        return {
+            "map_id": self.definition.map_id,
+            "state": dict(self.state),
+            "chunk_state": {
+                str(cid): dict(data) for cid, data in self._persistent_state.items()
+            },
+            "entity_state": {
+                str(wid): dict(data) for wid, data in self._entity_state.items()
+            },
+            "trigger_once": dict(self._trigger_once_state),
+            "layers": dict(self._layer_enabled),
+        }
+
+    def load_state(self, data: dict[str, Any]) -> None:
+        """Restore a state snapshot produced by ``save_state``."""
+        data = data or {}
+        self.state = dict(data.get("state") or {})
+        self._persistent_state = {
+            str(cid): dict(value)
+            for cid, value in (data.get("chunk_state") or {}).items()
+        }
+        self._entity_state = {
+            str(wid): dict(value)
+            for wid, value in (data.get("entity_state") or {}).items()
+        }
+        self._trigger_once_state = {
+            str(tid): bool(value)
+            for tid, value in (data.get("trigger_once") or {}).items()
+        }
+        layers = data.get("layers") or {}
+        for name, enabled in layers.items():
+            if name in self._layer_enabled:
+                self._layer_enabled[name] = bool(enabled)
+        for chunk_id, chunk in self.chunks.items():
+            chunk.state = self._persistent_state.setdefault(chunk_id, {})
+        for trigger_id, binding in self._triggers.items():
+            if binding.trigger.once:
+                binding.completed_once = self._trigger_once_state.get(
+                    trigger_id, False
+                )
 
     def preload(self, chunk_ids) -> list[Any]:
         """Request several chunks in order (manual/preload helper)."""
@@ -225,6 +326,16 @@ class MapStreamer:
             "map_id": self.definition.map_id,
             "active_chunks": list(self.active_chunks),
             "loading_chunks": list(self.loading_chunks),
+            "layers": {
+                name: {
+                    "mode": self.layer_mode(name),
+                    "enabled": self.layer_enabled(name),
+                }
+                for name in self.definition.layers
+            },
+            "pinned_chunks": list(self.pinned_chunks()),
+            "active_biome": self.active_biome,
+            "diagnostics": self.streaming_diagnostics(),
             "chunks": chunk_info,
             "triggers": {
                 trigger_id: {
@@ -238,6 +349,130 @@ class MapStreamer:
 
     def set_policy(self, policy: Optional[StreamingPolicy]) -> None:
         self.policy = policy if policy is not None else ManualPolicy()
+
+    # ------------------------------------------------------------------ biomes
+    def biome_at(self, position) -> Optional[str]:
+        """Biome for a world position (volume overrides, then cell biome)."""
+        for binding in self._triggers.values():
+            trigger = binding.trigger
+            if (
+                trigger.enabled
+                and trigger.biome is not None
+                and trigger.contains(position)
+            ):
+                return trigger.biome
+        cell_id = self.definition.cell_at(position)
+        if cell_id is not None:
+            chunk = self.definition.chunks.get(cell_id)
+            if chunk is not None and chunk.biome is not None:
+                return chunk.biome
+        return self.definition.default_biome
+
+    def biome_parameters(self, name: Optional[str] = None) -> dict[str, Any]:
+        biome_name = name if name is not None else self.active_biome
+        if biome_name is None:
+            return {}
+        biome = self.definition.biomes.get(str(biome_name))
+        return dict(biome.parameters) if biome is not None else {}
+
+    def _update_biome(self) -> None:
+        anchors = self._policy_anchors()
+        if not anchors:
+            return
+        # Prefer the highest-weight anchor as the biome probe.
+        probe = max(anchors, key=lambda a: float(getattr(a, "weight", 1.0)))
+        try:
+            position = probe.position()
+        except Exception:
+            return
+        new_biome = self.biome_at(position)
+        if new_biome != self.active_biome:
+            self.active_biome = new_biome
+            self._dispatch_event("biome_changed", None)
+
+    # ------------------------------------------------------------------ pinning / cancel / diagnostics
+    def pin_chunk(self, chunk_id: str) -> bool:
+        """Pin a chunk so it stays loaded regardless of streaming policies."""
+        key = str(chunk_id)
+        if not self.definition.has_chunk(key):
+            raise KeyError(f"Unknown chunk '{key}' in map '{self.definition.map_id}'")
+        self._pinned.add(key)
+        if not self.is_loaded(key) and key not in self._loading:
+            self.request_chunk(key)
+        return True
+
+    def unpin_chunk(self, chunk_id: str) -> None:
+        self._pinned.discard(str(chunk_id))
+
+    def pinned_chunks(self) -> tuple[str, ...]:
+        return tuple(sorted(self._pinned))
+
+    def pin_chunks(self, chunk_ids) -> None:
+        for chunk_id in chunk_ids:
+            self.pin_chunk(chunk_id)
+
+    def unpin_chunks(self, chunk_ids) -> None:
+        for chunk_id in chunk_ids:
+            self.unpin_chunk(chunk_id)
+
+    def cancel_load(self, chunk_id: str) -> bool:
+        """Cancel an in-flight chunk load (its activation is discarded)."""
+        key = str(chunk_id)
+        if key not in self._loading:
+            return False
+        self._cancelled.add(key)
+        self._loading.discard(key)
+        return True
+
+    def streaming_diagnostics(self) -> dict[str, Any]:
+        return dict(self._diagnostics)
+
+    # ------------------------------------------------------------------ data layers
+    def layer_mode(self, layer: str) -> str:
+        cfg = self.definition.layers.get(str(layer), {})
+        return str(cfg.get("mode", "streamed")).lower()
+
+    def layer_enabled(self, layer: str) -> bool:
+        return bool(self._layer_enabled.get(str(layer), True))
+
+    def set_layer_enabled(self, layer: str, enabled: bool) -> None:
+        """Enable/disable a data layer; disabling unloads its loaded cells."""
+        key = str(layer)
+        enabled = bool(enabled)
+        self._layer_enabled[key] = enabled
+        if not enabled:
+            for chunk_id, chunk in list(self.chunks.items()):
+                if chunk.definition.layer == key:
+                    self.unload_chunk(chunk_id)
+        elif self.layer_mode(key) == "always":
+            self._load_always_layers()
+
+    def _layer_allows_policy_load(self, chunk_id: str) -> bool:
+        layer = self.definition.get_chunk(chunk_id).layer
+        if not self.layer_enabled(layer):
+            return False
+        return self.layer_mode(layer) == "streamed"
+
+    def _layer_locks_loaded(self, chunk_id: str) -> bool:
+        layer = self.definition.get_chunk(chunk_id).layer
+        return self.layer_mode(layer) == "always" and self.layer_enabled(layer)
+
+    def _load_always_layers(self) -> None:
+        for chunk_id, chunk in self.definition.chunks.items():
+            if self.layer_mode(chunk.layer) != "always":
+                continue
+            if not self.layer_enabled(chunk.layer):
+                continue
+            if self.is_loaded(chunk_id) or chunk_id in self._loading:
+                continue
+            if self.status_of(chunk_id) is ChunkStatus.FAILED:
+                continue
+            if len(self._loading) >= self.max_concurrent_loads:
+                return
+            try:
+                self.request_chunk(chunk_id)
+            except KeyError:
+                continue
 
     # ------------------------------------------------------------------ triggers
     def add_trigger(
@@ -256,17 +491,58 @@ class MapStreamer:
             anchor_tuple = (anchors,)
         else:
             anchor_tuple = tuple(anchors)
-        self._triggers[trigger.trigger_id] = _TriggerBinding(
-            trigger=trigger, anchors=anchor_tuple
-        )
+        binding = _TriggerBinding(trigger=trigger, anchors=anchor_tuple)
+        if trigger.once:
+            binding.completed_once = self._trigger_once_state.get(
+                trigger.trigger_id, False
+            )
+        self._triggers[trigger.trigger_id] = binding
         return trigger
 
     def remove_trigger(self, trigger_id: str) -> None:
         self._triggers.pop(str(trigger_id), None)
 
+    def trigger(self, trigger_id: str) -> Optional[MapTrigger]:
+        binding = self._triggers.get(str(trigger_id))
+        return binding.trigger if binding is not None else None
+
     def trigger_inside(self, trigger_id: str) -> bool:
         binding = self._triggers.get(str(trigger_id))
         return bool(binding is not None and binding.inside)
+
+    def add_event_listener(
+        self,
+        event: str,
+        callback: Callable[[str, MapTrigger, "MapStreamer"], None],
+    ) -> None:
+        """Subscribe to named trigger events (cutscenes, dialogs, gates...)."""
+        self._event_listeners.setdefault(str(event), []).append(callback)
+
+    def remove_event_listener(
+        self,
+        event: str,
+        callback: Callable[[str, MapTrigger, "MapStreamer"], None],
+    ) -> None:
+        listeners = self._event_listeners.get(str(event))
+        if not listeners:
+            return
+        try:
+            listeners.remove(callback)
+        except ValueError:
+            pass
+
+    def _dispatch_event(self, event: str, trigger: MapTrigger) -> None:
+        for callback in list(self._event_listeners.get(str(event), ())):
+            try:
+                callback(str(event), trigger, self)
+            except Exception:
+                continue
+
+    def set_state(self, key: str, value: Any = True) -> None:
+        self.state[str(key)] = value
+
+    def get_state(self, key: str, default: Any = None) -> Any:
+        return self.state.get(str(key), default)
 
     def _policy_anchors(self) -> list[Any]:
         anchors = getattr(self.policy, "anchors", None)
@@ -302,11 +578,37 @@ class MapStreamer:
             if self.is_loaded(chunk_id):
                 self.unload_chunk(chunk_id)
 
-    def _evaluate_triggers(self) -> None:
+    def _fire_trigger(self, binding: _TriggerBinding) -> None:
+        trigger = binding.trigger
+        binding.fired_this_entry = True
+        if trigger.once:
+            binding.completed_once = True
+            self._trigger_once_state[trigger.trigger_id] = True
+        if trigger.cooldown > 0.0:
+            binding.cooldown_remaining = trigger.cooldown
+        self._trigger_load(trigger.load_chunks)
+        self._trigger_unload(trigger.unload_chunks)
+        for key, value in trigger.set_state.items():
+            self.state[str(key)] = value
+        for event in trigger.events:
+            self._dispatch_event(event, trigger)
+        if trigger.on_enter is not None:
+            trigger.on_enter(self, trigger)
+
+    def _evaluate_triggers(self, dt: float = 0.0) -> None:
         if not self._triggers:
             return
         for binding in self._triggers.values():
             trigger = binding.trigger
+            if binding.cooldown_remaining > 0.0:
+                binding.cooldown_remaining = max(
+                    0.0, binding.cooldown_remaining - max(0.0, float(dt))
+                )
+            if not trigger.enabled:
+                if binding.inside:
+                    binding.inside = False
+                    binding.fired_this_entry = False
+                continue
             anchors = binding.anchors
             if anchors is None:
                 anchors = tuple(self._policy_anchors())
@@ -314,15 +616,18 @@ class MapStreamer:
             if inside and not binding.inside:
                 binding.inside = True
                 binding.fired_this_entry = False
-            if binding.inside and not binding.fired_this_entry:
-                if not (trigger.once and binding.completed_once) and self._condition_ok(trigger):
-                    binding.fired_this_entry = True
-                    if trigger.once:
-                        binding.completed_once = True
-                    self._trigger_load(trigger.load_chunks)
-                    self._trigger_unload(trigger.unload_chunks)
-                    if trigger.on_enter is not None:
-                        trigger.on_enter(self, trigger)
+            if binding.inside:
+                if (
+                    not binding.fired_this_entry
+                    and binding.cooldown_remaining <= 0.0
+                ):
+                    if not (trigger.once and binding.completed_once) and self._condition_ok(trigger):
+                        self._fire_trigger(binding)
+                if trigger.on_stay is not None:
+                    try:
+                        trigger.on_stay(self, trigger, dt)
+                    except Exception:
+                        pass
             if not inside and binding.inside:
                 binding.inside = False
                 if binding.fired_this_entry:
@@ -364,6 +669,7 @@ class MapStreamer:
         if self.status_of(key) is ChunkStatus.LOADING:
             self._loading.add(key)
             self._pending_handles.append(handle)
+            self._diagnostics["loads_started"] += 1
         return handle
 
     def _retry_dependents(self) -> None:
@@ -449,6 +755,14 @@ class MapStreamer:
 
     def update(self, dt: float) -> None:
         """Evaluate the streaming policy and apply load/unload decisions."""
+        import time as _time
+
+        start_time = _time.perf_counter()
+        budget = max(0.0, float(self.update_budget_ms)) / 1000.0
+
+        def _over_budget() -> bool:
+            return budget > 0.0 and (_time.perf_counter() - start_time) >= budget
+
         if self._loading:
             self._loading = {
                 cid
@@ -457,12 +771,19 @@ class MapStreamer:
             }
         decision = self.policy.evaluate(self)
         for chunk_id in decision.unload:
-            if self.is_loaded(chunk_id):
-                self.unload_chunk(chunk_id)
+            if not self.is_loaded(chunk_id):
+                continue
+            if chunk_id in self._pinned or self._layer_locks_loaded(chunk_id):
+                continue
+            self.unload_chunk(chunk_id)
         for chunk_id in decision.load:
+            if _over_budget():
+                break
             if len(self._loading) >= self.max_concurrent_loads:
                 break
             if self.is_loaded(chunk_id) or chunk_id in self._loading:
+                continue
+            if not self._layer_allows_policy_load(chunk_id):
                 continue
             if self.status_of(chunk_id) is ChunkStatus.FAILED:
                 continue
@@ -470,13 +791,45 @@ class MapStreamer:
                 self.request_chunk(chunk_id)
             except KeyError:
                 continue
-        self._evaluate_triggers()
+        if not _over_budget():
+            self._load_always_layers()
+            self._load_pinned()
+        self._evaluate_triggers(dt)
+        self._update_biome()
+        elapsed_ms = (_time.perf_counter() - start_time) * 1000.0
+        diag = self._diagnostics
+        diag["updates"] += 1
+        diag["last_update_ms"] = elapsed_ms
+        if elapsed_ms > diag["peak_update_ms"]:
+            diag["peak_update_ms"] = elapsed_ms
 
     # ------------------------------------------------------------------ callbacks (main thread)
+    def _load_pinned(self) -> None:
+        for chunk_id in self._pinned:
+            if self.is_loaded(chunk_id) or chunk_id in self._loading:
+                continue
+            if self.status_of(chunk_id) is ChunkStatus.FAILED:
+                continue
+            if len(self._loading) >= self.max_concurrent_loads:
+                return
+            try:
+                self.request_chunk(chunk_id)
+            except KeyError:
+                continue
+
     def _handle_chunk_loaded(self, key: str, scene: Scene) -> None:
         self._loading.discard(key)
+        if key in self._cancelled:
+            self._cancelled.discard(key)
+            self._diagnostics["loads_cancelled"] += 1
+            try:
+                self._streamer.unload_chunk(key)
+            except Exception:
+                pass
+            return
+        self._diagnostics["loads_completed"] += 1
         definition = self.definition.get_chunk(key)
-        entities, node_map = self._instantiate_scene(scene)
+        entities, node_map = self._instantiate_scene(scene, key)
         chunk = MapChunk(
             chunk_id=key,
             definition=definition,
@@ -499,12 +852,14 @@ class MapStreamer:
             self._on_chunk_unloaded(key)
 
     # ------------------------------------------------------------------ ECS ownership
-    def _instantiate_scene(self, scene: Scene) -> tuple[list[Any], dict[Any, SceneNode]]:
+    def _instantiate_scene(
+        self, scene: Scene, chunk_id: str
+    ) -> tuple[list[Any], dict[Any, SceneNode]]:
         ecs = self.app.ecs
         created: list[Any] = []
         node_map: dict[Any, SceneNode] = {}
 
-        def visit(node: SceneNode, parent) -> None:
+        def visit(node: SceneNode, parent, parent_path: str) -> None:
             entity = self.app.world.create_entity()
             ecs.add_transform(entity)
             ecs.set_trs(entity, node.position, node.rotation, node.scale)
@@ -512,16 +867,21 @@ class MapStreamer:
                 ecs.set_parent(entity, parent)
             created.append(entity)
             node_map[entity] = node
+            node_path = f"{parent_path}/{node.name}" if parent_path else node.name
+            world_id = f"{chunk_id}:{node_path}"
+            self._entity_ids[entity] = world_id
+            self._entities_by_id[world_id] = entity
             if self.component_binder is not None:
                 self.component_binder(self.app, entity, node)
             for child in node.children:
-                visit(child, entity)
+                visit(child, entity, node_path)
 
         try:
             for node in scene.nodes:
-                visit(node, None)
+                visit(node, None, "")
         except Exception:
             for entity in created:
+                self._entity_ids.pop(entity, None)
                 try:
                     if ecs.is_alive(entity):
                         self.app.world.destroy_entity(entity)
@@ -542,6 +902,9 @@ class MapStreamer:
                     except Exception:
                         pass
         for entity in chunk.entities:
+            world_id = self._entity_ids.pop(entity, None)
+            if world_id is not None:
+                self._entities_by_id.pop(world_id, None)
             try:
                 if ecs.is_alive(entity):
                     self.app.world.destroy_entity(entity)
@@ -685,6 +1048,22 @@ class MapModule(Module):
             map_id: streamer.debug_snapshot()
             for map_id, streamer in self.streamers.items()
         }
+
+    def save_state(self) -> dict[str, Any]:
+        """Serialize persistent state for every active map streamer."""
+        return {
+            "maps": {
+                map_id: streamer.save_state()
+                for map_id, streamer in self.streamers.items()
+            }
+        }
+
+    def load_state(self, data: dict[str, Any]) -> None:
+        """Restore state saved by ``save_state`` for matching streamers."""
+        for map_id, state in (data or {}).get("maps", {}).items():
+            streamer = self.streamers.get(str(map_id))
+            if streamer is not None:
+                streamer.load_state(state)
 
     def register_debug_options(self, options) -> None:
         """Contribute Map status rows to the Core F3 debug menu."""

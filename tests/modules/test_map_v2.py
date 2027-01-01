@@ -160,6 +160,60 @@ def test_prefab_inheritance_overrides_grid_placement_and_nesting():
     assert left["components"]["shape"]["kind"] == "box"
 
 
+def test_entity_stable_ids_and_save_state_roundtrip():
+    import engine
+    from pymordial_map import ManualPolicy
+
+    app = engine.Application(engine.AppConfig(name="map-state-test", headless=True))
+    module = MapModule()
+    app.add_module_instance(module)
+    app.start()
+    try:
+        definition = MapDefinition(
+            map_id="state-map",
+            chunks={
+                "a": ChunkDefinition(
+                    "a",
+                    nodes=({"name": "door"}, {"name": "chest"}),
+                )
+            },
+        )
+        streamer = module.create_streamer(app, definition, policy=ManualPolicy())
+        streamer.load_chunk("a")
+        chunk = streamer.chunk("a")
+        door = next(
+            entity
+            for entity in chunk.entities
+            if streamer.entity_id(entity) == "a:door"
+        )
+        chest = next(
+            entity
+            for entity in chunk.entities
+            if streamer.entity_id(entity) == "a:chest"
+        )
+        streamer.entity_state(door)["open"] = True
+        streamer.set_entity_state(chest, "looted", True)
+        streamer.set_state("quest_stage", 2)
+
+        snapshot = streamer.save_state()
+        streamer.unload_chunk("a")
+        assert streamer.entity_for_id("a:door") is None
+
+        streamer.load_chunk("a")
+        door2 = streamer.entity_for_id("a:door")
+        assert door2 is not None
+        assert streamer.entity_state(door2)["open"] is True
+        chest2 = streamer.entity_for_id("a:chest")
+        assert streamer.entity_state(chest2)["looted"] is True
+
+        streamer.set_state("quest_stage", 9)
+        streamer.load_state(snapshot)
+        assert streamer.get_state("quest_stage") == 2
+        assert streamer.save_state()["entity_state"]["a:door"]["open"] is True
+    finally:
+        app.shutdown()
+
+
 def test_map_module_discovers_module_component_binders():
     calls = []
 

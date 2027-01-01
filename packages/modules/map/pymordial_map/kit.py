@@ -120,9 +120,25 @@ class MapKit:
     def add_prefab(
         self,
         name: str,
-        nodes: Iterable[SceneNode | Mapping[str, Any]],
+        nodes: Iterable[SceneNode | Mapping[str, Any]] | Mapping[str, Any],
     ) -> Prefab:
-        raw_nodes = [_raw_node(node) for node in nodes]
+        if isinstance(nodes, Mapping) and any(
+            key in nodes for key in ("extends", "nodes", "overrides")
+        ):
+            entry = dict(nodes)
+            base_nodes: list[dict[str, Any]] = []
+            extends = entry.get("extends")
+            if extends:
+                base_nodes = self.template(str(extends))
+                if entry.get("overrides"):
+                    base_nodes = _apply_node_overrides(
+                        base_nodes, entry["overrides"]
+                    )
+            raw_nodes = base_nodes + [
+                _raw_node(node) for node in (entry.get("nodes") or ())
+            ]
+        else:
+            raw_nodes = [_raw_node(node) for node in nodes]
         prefab = Prefab(
             name=str(name),
             nodes=[SceneNode.from_dict(dict(node)) for node in raw_nodes],

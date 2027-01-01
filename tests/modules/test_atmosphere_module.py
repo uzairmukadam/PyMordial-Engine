@@ -263,6 +263,23 @@ def test_cloud_settings_api_updates_live_sources():
     assert source.shadow_strength == 0.4
 
 
+def test_set_parameters_applies_biome_payloads():
+    module = AtmosphereModule(AtmosphereSettings())
+    module.set_parameters(
+        {
+            "cloud_coverage_percent": 80,
+            "fog_enabled": True,
+            "fog_density": 0.06,
+            "sun_elevation": 12,
+            "unknown_key": 123,
+        }
+    )
+    assert module.cloud_coverage_percent == 80.0
+    assert module.fog.enabled is True
+    assert module.fog.density == 0.06
+    assert module.settings.sun_elevation == 12.0
+
+
 def test_volumetric_fog_source_registers_and_tracks_settings():
     module = AtmosphereModule(AtmosphereSettings())
     renderer = _FakeRenderer()

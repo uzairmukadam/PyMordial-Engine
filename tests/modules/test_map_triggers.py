@@ -141,3 +141,131 @@ def test_trigger_defaults_to_policy_anchors():
         assert streamer.trigger_inside("auto_anchor")
     finally:
         app.shutdown()
+
+
+def test_biomes_resolve_from_cells_and_trigger_volumes():
+    app, module = _setup()
+    try:
+        definition = MapDefinition.from_dict(
+            {
+                "schema_version": 2,
+                "map_id": "biome-map",
+                "default_biome": "clear",
+                "biomes": {
+                    "clear": {"parameters": {"cloud_coverage_percent": 40}},
+                    "dusk": {"parameters": {"sun_elevation": 5}},
+                },
+                "cells": [
+                    {
+                        "id": "a",
+                        "bounds": [0, 0, 0, 10, 10, 10],
+                        "biome": "clear",
+                        "nodes": [{"name": "a"}],
+                    },
+                    {
+                        "id": "b",
+                        "bounds": [10, 0, 0, 20, 10, 10],
+                        "biome": "dusk",
+                        "nodes": [{"name": "b"}],
+                    },
+                ],
+                "triggers": [
+                    {
+                        "id": "shrine",
+                        "shape": "sphere",
+                        "center": [15, 0, 5],
+                        "radius": 2.0,
+                        "biome": "clear",
+                    }
+                ],
+            }
+        )
+        position = [5.0, 0.0, 5.0]
+        anchor = MapAnchor(lambda: position)
+        policy = ManualPolicy()
+        policy.anchors = [anchor]
+        streamer = module.create_streamer(app, definition, policy=policy)
+        changes = []
+        streamer.add_event_listener(
+            "biome_changed",
+            lambda event, trigger, s: changes.append(s.active_biome),
+        )
+        _drive(streamer)
+        assert streamer.active_biome == "clear"
+
+        position[:] = [18.0, 0.0, 5.0]  # cell b = dusk
+        _drive(streamer)
+        assert streamer.active_biome == "dusk"
+        assert streamer.biome_parameters() == {"sun_elevation": 5}
+        assert changes[-1] == "dusk"
+
+        position[:] = [15.0, 0.0, 5.0]  # shrine volume overrides back to clear
+        _drive(streamer)
+        assert streamer.active_biome == "clear"
+    finally:
+        app.shutdown()
+
+
+def test_manifest_trigger_events_state_sphere_and_cooldown():
+    app, module = _setup()
+    try:
+        definition = MapDefinition.from_dict(
+            {
+                "schema_version": 2,
+                "map_id": "events-map",
+                "cells": [
+                    {"id": "a", "bounds": [0, 0, 0, 4, 4, 4], "nodes": [{"name": "a"}]}
+                ],
+                "triggers": [
+                    {
+                        "id": "gate_volume",
+                        "shape": "box",
+                        "bounds": [-2, -2, -2, 2, 2, 2],
+                        "events": ["gate:open", "dialog:greeting"],
+                        "set_state": {"gate_open": True},
+                        "load_chunks": ["a"],
+                        "once": True,
+                    },
+                    {
+                        "id": "sphere_volume",
+                        "shape": "sphere",
+                        "center": [10, 0, 0],
+                        "radius": 3,
+                        "events": ["cutscene:intro"],
+                    },
+                ],
+            }
+        )
+        position = [20.0, 0.0, 20.0]
+        anchor = MapAnchor(lambda: position)
+        streamer = module.create_streamer(app, definition, policy=ManualPolicy())
+        streamer.add_trigger(streamer.trigger("gate_volume"), anchor)
+        streamer.add_trigger(streamer.trigger("sphere_volume"), anchor)
+        received = []
+        streamer.add_event_listener(
+            "gate:open",
+            lambda event, trigger, s: received.append((event, trigger.trigger_id)),
+        )
+        streamer.add_event_listener(
+            "dialog:greeting",
+            lambda event, trigger, s: received.append((event, trigger.trigger_id)),
+        )
+        streamer.add_event_listener(
+            "cutscene:intro",
+            lambda event, trigger, s: received.append((event, trigger.trigger_id)),
+        )
+
+        position[:] = [0.0, 0.0, 0.0]
+        _drive(streamer)
+        assert streamer.is_loaded("a")
+        assert streamer.get_state("gate_open") is True
+        assert ("gate:open", "gate_volume") in received
+        assert ("dialog:greeting", "gate_volume") in received
+
+        # Sphere trigger fires when the anchor enters its volume.
+        position[:] = [11.0, 0.0, 0.0]
+        _drive(streamer)
+        assert streamer.trigger_inside("sphere_volume")
+        assert ("cutscene:intro", "sphere_volume") in received
+    finally:
+        app.shutdown()

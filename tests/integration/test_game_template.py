@@ -30,14 +30,19 @@ def test_template_map_builds_grid_cells_and_prefabs():
     from game_template.world import build_template_map
 
     definition = build_template_map()
-    assert len(definition.chunk_ids()) == 36
+    assert len(definition.chunk_ids()) == 101  # 10x10 grid cells + vault
     assert definition.grid is not None
     assert definition.cell_at((0.0, 0.0, 0.0)) == "0_0"
+    assert definition.default_biome == "clear"
+    assert {"clear", "forest", "snow", "dusk"} <= set(definition.biomes)
+    assert definition.layers["always"]["mode"] == "always"
+    assert definition.layers["quest"]["mode"] == "trigger_only"
     scene = definition.load_chunk_scene("0_0")
     assert scene.nodes
     names = [node.name for node in scene.nodes]
     assert any("ground" in name for name in names)
-    assert any("block" in name for name in names)
+    assert any("tree" in name for name in names)
+    assert any(trigger.biome == "dusk" for trigger in definition.triggers)
 
 
 def test_template_custom_font_and_style_load():

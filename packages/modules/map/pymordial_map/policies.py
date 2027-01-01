@@ -13,19 +13,26 @@ from typing import Any, Callable, Iterable, Optional
 
 
 class MapAnchor:
-    """A world position source used by streaming policies."""
+    """A world position source used by streaming policies.
 
-    def __init__(self, provider: Callable[[], Iterable[float]]) -> None:
+    ``weight`` allows multiple sources (player, cinematic camera, companion)
+    to influence priority ordering; higher weights prefer cells near them.
+    """
+
+    def __init__(
+        self, provider: Callable[[], Iterable[float]], weight: float = 1.0
+    ) -> None:
         self._provider = provider
+        self.weight = max(0.001, float(weight))
 
     def position(self) -> tuple[float, float, float]:
         value = self._provider()
         return (float(value[0]), float(value[1]), float(value[2]))
 
     @classmethod
-    def static(cls, position: Iterable[float]) -> "MapAnchor":
+    def static(cls, position: Iterable[float], weight: float = 1.0) -> "MapAnchor":
         p = (float(position[0]), float(position[1]), float(position[2]))
-        return cls(lambda: p)
+        return cls(lambda: p, weight=weight)
 
     @classmethod
     def from_entity(
@@ -362,6 +369,10 @@ class GridNeighborhoodPolicy(StreamingPolicy):
         if grid is None or not self.anchors:
             return StreamingDecision()
         use_3d = grid.is_3d and self.dimensions != "2d"
+        anchor_weights = [
+            max(0.001, float(getattr(anchor, "weight", 1.0)))
+            for anchor in self.anchors
+        ]
         anchor_cells = tuple(
             grid.cell_coords(anchor.position()) for anchor in self.anchors
         )
@@ -389,11 +400,11 @@ class GridNeighborhoodPolicy(StreamingPolicy):
             if coords is None:
                 return (10**9, -chunk.priority, chunk_id)
             best = 10**9
-            for anchor_cell in anchor_cells:
+            for index, anchor_cell in enumerate(anchor_cells):
                 d = sum(
                     (int(c) - int(a)) ** 2
                     for c, a in zip(coords, anchor_cell)
-                )
+                ) / anchor_weights[index]
                 if d < best:
                     best = d
             return (best, -chunk.priority, chunk_id)

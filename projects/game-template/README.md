@@ -85,9 +85,12 @@ In gameplay, press **ESC** to open the pause menu and return to the main menu.
 
 All menus use a shared bottom-left corner style. The main menu has **New
 Game**, **Continue**, **Options**, and **Exit**. New Game and Continue enter a
-streamed 6x6 grid test world (192 x 192 m) of modular prefabs and collected
-blocks streamed around the fly camera via `pymordial-map` (`RadiusPolicy`),
-with a fly camera.
+streamed showcase world (10x10 grid of 32 m cells, 320 x 320 m) exercising the
+full `pymordial-map` feature set: neighbor-ring streaming, pinned spawn cell,
+data layers (`always` landmark tower, `trigger_only` vault), nested/inherited
+prefabs with overrides, biome-driven atmosphere (clear/forest/snow/dusk), and
+trigger volumes (welcome dialog, gate that loads the vault, shrine biome
+override, cooldown wind gust).
 
 Fly camera controls:
 

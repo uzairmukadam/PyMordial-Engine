@@ -18,12 +18,14 @@ from typing import Any, Mapping, Optional
 
 from engine import Scene, SceneNode, deserialize_scene
 
+from pymordial_map.biomes import BiomeDefinition
 from pymordial_map.kit import MapKit, expand_scene_nodes, load_prefab_library
 from pymordial_map.schema import (
     SCHEMA_VERSION,
     MapValidationError,
     validate_map_dict,
 )
+from pymordial_map.triggers import MapTrigger
 
 
 def _bounds_tuple(values: Any) -> tuple[float, float, float, float, float, float]:
@@ -152,7 +154,8 @@ class ChunkDefinition:
     tags: tuple[str, ...] = ()
     priority: int = 0
     layer: str = "gameplay"
-    coords: Optional[tuple[int, int]] = None
+    biome: Optional[str] = None
+    coords: Optional[tuple[int, ...]] = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -165,6 +168,7 @@ class ChunkDefinition:
             self.source = str(self.source)
         self.priority = int(self.priority)
         self.layer = str(self.layer)
+        self.biome = str(self.biome) if self.biome is not None else None
         if self.coords is not None:
             self.coords = tuple(int(v) for v in self.coords)  # type: ignore[assignment]
         self.metadata = dict(self.metadata or {})
@@ -195,6 +199,8 @@ class ChunkDefinition:
             data["coords"] = [int(v) for v in self.coords]
         if self.layer and self.layer != "gameplay":
             data["layer"] = self.layer
+        if self.biome is not None:
+            data["biome"] = self.biome
         if self.depends_on:
             data["depends_on"] = list(self.depends_on)
         if self.tags:
@@ -219,6 +225,9 @@ class ChunkDefinition:
             tags=tuple(data.get("tags") or ()),
             priority=int(data.get("priority", 0) or 0),
             layer=str(data.get("layer", "gameplay")),
+            biome=(
+                str(data["biome"]) if data.get("biome") is not None else None
+            ),
             coords=parsed_coords,
             metadata=dict(data.get("metadata") or {}),
         )
@@ -245,9 +254,39 @@ class MapDefinition:
     kit: Optional[MapKit] = None
     grid: Optional[MapGrid] = None
     layers: dict[str, dict[str, Any]] = field(default_factory=dict)
+    biomes: dict[str, BiomeDefinition] = field(default_factory=dict)
+    default_biome: Optional[str] = None
+    triggers: tuple[MapTrigger, ...] = ()
     schema_version: int = SCHEMA_VERSION
 
     def __post_init__(self) -> None:
+        self.triggers = tuple(
+            trigger
+            if isinstance(trigger, MapTrigger)
+            else MapTrigger.from_dict(trigger)
+            for trigger in (self.triggers or ())
+        )
+        normalized_biomes: dict[str, BiomeDefinition] = {}
+        raw_biomes = self.biomes or {}
+        if isinstance(raw_biomes, (list, tuple)):
+            for entry in raw_biomes:
+                biome = (
+                    entry
+                    if isinstance(entry, BiomeDefinition)
+                    else BiomeDefinition.from_dict(entry)
+                )
+                normalized_biomes[biome.name] = biome
+        else:
+            for name, cfg in raw_biomes.items():
+                if isinstance(cfg, BiomeDefinition):
+                    normalized_biomes[str(name)] = cfg
+                else:
+                    normalized_biomes[str(name)] = BiomeDefinition.from_dict(
+                        cfg, name=str(name)
+                    )
+        self.biomes = normalized_biomes
+        if self.default_biome is not None:
+            self.default_biome = str(self.default_biome)
         if not isinstance(self.chunks, dict):
             self.chunks = {c.chunk_id: c for c in self.chunks}
         for key, chunk in list(self.chunks.items()):
@@ -262,7 +301,12 @@ class MapDefinition:
             for chunk in self.chunks.values():
                 if chunk.coords is not None and chunk.bounds == (0.0, 0.0, 0.0, 0.0, 0.0, 0.0):
                     chunk.bounds = self.grid.cell_bounds(chunk.coords)
-        self.layers = {str(k): dict(v or {}) for k, v in (self.layers or {}).items()}
+        normalized_layers: dict[str, dict[str, Any]] = {}
+        for name, cfg in (self.layers or {}).items():
+            entry = dict(cfg or {})
+            entry["mode"] = str(entry.get("mode", "streamed")).lower()
+            normalized_layers[str(name)] = entry
+        self.layers = normalized_layers
 
     @property
     def cells(self) -> dict[str, ChunkDefinition]:
@@ -341,6 +385,14 @@ class MapDefinition:
             data["grid"] = self.grid.to_dict()
         if self.layers:
             data["layers"] = {k: dict(v) for k, v in self.layers.items()}
+        if self.biomes:
+            data["biomes"] = {
+                name: biome.to_dict() for name, biome in self.biomes.items()
+            }
+        if self.default_biome is not None:
+            data["default_biome"] = self.default_biome
+        if self.triggers:
+            data["triggers"] = [trigger.to_dict() for trigger in self.triggers]
         return data
 
     @classmethod
@@ -383,6 +435,15 @@ class MapDefinition:
             kit=resolved_kit,
             grid=grid,
             layers=dict(data.get("layers") or {}),
+            biomes=dict(data.get("biomes") or {}),
+            default_biome=(
+                str(data["default_biome"])
+                if data.get("default_biome") is not None
+                else None
+            ),
+            triggers=tuple(
+                MapTrigger.from_dict(raw) for raw in (data.get("triggers") or ())
+            ),
         )
 
 

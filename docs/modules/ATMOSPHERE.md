@@ -103,6 +103,22 @@ volumetric light shafts; `shadow_strength` scales that shafting. Use
 `atmosphere.set_fog(density=..., falloff=..., ...)` to edit it live. Fog is
 disabled while the sky is hidden (menus).
 
+## Applying biome payloads
+
+`atmosphere.set_parameters({...})` applies a named parameter dict (for example
+from a map biome) to cloud, fog, night, sun and sky controls. Keys include
+`cloud_pattern`, `cloud_coverage_percent`, `cloud_thickness_percent`,
+`cloud_shadows_enabled`, `fog_enabled`, `fog_density`, `fog_falloff`,
+`fog_noise_strength`, `sun_elevation`, `sun_azimuth`, `time_of_day`,
+`moon_phase`, `star_density` and `sky_exposure`; unknown keys are ignored.
+
+```python
+streamer.add_event_listener(
+    "biome_changed",
+    lambda event, trigger, s: atmosphere.set_parameters(s.biome_parameters()),
+)
+```
+
 ## Debug options
 
 `AtmosphereModule.register_debug_options(options)` exposes the module's

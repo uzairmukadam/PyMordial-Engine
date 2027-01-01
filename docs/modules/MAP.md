@@ -39,6 +39,13 @@ system, ECS/world ownership and `Scene`/`SceneNode` JSON format.
 - `load_map_definition(path)`, `serialize_map_definition`, `deserialize_map_definition`
 - `MapComponentRegistry` — maps node `components` keys to main-thread binder
   callbacks `(app, entity, value, node)`
+- **Stable world IDs & persistence** — every streamed entity gets a stable id
+  `cell_id:node/path` (`streamer.entity_id(entity)`, `entity_for_id(id)`),
+  surviving unload/reload. `entity_state(entity)` returns a persistent delta
+  dict; `set_entity_state(entity, key, value)` writes it.
+  `streamer.save_state()` / `load_state(data)` serialize chunk state, entity
+  state, map state, trigger one-shot flags and layer toggles;
+  `MapModule.save_state()` / `load_state(data)` aggregate all streamers.
 - `MapStreamer` — async streaming runtime (wraps Core `WorldStreamer`),
   applies a `StreamingPolicy` in `update(dt)`, persists per-chunk delta state
 
@@ -49,7 +56,24 @@ system, ECS/world ownership and `Scene`/`SceneNode` JSON format.
   - `debug_snapshot()` / `MapModule.debug_snapshot()` for debug UI
 - `MapModule` (`pymordial.map`) — manages streamers and exposes manual
   `load_chunk` / `unload_chunk`
-- `MapAnchor` — world position source (`static`, `from_entity`, callable)
+- **Data layers** — manifest `layers` map (`mode`: `streamed`, `always`,
+  `trigger_only`, `disabled`). Cells reference a layer. `always` loads without
+  a policy and is protected from policy unload; `trigger_only` is skipped by
+  streaming policies (triggers/manual load still work); `set_layer_enabled(name,
+  bool)` toggles a layer and unloads its loaded cells when disabled.
+- **Streaming runtime depth** — `pin_chunk`/`pin_chunks`/`unpin_chunk` keep
+  cells loaded regardless of policies; `cancel_load(chunk_id)` discards an
+  in-flight load; `update_budget_ms` time-slices per-frame policy work;
+  `streaming_diagnostics()` reports loads started/completed/cancelled, update
+  timings and peaks.
+- **Biomes** — manifest `biomes` map of named parameter bags + `default_biome`;
+  cells reference a biome, trigger volumes may override it while occupied.
+  `streamer.active_biome`, `biome_at(position)`, `biome_parameters()`, and a
+  `biome_changed` event let games drive environment systems (for example
+  `AtmosphereModule.set_parameters(biome_parameters)`).
+- `MapAnchor` — world position source (`static`, `from_entity`, callable) with
+  optional `weight` for multi-source priority (higher weight prefers cells near
+  that anchor)
 - `StreamingPolicy` / `StreamingDecision` — policy contract
 - `ManualPolicy` — no automatic streaming (default)
 - `RadiusPolicy` — load/unload radii with hysteresis, `max_active` budget
@@ -68,8 +92,13 @@ system, ECS/world ownership and `Scene`/`SceneNode` JSON format.
   requests 3D rings when the grid is 3D.
 - `LinearPolicy` — ordered chunk window (`behind`/`ahead`) following an anchor
   or a manual current index
-- `MapTrigger` — box volume that loads/unloads chunks when anchors enter/exit,
-  with optional condition, one-shot mode and enter/exit callbacks
+- `MapTrigger` — box or sphere volume that loads/unloads chunks, sets map
+  state and dispatches named events when anchors enter/exit. Supports
+  condition gating, one-shot, cooldown, enter/exit/stay callbacks. Triggers
+  can be authored in the manifest (`triggers` section) and are auto-registered
+  by the streamer. Subscribe with `streamer.add_event_listener(event, fn)`
+  for game events (cutscenes, dialogs, gates); state helpers:
+  `streamer.set_state(...)`, `streamer.get_state(...)`.
 - `MapKit` — reusable prefab library; chunk nodes can reference `prefab`
   instances with optional transforms and `repeat`, expanded on the worker
   thread before ECS activation

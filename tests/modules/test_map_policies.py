@@ -73,6 +73,106 @@ def test_grid_neighborhood_policy_uses_fixed_rings_and_hysteresis():
         app.shutdown()
 
 
+def test_data_layers_control_streaming_modes_and_toggles():
+    from pymordial_map import (
+        ChunkDefinition,
+        MapDefinition,
+        StreamingDecision,
+        StreamingPolicy,
+    )
+
+    class _AllPolicy(StreamingPolicy):
+        def evaluate(self, streamer):
+            return StreamingDecision(load=tuple(streamer.definition.chunk_ids()))
+
+    app, module = _session(None)
+    try:
+        definition = MapDefinition(
+            map_id="layered",
+            layers={
+                "gameplay": {"mode": "streamed"},
+                "decor": {"mode": "streamed"},
+                "quest": {"mode": "trigger_only"},
+                "always": {"mode": "always"},
+            },
+            chunks={
+                "a": ChunkDefinition("a", nodes=({"name": "a"},), layer="gameplay"),
+                "b": ChunkDefinition("b", nodes=({"name": "b"},), layer="decor"),
+                "c": ChunkDefinition("c", nodes=({"name": "c"},), layer="quest"),
+                "d": ChunkDefinition("d", nodes=({"name": "d"},), layer="always"),
+            },
+        )
+        streamer = module.create_streamer(app, definition, policy=ManualPolicy())
+        _drive(streamer, 2)
+        assert streamer.is_loaded("d")  # always layer loads without a policy
+        assert not streamer.is_loaded("a")
+        assert not streamer.is_loaded("c")
+
+        streamer.set_policy(_AllPolicy())
+        _drive(streamer, 3)
+        assert streamer.is_loaded("a")
+        assert streamer.is_loaded("b")
+        assert not streamer.is_loaded("c")  # trigger-only layer skipped by policy
+
+        streamer.set_layer_enabled("decor", False)
+        assert not streamer.is_loaded("b")
+        streamer.set_layer_enabled("decor", True)
+        _drive(streamer, 2)
+        assert streamer.is_loaded("b")
+
+        snapshot = streamer.debug_snapshot()
+        assert snapshot["layers"]["always"]["mode"] == "always"
+        assert snapshot["layers"]["decor"]["enabled"] is True
+    finally:
+        app.shutdown()
+
+
+def test_pin_cancel_and_streaming_diagnostics():
+    from pymordial_map import StreamingDecision, StreamingPolicy
+
+    class _UnloadAllPolicy(StreamingPolicy):
+        def evaluate(self, streamer):
+            return StreamingDecision(unload=tuple(streamer.active_chunks))
+
+    app, module = _session(None)
+    try:
+        definition = MapDefinition(
+            map_id="pin-test",
+            chunks={
+                "a": ChunkDefinition("a", nodes=({"name": "a"},)),
+                "b": ChunkDefinition("b", nodes=({"name": "b"},)),
+            },
+        )
+        streamer = module.create_streamer(app, definition, policy=ManualPolicy())
+        streamer.load_chunk("a")
+        assert streamer.is_loaded("a")
+        streamer.pin_chunk("a")
+        assert streamer.pinned_chunks() == ("a",)
+
+        streamer.set_policy(_UnloadAllPolicy())
+        _drive(streamer, 2)
+        assert streamer.is_loaded("a")  # pinned chunks resist policy unloads
+        streamer.unpin_chunk("a")
+        _drive(streamer, 2)
+        assert not streamer.is_loaded("a")
+
+        # Cancel an in-flight load: its activation is discarded.
+        streamer.set_policy(ManualPolicy())
+        streamer.request_chunk("b")
+        assert streamer.cancel_load("b") is True
+        streamer.wait_for_pending(5.0)
+        streamer.update(1.0 / 60.0)
+        assert not streamer.is_loaded("b")
+
+        diag = streamer.streaming_diagnostics()
+        assert diag["loads_cancelled"] >= 1
+        assert diag["updates"] >= 2
+        snapshot = streamer.debug_snapshot()
+        assert "diagnostics" in snapshot and "pinned_chunks" in snapshot
+    finally:
+        app.shutdown()
+
+
 def test_grid_neighborhood_policy_supports_2d_and_3d_rings():
     from pymordial_map import ChunkDefinition, MapDefinition, MapGrid, GridNeighborhoodPolicy
 
