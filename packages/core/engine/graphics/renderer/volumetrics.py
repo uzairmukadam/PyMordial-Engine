@@ -286,6 +286,8 @@ class CloudSource(VolumeDensitySource):
     altitude_max: float = 2000.0
     coverage: float = 0.4
     density_threshold: float = 0.5
+    noise_scale: float = 0.01
+    contrast: float = 3.0
     noise_octaves: int = 4
     wind_direction: tuple[float, float, float] = (1.0, 0.0, 0.0)
     wind_speed: float = 2.0

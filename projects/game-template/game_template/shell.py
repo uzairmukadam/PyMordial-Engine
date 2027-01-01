@@ -72,6 +72,12 @@ class GameShell:
                 sun_light_cast_shadow=True,
                 animate_clouds=True,
                 cloud_speed=0.02,
+                cloud_altitude_min=15.0,
+                cloud_altitude_max=45.0,
+                cloud_coverage=0.58,
+                cloud_density=0.055,
+                cloud_noise_scale=0.02,
+                cloud_wind_speed=1.5,
             )
         )
         self.app.add_module_instance(self.menu_module)

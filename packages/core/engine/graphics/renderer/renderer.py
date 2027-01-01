@@ -42,6 +42,7 @@ from .ssrt_effects import SSRTGI, SSRTAmbientOcclusion, SSRTReflections, SSRTRef
 from .ssrt_shaders import SSRT_COMMON, SSRT_TRAVERSAL, SSRT_DIFFUSE, SSRT_SPECULAR, SSRT_REFRACTION
 from .ssrt_passes import SSRTGpuPasses, SSRTGpuResources, RenderQueue
 from .volumetric_system import VolumetricSettings, VolumetricSystem
+from .volumetrics import VolumeSourceType
 from .volumetric_passes import VolumetricPasses
 from .particle_system import GPUParticleSystem, ParticleEmitter, ParticleOutputMode
 from .presentation import PresentationSettings, PresentationPipeline, PresentationMode
@@ -1474,6 +1475,21 @@ class Renderer:
     def register_scene_light(self, light) -> None:
         self.scene.lights.append(light)
 
+    def register_volume_source(self, source):
+        """Register a volumetric density source with the renderer."""
+        system = getattr(self, "volumetric_system", None)
+        if system is None:
+            return None
+        system.register_source(source)
+        return source
+
+    def unregister_volume_source(self, source_id: str) -> bool:
+        """Remove a previously registered volumetric source by id."""
+        system = getattr(self, "volumetric_system", None)
+        if system is None:
+            return False
+        return bool(system.unregister_source(source_id))
+
     def clear_scene_lights(self) -> None:
         self.scene.lights.clear()
 
@@ -2362,11 +2378,21 @@ void main() {
         near_plane = self.settings.volumetric.near_distance
         far_plane = self.settings.volumetric.far_distance
         time = 0.0
+        for source in vsys.active_sources():
+            time = max(time, float(getattr(source, "animated_offset", 0.0)))
 
-        # Phase 1: GPU density injection into froxel grid.
-        vp_sys.render_density_injection(
-            depth_tex, inv_view_proj, near_plane, far_plane, time,
+        cloud_source = next(
+            (
+                s for s in vsys.active_sources()
+                if getattr(s, "source_type", None) == VolumeSourceType.CLOUD
+            ),
+            None,
         )
+        if cloud_source is None:
+            # Phase 1: GPU density injection into froxel grid.
+            vp_sys.render_density_injection(
+                depth_tex, inv_view_proj, near_plane, far_plane, time,
+            )
 
         # Phase 2: GPU particle simulation.
         vp_sys.render_particle_simulation(
@@ -2389,11 +2415,9 @@ void main() {
             grid_depth=grid.depth_slices,
         )
 
-        # Phase 4: Volumetric composition over OpaqueHDR.
-        # Copy _hdr_target into _hdr_scratch_target so render_composition does not
-        # clear _hdr_target before sampling it or bind it as both input and output.
-        radiance_tex = vsys.grid.radiance_texture
-        transmittance_tex = vsys.grid.transmittance_texture
+        # Phase 4: Volumetric cloud composition over OpaqueHDR.
+        # Copy _hdr_target into _hdr_scratch_target so composition does not
+        # bind the same texture as both input and output.
         opaque_hdr_input = self._hdr_target.color_texture
         if self._hdr_scratch_target is not None and self._copy_program is not None:
             self.graphics.device.begin_pass(self._hdr_scratch_target, clear=True)
@@ -2402,16 +2426,51 @@ void main() {
             self.graphics.device.draw_indexed(self._fullscreen_mesh, self._copy_program, index_count=3, instance_count=1)
             self.graphics.device.end_pass()
             opaque_hdr_input = self._hdr_scratch_target.color_texture
-        vp_sys.render_composition(
-            opaque_hdr_tex=opaque_hdr_input,
-            scene_depth_tex=depth_tex,
-            volume_radiance_tex=radiance_tex,
-            volume_transmittance_tex=transmittance_tex,
-            inv_view_projection=inv_view_proj,
-            near_plane=near_plane,
-            far_plane=far_plane,
-            output_target=self._hdr_target,
-        )
+        directional = next((l for l in view.lights if l.kind == "directional"), None)
+        if directional is not None:
+            light_dir = np.asarray(directional.direction, dtype=np.float32)
+            length = float(np.linalg.norm(light_dir))
+            sun_dir = (0.0, 1.0, 0.0) if length < 1e-6 else tuple(float(v) for v in (-light_dir / length))
+            sun_color = tuple(float(v) for v in directional.color)
+            sun_intensity = float(directional.intensity)
+        else:
+            sun_dir = (0.0, 1.0, 0.0)
+            sun_color = (1.0, 1.0, 1.0)
+            sun_intensity = 0.0
+        if cloud_source is not None:
+            cloud_scatter = tuple(
+                float(v) for v in getattr(cloud_source.material, "scattering_color", (0.8, 0.9, 1.0))
+            )
+            cloud_params = {
+                "altitude_min": float(getattr(cloud_source, "altitude_min", 60.0)),
+                "altitude_max": float(getattr(cloud_source, "altitude_max", 140.0)),
+                "coverage": float(getattr(cloud_source, "coverage", 0.45)),
+                "threshold": float(getattr(cloud_source, "density_threshold", 0.5)),
+                "density": float(getattr(cloud_source, "density", 0.12)),
+                "noise_scale": float(getattr(cloud_source, "noise_scale", 0.01)),
+                "contrast": float(getattr(cloud_source, "contrast", 3.0)),
+                "octaves": int(getattr(cloud_source, "noise_octaves", 3)),
+                "wind_direction": tuple(float(v) for v in getattr(cloud_source, "wind_direction", (1.0, 0.0, 0.35))),
+                "wind_speed": float(getattr(cloud_source, "wind_speed", 2.0)),
+                "anisotropy": float(getattr(cloud_source.material, "anisotropy", 0.35)),
+                "time": time,
+                "steps": 48,
+            }
+            vp_sys.render_cloud_composition(
+                opaque_hdr_tex=opaque_hdr_input,
+                scene_depth_tex=depth_tex,
+                inv_projection=inv_proj,
+                inv_view=inv_view,
+                camera_position=tuple(float(v) for v in camera_position),
+                sun_direction=sun_dir,
+                sun_color=sun_color,
+                sun_intensity=sun_intensity,
+                scattering_color=cloud_scatter,
+                ambient_color=tuple(float(v) for v in self.settings.ambient_color),
+                far_plane=far_plane,
+                cloud=cloud_params,
+                output_target=self._hdr_target,
+            )
 
         # Phase 5: GPU particle billboards (render into HDR after volume).
         vp_sys.render_particle_billboards(

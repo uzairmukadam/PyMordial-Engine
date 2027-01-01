@@ -121,6 +121,7 @@ class Application:
 
         self._started = False
         self._stopping = False
+        self.paused = False
 
     @property
     def is_running(self) -> bool:
@@ -341,6 +342,10 @@ class Application:
             self.loop.run(max_frames=self.config.max_frames)
         finally:
             self.shutdown()
+
+    def set_paused(self, paused: bool) -> None:
+        """Set the application simulation pause state for time-driven modules."""
+        self.paused = bool(paused)
 
     def stop(self) -> None:
         """Request the frame loop to stop.

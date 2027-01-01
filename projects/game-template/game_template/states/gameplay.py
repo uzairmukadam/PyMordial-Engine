@@ -30,6 +30,7 @@ class GameplayState(GameState):
     # ------------------------------------------------------------------ setup
     def enter(self, shell: "GameShell") -> None:
         self._shell = shell
+        shell.app.set_paused(False)
         if getattr(shell, "atmosphere", None) is not None:
             shell.atmosphere.set_sky_enabled(True)
         shell.app.start_world()
@@ -64,7 +65,7 @@ class GameplayState(GameState):
         add_box((1.5, 0.5, -1.5), (0.5, 0.5, 0.5), (0.2, 0.65, 0.9, 1.0))
 
         self._yaw = 0.0
-        self._pitch = -0.35
+        self._pitch = -0.12
         shell.camera.position = np.array([0.0, 3.0, 8.0], dtype=np.float32)
         self._sync_camera(shell)
 
@@ -93,6 +94,7 @@ class GameplayState(GameState):
         shell.menu_module.set_toggle_menu(pause_menu)
 
     def exit(self, shell: "GameShell") -> None:
+        shell.app.set_paused(False)
         shell.menu_module.set_toggle_menu(None)
         if shell.menu_module.is_open:
             shell.menu_module.close()
@@ -129,7 +131,9 @@ class GameplayState(GameState):
 
     def update(self, shell: "GameShell", dt: float) -> None:
         if shell.menu_module.is_open:
+            shell.app.set_paused(True)
             return
+        shell.app.set_paused(False)
         if shell.app.input_blocked:
             return
         input_service = shell.app.input

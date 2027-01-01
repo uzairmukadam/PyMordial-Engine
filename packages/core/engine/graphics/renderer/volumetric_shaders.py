@@ -24,17 +24,20 @@ VOL_COMMON = r"""
 // Given froxel UV (0..1) and slice index, reconstruct world-space position.
 vec3 vol_froxel_world_position(vec3 froxel_uv, int slice, mat4 inv_view_projection,
                                float near_plane, float far_plane, int depth_slices) {
-    // Map slice to depth using logarithmic distribution matching CPU side.
+    // Map slice to positive view-space distance using logarithmic distribution.
     float t = float(slice) / float(max(depth_slices - 1, 1));
-    float log_n = log2(far_plane / near_plane);
+    float log_n = log2(max(far_plane / max(near_plane, 0.001), 1.001));
     float depth = near_plane * pow(2.0, t * log_n);
-    // Reconstruct view-space position from froxel UV + depth.
-    vec4 ndc = vec4(froxel_uv.xy * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
-    vec4 view = inv_view_projection * ndc;
-    if (abs(view.w) > 1e-6) {
-        view = view / view.w;
+    // Convert view-space distance to NDC z for a standard perspective projection.
+    float n = max(near_plane, 0.001);
+    float f = max(far_plane, n + 0.001);
+    float ndc_z = (f + n) / (f - n) - (2.0 * f * n) / ((f - n) * max(depth, 0.001));
+    vec4 ndc = vec4(froxel_uv.xy * 2.0 - 1.0, ndc_z, 1.0);
+    vec4 world = inv_view_projection * ndc;
+    if (abs(world.w) > 1e-6) {
+        world = world / world.w;
     }
-    return view.xyz;
+    return world.xyz;
 }
 
 // Henyey-Greenstein phase function.
@@ -154,7 +157,8 @@ float vol_procedural_density(vec3 world_pos, float noise_scale, int octaves,
 float vol_cloud_density(vec3 world_pos, float altitude_min, float altitude_max,
                         float coverage, float threshold, int octaves,
                         vec3 wind_dir, float wind_speed, float time,
-                        float density, float density_multiplier) {
+                        float density, float density_multiplier,
+                        float noise_scale, float contrast) {
     float height = world_pos.y;
     if (height < altitude_min || height > altitude_max) {
         return 0.0;
@@ -163,9 +167,9 @@ float vol_cloud_density(vec3 world_pos, float altitude_min, float altitude_max,
     float h_falloff = 1.0 - abs(h_rel - 0.5) * 2.0;
     h_falloff = clamp(h_falloff, 0.0, 1.0);
     vec3 offset = wind_dir * wind_speed * time;
-    vec3 p = world_pos * 0.01 + offset;
+    vec3 p = world_pos * max(noise_scale, 0.0001) + offset;
     float n = vol_noise3d(p, octaves);
-    n = (n - coverage) * 3.0;
+    n = (n - max(coverage, threshold)) * max(contrast, 0.001);
     n = 1.0 / (1.0 + exp(-clamp(n, -10.0, 10.0)));
     return n * h_falloff * density * density_multiplier;
 }

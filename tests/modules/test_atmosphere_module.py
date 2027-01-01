@@ -126,3 +126,16 @@ def test_clouds_animate_over_time():
     module.on_update(None, 1.0)
     assert math.isclose(module.sky.cloud_offset[0], 1.0, abs_tol=1e-6)
     assert math.isclose(module.sky.cloud_offset[1], -0.5, abs_tol=1e-6)
+
+
+def test_atmosphere_animation_pauses_with_application():
+    from types import SimpleNamespace
+
+    module = AtmosphereModule(
+        AtmosphereSettings(cloud_speed=0.5, cloud_wind_direction=(2.0, -1.0))
+    )
+    before_x = module._cloud_offset[0]
+    module.on_update(SimpleNamespace(paused=True), 1.0)
+    assert module._cloud_offset[0] == before_x
+    module.on_update(SimpleNamespace(paused=False), 1.0)
+    assert module._cloud_offset[0] > before_x

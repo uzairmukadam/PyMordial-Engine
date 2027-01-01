@@ -153,10 +153,13 @@ class VolumetricPasses:
             + "uniform vec4 u_SourceBounds[8];\n"
             + "uniform vec4 u_SourceParams[8];\n"
             + "uniform int u_SourceTypes[8];\n"
+            + "uniform vec4 u_SourceCloud[8];\n"
+            + "uniform vec4 u_SourceWind[8];\n"
+            + "uniform int u_SourceOctaves[8];\n"
             + "void main() {\n"
             + "    vec2 uv = v_UV;\n"
             + "    float depth = texture(u_Depth, uv).r;\n"
-            + "    if (depth <= 0.0 || depth >= 1.0) {\n"
+            + "    if (depth <= 0.0) {\n"
             + "        out_Density = 0.0;\n"
             + "        return;\n"
             + "    }\n"
@@ -171,11 +174,13 @@ class VolumetricPasses:
             + "        int type = u_SourceTypes[s];\n"
             + "        vec4 bounds = u_SourceBounds[s];\n"
             + "        vec4 params = u_SourceParams[s];\n"
+            + "        vec4 cloud_params = u_SourceCloud[s];\n"
+            + "        vec4 wind_params = u_SourceWind[s];\n"
             + "        vec3 bmin = bounds.xyz;\n"
-            + "        vec3 bmax = bounds.wzy;\n"
-            + "        if (world_pos.x < bmin.x || world_pos.x > params.x ||\n"
-            + "            world_pos.y < bmin.y || world_pos.y > params.y ||\n"
-            + "            world_pos.z < bmin.z || world_pos.z > params.z) {\n"
+            + "        vec3 bmax = vec3(bounds.w, params.x, params.y);\n"
+            + "        if (world_pos.x < bmin.x || world_pos.x > bmax.x ||\n"
+            + "            world_pos.y < bmin.y || world_pos.y > bmax.y ||\n"
+            + "            world_pos.z < bmin.z || world_pos.z > bmax.z) {\n"
             + "            continue;\n"
             + "        }\n"
             + "        float d = 0.0;\n"
@@ -189,7 +194,12 @@ class VolumetricPasses:
             + "        } else if (type == 4) {\n"
             + "            d = vol_procedural_density(world_pos, params.x, int(params.y), params.z, params.w, 0.1, 1.0, 0.0, 0.0, u_Time);\n"
             + "        } else if (type == 5) {\n"
-            + "            d = vol_cloud_density(world_pos, params.x, params.y, params.z, params.w, 4, vec3(1,0,0), 1.0, u_Time, 0.1, 1.0);\n"
+            + "            d = vol_cloud_density(\n"
+            + "                world_pos, bmin.y, bmax.y,\n"
+            + "                cloud_params.x, cloud_params.y, u_SourceOctaves[s],\n"
+            + "                wind_params.xyz, wind_params.w, u_Time,\n"
+            + "                params.z, params.w, cloud_params.z, cloud_params.w\n"
+            + "            );\n"
             + "        }\n"
             + "        total_density += d;\n"
             + "    }\n"
@@ -250,6 +260,157 @@ class VolumetricPasses:
             ShaderStage.FRAGMENT: gfx.create_shader(ShaderStage.FRAGMENT, comp_frag, "vol_comp.frag"),
         }, name="vol_composition")
 
+        # Direct raymarched volumetric clouds over the opaque HDR frame.
+        cloud_frag = """#version 450 core
+in vec2 v_UV;
+layout(location=0) out vec4 out_Color;
+uniform sampler2D u_OpaqueHDR;
+uniform sampler2D u_SceneDepth;
+uniform mat4 u_InvProjection;
+uniform mat4 u_InvView;
+uniform vec3 u_CameraPosition;
+uniform vec3 u_SunDirection;
+uniform vec3 u_SunColor;
+uniform float u_SunIntensity;
+uniform vec3 u_ScatteringColor;
+uniform vec3 u_AmbientColor;
+uniform float u_FarPlane;
+uniform float u_CloudAltitudeMin;
+uniform float u_CloudAltitudeMax;
+uniform float u_CloudCoverage;
+uniform float u_CloudThreshold;
+uniform float u_CloudDensity;
+uniform float u_CloudNoiseScale;
+uniform float u_CloudContrast;
+uniform int u_CloudOctaves;
+uniform vec3 u_CloudWindDirection;
+uniform float u_CloudWindSpeed;
+uniform float u_CloudTime;
+uniform float u_CloudAnisotropy;
+uniform int u_CloudSteps;
+
+float cloud_hash(vec3 p) {
+    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.x + p.y) * p.z);
+}
+float cloud_noise(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    vec3 u = f * f * (3.0 - 2.0 * f);
+    float n000 = cloud_hash(i);
+    float n100 = cloud_hash(i + vec3(1.0, 0.0, 0.0));
+    float n010 = cloud_hash(i + vec3(0.0, 1.0, 0.0));
+    float n110 = cloud_hash(i + vec3(1.0, 1.0, 0.0));
+    float n001 = cloud_hash(i + vec3(0.0, 0.0, 1.0));
+    float n101 = cloud_hash(i + vec3(1.0, 0.0, 1.0));
+    float n011 = cloud_hash(i + vec3(0.0, 1.0, 1.0));
+    float n111 = cloud_hash(i + vec3(1.0, 1.0, 1.0));
+    float x00 = mix(n000, n100, u.x);
+    float x10 = mix(n010, n110, u.x);
+    float x01 = mix(n001, n101, u.x);
+    float x11 = mix(n011, n111, u.x);
+    return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z);
+}
+float cloud_fbm(vec3 p, int octaves) {
+    float total = 0.0;
+    float amplitude = 0.5;
+    float norm = 0.0;
+    for (int i = 0; i < octaves; ++i) {
+        total += amplitude * cloud_noise(p);
+        norm += amplitude;
+        p = p * 2.03 + vec3(11.7, 5.3, 8.1);
+        amplitude *= 0.5;
+    }
+    return total / max(norm, 0.001);
+}
+void main() {
+    vec2 uv = v_UV;
+    vec3 opaque = texture(u_OpaqueHDR, uv).rgb;
+    float depth = texture(u_SceneDepth, uv).r;
+    vec4 view_h = u_InvProjection * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+    vec3 view_dir = normalize(view_h.xyz / max(abs(view_h.w), 1e-6));
+    vec3 dir = normalize((u_InvView * vec4(view_dir, 0.0)).xyz);
+    float max_dist = u_FarPlane;
+    if (depth > 0.0 && depth < 1.0) {
+        vec4 vp = u_InvProjection * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+        vec3 vpos = vp.xyz / max(abs(vp.w), 1e-6);
+        max_dist = min(u_FarPlane, length(vpos));
+    }
+    vec3 origin = u_CameraPosition;
+    float t0 = 0.0;
+    float t1 = max_dist;
+    if (abs(dir.y) > 1e-5) {
+        float ta = (u_CloudAltitudeMin - origin.y) / dir.y;
+        float tb = (u_CloudAltitudeMax - origin.y) / dir.y;
+        t0 = max(t0, min(ta, tb));
+        t1 = min(t1, max(ta, tb));
+    } else if (origin.y < u_CloudAltitudeMin || origin.y > u_CloudAltitudeMax) {
+        out_Color = vec4(opaque, 1.0);
+        return;
+    }
+    if (t1 <= t0) {
+        out_Color = vec4(opaque, 1.0);
+        return;
+    }
+    int steps = max(u_CloudSteps, 1);
+    float dt = (t1 - t0) / float(steps);
+    float jitter = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+    vec3 wind = u_CloudWindDirection * u_CloudWindSpeed * u_CloudTime;
+    vec3 sun_dir = normalize(u_SunDirection);
+    float cos_theta = dot(dir, sun_dir);
+    // Broad soft lobe: bright cloud bodies with gentle sun-direction shaping.
+    float phase = 0.55 + 0.45 * max(cos_theta, 0.0);
+    vec3 sun_light = u_SunColor * u_SunIntensity * phase * 0.45;
+    vec3 radiance = vec3(0.0);
+    float transmittance = 1.0;
+    float height_span = max(u_CloudAltitudeMax - u_CloudAltitudeMin, 0.001);
+    for (int i = 0; i < steps; ++i) {
+        if (transmittance < 0.01) break;
+        float t = t0 + dt * (float(i) + jitter);
+        vec3 p = origin + dir * t;
+        float h = clamp((p.y - u_CloudAltitudeMin) / height_span, 0.0, 1.0);
+        vec3 np = (p + wind) * u_CloudNoiseScale;
+        float warp = cloud_noise(np * 1.7 + vec3(3.1, 7.7, 1.3));
+        vec3 warped = np + vec3(warp - 0.5) * 0.55;
+        float n = cloud_fbm(warped, u_CloudOctaves);
+        float detail_fade = 1.0 - smoothstep(80.0, 300.0, t);
+        float detail = cloud_noise(warped * 4.7);
+        n += (detail - 0.5) * 0.1 * detail_fade;
+        n -= (1.0 - detail) * 0.06;
+        float vh = h + (warp - 0.5) * 0.24;
+        float h_falloff = smoothstep(0.0, 0.34, vh) *
+            (1.0 - smoothstep(0.66, 1.0, vh));
+        float threshold = clamp(max(u_CloudCoverage, u_CloudThreshold), 0.0, 0.95);
+        float softness = mix(0.34, 0.16, clamp(u_CloudContrast / 6.0, 0.0, 1.0));
+        float cloud = smoothstep(threshold, threshold + softness, n);
+        float distance_fade = 1.0 - smoothstep(160.0, 420.0, t);
+        float density = cloud * h_falloff * distance_fade * u_CloudDensity;
+        if (density <= 0.00001) continue;
+        vec3 extinction = u_ScatteringColor * density;
+        vec3 T = exp(-extinction * dt);
+        float t_avg = (T.r + T.g + T.b) / 3.0;
+        float height_light = mix(0.75, 1.0, smoothstep(0.05, 0.9, h));
+        // Cheap soft self-shadowing: keep shadows lifted so clouds stay white.
+        vec3 shadow_np = (p + sun_dir * height_span * 0.35 + wind) * u_CloudNoiseScale;
+        float shadow_density = cloud_fbm(
+            shadow_np + vec3(warp - 0.5) * 0.55, 2
+        );
+        float sun_occlusion = 1.0 -
+            smoothstep(threshold, threshold + softness, shadow_density) * 0.15;
+        vec3 light = sun_light * height_light * sun_occlusion
+            + u_AmbientColor * 1.0;
+        radiance += transmittance * u_ScatteringColor * light * (1.0 - t_avg);
+        transmittance *= t_avg;
+    }
+    out_Color = vec4(opaque * transmittance + radiance, 1.0);
+}
+"""
+        self._programs["cloud_composition"] = gfx.create_program({
+            ShaderStage.VERTEX: gfx.create_shader(ShaderStage.VERTEX, fs_vert, "vol_cloud.vert"),
+            ShaderStage.FRAGMENT: gfx.create_shader(ShaderStage.FRAGMENT, cloud_frag, "vol_cloud.frag"),
+        }, name="vol_cloud_composition")
+
     # ------------------------------------------------------------------ passes
     def render_density_injection(
         self,
@@ -306,6 +467,25 @@ class VolumetricPasses:
                     VolumeSourceType.CLOUD: 5,
                 }.get(source.source_type, 7)
                 gfx.device.set_uniform(prog, f"u_SourceTypes[{s_idx}]", type_index)
+                cloud_params = (0.0, 0.0, 0.01, 3.0)
+                wind_params = (0.0, 0.0, 0.0, 0.0)
+                octaves = 4
+                if source.source_type == VolumeSourceType.CLOUD:
+                    cloud_params = (
+                        float(getattr(source, "coverage", 0.4)),
+                        float(getattr(source, "density_threshold", 0.5)),
+                        float(getattr(source, "noise_scale", 0.01)),
+                        float(getattr(source, "contrast", 3.0)),
+                    )
+                    wind = getattr(source, "wind_direction", (1.0, 0.0, 0.0))
+                    wind_params = (
+                        float(wind[0]), float(wind[1]), float(wind[2]),
+                        float(getattr(source, "wind_speed", 1.0)),
+                    )
+                    octaves = int(getattr(source, "noise_octaves", 4))
+                gfx.device.set_uniform(prog, f"u_SourceCloud[{s_idx}]", cloud_params)
+                gfx.device.set_uniform(prog, f"u_SourceWind[{s_idx}]", wind_params)
+                gfx.device.set_uniform(prog, f"u_SourceOctaves[{s_idx}]", octaves)
             gfx.device.draw_indexed(self._resources.fullscreen_mesh, prog, index_count=3, instance_count=1)
             gfx.device.end_pass()
             self.diagnostics["density_injection_passes"] += 1
@@ -349,6 +529,60 @@ class VolumetricPasses:
         gfx.device.set_uniform(prog, "u_FarPlane", far_plane)
         gfx.device.set_uniform(prog, "u_DepthSlices", grid.depth_slices)
         gfx.device.set_uniform(prog, "u_Slice", 0)
+        gfx.device.draw_indexed(self._resources.fullscreen_mesh, prog, index_count=3, instance_count=1)
+        gfx.device.end_pass()
+        self.diagnostics["composition_passes"] += 1
+
+    def render_cloud_composition(
+        self,
+        opaque_hdr_tex: TextureHandle,
+        scene_depth_tex: TextureHandle,
+        inv_projection: np.ndarray,
+        inv_view: np.ndarray,
+        camera_position: tuple[float, float, float],
+        sun_direction: tuple[float, float, float],
+        sun_color: tuple[float, float, float],
+        sun_intensity: float,
+        scattering_color: tuple[float, float, float],
+        ambient_color: tuple[float, float, float],
+        far_plane: float,
+        cloud: dict,
+        output_target: object | None = None,
+    ) -> None:
+        """Raymarch module-configured cloud density and composite over HDR."""
+        prog = self._programs.get("cloud_composition")
+        if prog is None:
+            return
+        gfx = self.graphics
+        gfx.device.begin_pass(output_target, clear=True)
+        gfx.device.bind_texture(opaque_hdr_tex, unit=0)
+        gfx.device.bind_texture(scene_depth_tex, unit=1)
+        gfx.device.set_uniform(prog, "u_OpaqueHDR", 0)
+        gfx.device.set_uniform(prog, "u_SceneDepth", 1)
+        gfx.device.set_uniform(prog, "u_InvProjection", inv_projection)
+        gfx.device.set_uniform(prog, "u_InvView", inv_view)
+        gfx.device.set_uniform(prog, "u_CameraPosition", tuple(float(v) for v in camera_position))
+        gfx.device.set_uniform(prog, "u_SunDirection", tuple(float(v) for v in sun_direction))
+        gfx.device.set_uniform(prog, "u_SunColor", tuple(float(v) for v in sun_color))
+        gfx.device.set_uniform(prog, "u_SunIntensity", float(sun_intensity))
+        gfx.device.set_uniform(prog, "u_ScatteringColor", tuple(float(v) for v in scattering_color))
+        gfx.device.set_uniform(prog, "u_AmbientColor", tuple(float(v) for v in ambient_color))
+        gfx.device.set_uniform(prog, "u_FarPlane", float(far_plane))
+        gfx.device.set_uniform(prog, "u_CloudAltitudeMin", float(cloud.get("altitude_min", 60.0)))
+        gfx.device.set_uniform(prog, "u_CloudAltitudeMax", float(cloud.get("altitude_max", 140.0)))
+        gfx.device.set_uniform(prog, "u_CloudCoverage", float(cloud.get("coverage", 0.45)))
+        gfx.device.set_uniform(prog, "u_CloudThreshold", float(cloud.get("threshold", 0.5)))
+        gfx.device.set_uniform(prog, "u_CloudDensity", float(cloud.get("density", 0.12)))
+        gfx.device.set_uniform(prog, "u_CloudNoiseScale", float(cloud.get("noise_scale", 0.01)))
+        gfx.device.set_uniform(prog, "u_CloudContrast", float(cloud.get("contrast", 3.0)))
+        gfx.device.set_uniform(prog, "u_CloudOctaves", int(cloud.get("octaves", 3)))
+        gfx.device.set_uniform(
+            prog, "u_CloudWindDirection", tuple(float(v) for v in cloud.get("wind_direction", (1.0, 0.0, 0.35)))
+        )
+        gfx.device.set_uniform(prog, "u_CloudWindSpeed", float(cloud.get("wind_speed", 2.0)))
+        gfx.device.set_uniform(prog, "u_CloudTime", float(cloud.get("time", 0.0)))
+        gfx.device.set_uniform(prog, "u_CloudAnisotropy", float(cloud.get("anisotropy", 0.35)))
+        gfx.device.set_uniform(prog, "u_CloudSteps", int(cloud.get("steps", 32)))
         gfx.device.draw_indexed(self._resources.fullscreen_mesh, prog, index_count=3, instance_count=1)
         gfx.device.end_pass()
         self.diagnostics["composition_passes"] += 1

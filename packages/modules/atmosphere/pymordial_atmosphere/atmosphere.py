@@ -18,6 +18,7 @@ import numpy as np
 
 from engine import Module, build_manifest
 from engine.graphics.renderer import RenderLight
+from engine.graphics.renderer.volumetrics import CloudSource, VolumeMaterial
 
 from pymordial_atmosphere.sky import SKY_SHADER, SkySettings
 
@@ -43,6 +44,21 @@ class AtmosphereSettings:
     animate_clouds: bool = True
     cloud_speed: float = 0.012
     cloud_wind_direction: tuple[float, float] = (1.0, 0.35)
+    # Volumetric cloud layer policy.
+    clouds_enabled: bool = True
+    cloud_altitude_min: float = 60.0
+    cloud_altitude_max: float = 140.0
+    cloud_coverage: float = 0.56
+    cloud_density_threshold: float = 0.5
+    cloud_density: float = 0.05
+    cloud_noise_scale: float = 0.015
+    cloud_contrast: float = 3.0
+    cloud_noise_octaves: int = 4
+    cloud_wind_direction_3d: tuple[float, float, float] = (1.0, 0.0, 0.35)
+    cloud_wind_speed: float = 2.0
+    cloud_scattering_color: tuple[float, float, float] = (0.92, 0.95, 1.0)
+    cloud_absorption_color: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    cloud_anisotropy: float = 0.35
     # Optional renderer sky parameters; defaults to a fresh SkySettings().
     sky: SkySettings | None = None
 
@@ -64,6 +80,7 @@ class AtmosphereModule(Module):
         self.sky.enabled = bool(self.settings.sky_enabled)
         self.renderer = None
         self.sun_light: RenderLight | None = None
+        self.cloud_source: CloudSource | None = None
         self._cloud_offset: list[float] = [
             float(self.sky.cloud_offset[0]),
             float(self.sky.cloud_offset[1]),
@@ -135,8 +152,65 @@ class AtmosphereModule(Module):
         if self.settings.drive_sun_light and self.sun_light is None:
             self.sun_light = RenderLight(kind="directional")
             renderer.register_scene_light(self.sun_light)
+        self._sync_cloud_source(renderer)
         self.sync()
         return renderer
+
+    def _sync_cloud_source(self, renderer) -> None:
+        enabled = bool(self.settings.clouds_enabled and self.sky.enabled)
+        if not self.settings.clouds_enabled:
+            if self.cloud_source is not None:
+                self.cloud_source.enabled = False
+            return
+        wind = self.settings.cloud_wind_direction_3d
+        if self.cloud_source is None:
+            self.cloud_source = CloudSource(
+                source_id="atmosphere_clouds",
+                enabled=enabled,
+                density=float(self.settings.cloud_density),
+                altitude_min=float(self.settings.cloud_altitude_min),
+                altitude_max=float(self.settings.cloud_altitude_max),
+                coverage=float(self.settings.cloud_coverage),
+                density_threshold=float(self.settings.cloud_density_threshold),
+                noise_scale=float(self.settings.cloud_noise_scale),
+                contrast=float(self.settings.cloud_contrast),
+                noise_octaves=int(self.settings.cloud_noise_octaves),
+                wind_direction=(float(wind[0]), float(wind[1]), float(wind[2])),
+                wind_speed=float(self.settings.cloud_wind_speed),
+                material=VolumeMaterial(
+                    density_multiplier=1.0,
+                    scattering_color=tuple(float(v) for v in self.settings.cloud_scattering_color),
+                    absorption_color=tuple(float(v) for v in self.settings.cloud_absorption_color),
+                    anisotropy=float(self.settings.cloud_anisotropy),
+                ),
+            )
+            register = getattr(renderer, "register_volume_source", None)
+            if callable(register):
+                register(self.cloud_source)
+        else:
+            source = self.cloud_source
+            source.enabled = enabled
+            source.density = float(self.settings.cloud_density)
+            source.altitude_min = float(self.settings.cloud_altitude_min)
+            source.altitude_max = float(self.settings.cloud_altitude_max)
+            source.bounds = (
+                -1e4, source.altitude_min, -1e4,
+                1e4, source.altitude_max, 1e4,
+            )
+            source.coverage = float(self.settings.cloud_coverage)
+            source.density_threshold = float(self.settings.cloud_density_threshold)
+            source.noise_scale = float(self.settings.cloud_noise_scale)
+            source.contrast = float(self.settings.cloud_contrast)
+            source.noise_octaves = int(self.settings.cloud_noise_octaves)
+            source.wind_direction = (float(wind[0]), float(wind[1]), float(wind[2]))
+            source.wind_speed = float(self.settings.cloud_wind_speed)
+            source.material.scattering_color = tuple(
+                float(v) for v in self.settings.cloud_scattering_color
+            )
+            source.material.absorption_color = tuple(
+                float(v) for v in self.settings.cloud_absorption_color
+            )
+            source.material.anisotropy = float(self.settings.cloud_anisotropy)
 
     def sun_lighting(self) -> tuple[tuple[float, float, float], float]:
         """Derive directional sun color/intensity from the sky model."""
@@ -211,11 +285,18 @@ class AtmosphereModule(Module):
                     set_ambient(self.ambient_color())
                 except Exception:
                     pass
+        if self.cloud_source is not None:
+            self._sync_cloud_source(self.renderer) if self.renderer is not None else None
 
     def on_update(self, app, dt: float) -> None:
+        if app is not None and bool(getattr(app, "paused", False)):
+            return
+        steps = max(0.0, float(dt))
         if self.settings.animate_clouds:
             wx, wy = self.settings.cloud_wind_direction
-            speed = float(self.settings.cloud_speed) * float(dt)
+            speed = float(self.settings.cloud_speed) * steps
             self._cloud_offset[0] += float(wx) * speed
             self._cloud_offset[1] += float(wy) * speed
+        if self.cloud_source is not None:
+            self.cloud_source.animated_offset += steps
         self.sync()
