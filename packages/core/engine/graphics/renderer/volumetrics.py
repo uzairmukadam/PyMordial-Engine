@@ -303,6 +303,10 @@ class CloudSource(VolumeDensitySource):
     lighting_scale: float = 1.0
     wind_direction: tuple[float, float, float] = (1.0, 0.0, 0.0)
     wind_speed: float = 2.0
+    # Quality controls: explicit raymarch steps (0 = derive from quality) and
+    # the distance over which the cloud layer is rendered.
+    steps: int = 0
+    view_distance: float = 420.0
 
     def __post_init__(self) -> None:
         VolumeDensitySource.__post_init__(self)
@@ -357,6 +361,8 @@ class FogSource(VolumeDensitySource):
     noise_scale: float = 0.05
     wind_speed: float = 0.5
     wind_direction: tuple[float, float, float] = (1.0, 0.0, 0.0)
+    # Explicit raymarch step override (0 = derive from quality).
+    steps: int = 0
 
     def __post_init__(self) -> None:
         VolumeDensitySource.__post_init__(self)

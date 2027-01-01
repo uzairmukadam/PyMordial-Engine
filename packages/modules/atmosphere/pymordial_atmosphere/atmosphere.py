@@ -59,7 +59,8 @@ class AtmosphereSettings:
     cloud_scattering_color: tuple[float, float, float] = (0.92, 0.95, 1.0)
     cloud_absorption_color: tuple[float, float, float] = (0.0, 0.0, 0.0)
     cloud_anisotropy: float = 0.35
-    cloud_quality: str = "high"
+    cloud_steps: int = 56
+    cloud_view_distance: float = 420.0
     sky: SkySettings | None = None
     fog: FogSettings | None = None
 
@@ -246,6 +247,27 @@ class AtmosphereModule(Module):
         )
         options.add_number(
             section,
+            "CLOUD STEPS",
+            8,
+            128,
+            lambda: float(self.cloud_steps),
+            lambda value: self.set_cloud_settings(steps=int(round(float(value)))),
+            step=4.0,
+            integer=True,
+            formatter=lambda value: str(int(round(float(value)))),
+        )
+        options.add_number(
+            section,
+            "CLOUD VIEW DISTANCE",
+            50.0,
+            1000.0,
+            lambda: self.cloud_view_distance,
+            lambda value: self.set_cloud_settings(view_distance=float(value)),
+            step=25.0,
+            formatter=lambda value: f"{int(round(float(value)))} M",
+        )
+        options.add_number(
+            section,
             "TIME OF DAY",
             0.0,
             24.0,
@@ -400,6 +422,17 @@ class AtmosphereModule(Module):
             lambda value: self.set_fog(max_distance=float(value)),
             step=10.0,
             formatter=lambda value: f"{int(round(float(value)))} M",
+        )
+        options.add_number(
+            fog_section,
+            "FOG STEPS",
+            8,
+            96,
+            lambda: float(self.fog.steps),
+            lambda value: self.set_fog(steps=int(round(float(value)))),
+            step=4.0,
+            integer=True,
+            formatter=lambda value: str(int(round(float(value)))),
         )
         options.add_number(
             fog_section,
@@ -704,7 +737,8 @@ class AtmosphereModule(Module):
             "scattering_color": tuple(float(v) for v in s.cloud_scattering_color),
             "absorption_color": tuple(float(v) for v in s.cloud_absorption_color),
             "anisotropy": float(s.cloud_anisotropy),
-            "quality": str(s.cloud_quality),
+            "steps": int(s.cloud_steps),
+            "view_distance": float(s.cloud_view_distance),
         }
 
     @staticmethod
@@ -736,7 +770,8 @@ class AtmosphereModule(Module):
             lighting_scale=float(layer.get("lighting_scale", 1.0)),
             wind_direction=tuple(float(v) for v in layer.get("wind_direction", (1.0, 0.0, 0.35))),
             wind_speed=float(layer.get("wind_speed", 1.5)),
-            quality=str(layer.get("quality", "medium")),
+            steps=max(1, int(layer.get("steps", 56))),
+            view_distance=float(layer.get("view_distance", 420.0)),
             material=VolumeMaterial(
                 density_multiplier=1.0,
                 scattering_color=tuple(float(v) for v in layer.get("scattering_color", (0.92, 0.95, 1.0))),
@@ -766,7 +801,8 @@ class AtmosphereModule(Module):
         source.lighting_scale = float(layer.get("lighting_scale", 1.0))
         source.wind_direction = tuple(float(v) for v in layer.get("wind_direction", (1.0, 0.0, 0.35)))
         source.wind_speed = float(layer.get("wind_speed", 1.5))
-        source.quality = str(layer.get("quality", "medium"))
+        source.steps = max(1, int(layer.get("steps", 56)))
+        source.view_distance = float(layer.get("view_distance", 420.0))
         source.material.scattering_color = tuple(
             float(v) for v in layer.get("scattering_color", (0.92, 0.95, 1.0))
         )
@@ -836,7 +872,7 @@ class AtmosphereModule(Module):
         source.noise_scale = float(max(0.001, f.noise_scale))
         source.wind_speed = float(max(0.0, f.wind_speed))
         source.wind_direction = self._wind_vector(f.wind_direction_degrees)
-        source.quality = str(f.quality)
+        source.steps = max(1, int(f.steps))
         source.enabled = bool(
             f.enabled and self.sky.enabled and source.density > 0.0
         )
@@ -887,6 +923,18 @@ class AtmosphereModule(Module):
         return float(self.settings.cloud_thickness_percent)
 
     @property
+    def cloud_steps(self) -> int:
+        if self._cloud_layers:
+            return int(self._cloud_layers[0].get("steps", 56))
+        return int(self.settings.cloud_steps)
+
+    @property
+    def cloud_view_distance(self) -> float:
+        if self._cloud_layers:
+            return float(self._cloud_layers[0].get("view_distance", 420.0))
+        return float(self.settings.cloud_view_distance)
+
+    @property
     def cloud_wind_speed(self) -> float:
         if self._cloud_layers:
             return float(
@@ -920,6 +968,8 @@ class AtmosphereModule(Module):
         thickness_percent: float | None = None,
         wind_speed: float | None = None,
         wind_direction: float | None = None,
+        steps: int | None = None,
+        view_distance: float | None = None,
     ) -> None:
         """Edit cloud formation parameters at runtime.
 
@@ -940,6 +990,10 @@ class AtmosphereModule(Module):
             self.settings.cloud_wind_speed = float(max(0.0, wind_speed))
         if wind_direction is not None:
             self.settings.cloud_wind_direction_3d = self._wind_vector(wind_direction)
+        if steps is not None:
+            self.settings.cloud_steps = int(max(1, steps))
+        if view_distance is not None:
+            self.settings.cloud_view_distance = float(max(1.0, view_distance))
         for layer in self._cloud_layers:
             if pattern is not None:
                 layer["pattern"] = str(pattern)
@@ -955,6 +1009,10 @@ class AtmosphereModule(Module):
                 layer["wind_speed"] = float(max(0.0, wind_speed))
             if wind_direction is not None:
                 layer["wind_direction"] = self._wind_vector(wind_direction)
+            if steps is not None:
+                layer["steps"] = int(max(1, steps))
+            if view_distance is not None:
+                layer["view_distance"] = float(max(1.0, view_distance))
         if self.renderer is not None:
             self._apply_cloud_layers(self._cloud_layers)
         self.sync()

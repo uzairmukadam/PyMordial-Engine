@@ -238,14 +238,20 @@ def test_cloud_settings_api_updates_live_sources():
         pattern="stratus",
         coverage_percent=70.0,
         thickness_percent=85.0,
+        steps=64,
+        view_distance=600.0,
     )
     source = module.cloud_sources[0]
     assert source.noise_style == 1
     assert source.coverage_percent == 70.0
     assert source.thickness_percent == 85.0
+    assert source.steps == 64
+    assert source.view_distance == 600.0
     assert module.cloud_pattern == "stratus"
     assert module.cloud_coverage_percent == 70.0
     assert module.cloud_thickness_percent == 85.0
+    assert module.cloud_steps == 64
+    assert module.cloud_view_distance == 600.0
 
 
 def test_volumetric_fog_source_registers_and_tracks_settings():

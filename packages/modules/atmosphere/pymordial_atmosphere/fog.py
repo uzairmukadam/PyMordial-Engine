@@ -24,7 +24,7 @@ class FogSettings:
     noise_scale: float = 0.05
     wind_speed: float = 0.5
     wind_direction_degrees: float = 0.0
-    quality: str = "medium"
+    steps: int = 40
 
 
 __all__ = ["FogSettings"]

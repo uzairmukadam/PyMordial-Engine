@@ -282,6 +282,7 @@ uniform float u_CloudThreshold;
 uniform float u_CloudCoveragePercent;
 uniform float u_CloudThickness;
 uniform float u_CloudDensity;
+uniform float u_CloudViewDistance;
 uniform float u_CloudNoiseScale;
 uniform float u_CloudContrast;
 uniform int u_CloudOctaves;
@@ -423,7 +424,8 @@ void main() {
         float threshold = 1.0 - coverage;
         float softness = mix(0.34, 0.16, clamp(u_CloudContrast / 6.0, 0.0, 1.0));
         float cloud = smoothstep(threshold, threshold + softness, n);
-        float distance_fade = 1.0 - smoothstep(160.0, 420.0, t);
+        float view_distance = max(u_CloudViewDistance, 1.0);
+        float distance_fade = 1.0 - smoothstep(view_distance * 0.4, view_distance, t);
         float thickness = mix(0.65, 1.5, clamp(u_CloudThickness / 100.0, 0.0, 1.0));
         float density = cloud * h_falloff * distance_fade * u_CloudDensity * thickness;
         if (density <= 0.00001) continue;
@@ -780,6 +782,9 @@ void main() {
         gfx.device.set_uniform(prog, "u_CloudCoveragePercent", float(cloud.get("coverage_percent", 35.0)))
         gfx.device.set_uniform(prog, "u_CloudThickness", float(cloud.get("thickness_percent", 50.0)))
         gfx.device.set_uniform(prog, "u_CloudDensity", float(cloud.get("density", 0.12)))
+        gfx.device.set_uniform(
+            prog, "u_CloudViewDistance", float(cloud.get("view_distance", 420.0))
+        )
         gfx.device.set_uniform(prog, "u_CloudNoiseScale", float(cloud.get("noise_scale", 0.01)))
         gfx.device.set_uniform(prog, "u_CloudContrast", float(cloud.get("contrast", 3.0)))
         gfx.device.set_uniform(prog, "u_CloudOctaves", int(cloud.get("octaves", 3)))

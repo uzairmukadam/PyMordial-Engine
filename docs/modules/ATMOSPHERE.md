@@ -85,7 +85,11 @@ atmosphere.bind_renderer(renderer)
   `max_distance`, `shadow_strength`
 - `scattering_color`, `anisotropy`, `sun_scatter`, `ambient_multiplier`
 - `noise_strength`, `noise_scale`, `wind_speed`, `wind_direction_degrees`
-- `quality` (`low`/`medium`/`high`/`ultra` raymarch steps)
+- `steps` (raymarch step count, default 40)
+
+Cloud quality is fully numeric: `AtmosphereSettings.cloud_steps` (default 56)
+and `cloud_view_distance` (raymarch draw distance, default 420), editable via
+`set_cloud_settings(steps=..., view_distance=...)`.
 
 The module registers a Core `FogSource` with the renderer. Core runs a
 depth-aware raymarched height-fog pass over the opaque HDR frame before cloud
@@ -102,9 +106,10 @@ parameters to the Core F3 menu with ranges and formatters: cloud pattern,
 coverage, thickness, speed and direction; time of day and day cycle; moon
 phase, brightness, moonlight and star density; sun elevation/azimuth, ambient
 intensity and sky exposure, plus sky/cloud toggles and a `VOLUMETRIC FOG`
-section (toggle, density, base height, falloff, max distance, sun scatter,
-ambient, anisotropy, noise, wind). Getters read live module state, so the rows
-stay accurate when a game changes values elsewhere.
+section (toggle, density, base height, falloff, max distance, start distance,
+light shafts, sun scatter, ambient, anisotropy, noise, wind, quality and
+steps) plus cloud step count and view distance. Getters read live module
+state, so the rows stay accurate when a game changes values elsewhere.
 
 ## Weather presets
 

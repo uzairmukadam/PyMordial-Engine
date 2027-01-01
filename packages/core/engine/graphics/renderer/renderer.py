@@ -2441,7 +2441,8 @@ void main() {
                 "time": float(getattr(fog_source, "animated_offset", 0.0)),
                 "start_distance": float(getattr(fog_source, "start_distance", 0.0)),
                 "shadow_strength": float(getattr(fog_source, "shadow_strength", 1.0)),
-                "steps": quality_steps.get(
+                "steps": int(getattr(fog_source, "steps", 0))
+                or quality_steps.get(
                     str(getattr(fog_source, "quality", "medium")).lower(), 32
                 ),
             }
@@ -2544,8 +2545,12 @@ void main() {
                 "wind_direction": tuple(float(v) for v in getattr(cloud_source, "wind_direction", (1.0, 0.0, 0.35))),
                 "wind_speed": float(getattr(cloud_source, "wind_speed", 2.0)),
                 "anisotropy": float(getattr(cloud_source.material, "anisotropy", 0.35)),
+                "view_distance": float(getattr(cloud_source, "view_distance", 420.0)),
                 "time": time,
-                "steps": quality_steps.get(str(getattr(cloud_source, "quality", "medium")).lower(), 40),
+                "steps": int(getattr(cloud_source, "steps", 0))
+                or quality_steps.get(
+                    str(getattr(cloud_source, "quality", "medium")).lower(), 40
+                ),
             }
             vp_sys.render_cloud_composition(
                 opaque_hdr_tex=opaque_hdr_input,
