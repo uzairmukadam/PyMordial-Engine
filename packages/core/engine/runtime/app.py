@@ -101,6 +101,14 @@ class Application:
             DebugMenuSystem() if debug_menu_on else None
         )
         self._input_blockers: list = []
+        # Interactive developer menus block gameplay input through the standard
+        # Application input blocker path.
+        self.register_input_blocker(
+            lambda: bool(
+                self.debug_menu is not None
+                and self.debug_menu.blocks_game_input
+            )
+        )
 
         # Register kernel configuration variables.
         self.config_registry.register(CVar("engine.fixed_hz", self.config.fixed_hz, "Fixed simulation frequency in Hz"))

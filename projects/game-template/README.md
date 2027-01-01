@@ -82,8 +82,15 @@ MainMenuState -> GameplayState -> MainMenuState
 In gameplay, press **ESC** to open the pause menu and return to the main menu.
 
 All menus use a shared bottom-left corner style. The main menu has **New
-Game**, **Continue**, **Options**, and **Exit**. New Game and Continue
-currently enter a black gameplay screen.
+Game**, **Continue**, **Options**, and **Exit**. New Game and Continue enter a
+simple 3D scene with a floor, two cubes, and a fly camera.
+
+Fly camera controls:
+
+- **W/A/S/D** — fly horizontally
+- **Mouse** — look
+- **Space / Left Ctrl** — up / down
+- **ESC** — pause menu
 
 The **Options** screen is owned by the template itself and uses the module's
 generic `ChoiceItem` and `SliderItem` controls to edit resolution, scaling,

@@ -144,6 +144,20 @@ def test_start_window_starts_input_and_graphics():
         app.shutdown()
 
 
+def test_debug_menu_registers_as_input_blocker():
+    from engine.debug import MENU_GRAPHICS
+
+    app = engine.Application(
+        engine.AppConfig(name="debug-blocker-test", debug_menu=True, max_frames=0)
+    )
+    assert app.debug_menu is not None
+    assert app.input_blocked is False
+    app.debug_menu.open_menu(MENU_GRAPHICS)
+    assert app.input_blocked is True
+    app.debug_menu.close()
+    assert app.input_blocked is False
+
+
 def test_app_config_validation():
     try:
         engine.AppConfig(fixed_hz=0)
