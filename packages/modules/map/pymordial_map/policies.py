@@ -138,6 +138,293 @@ class RadiusPolicy(StreamingPolicy):
 
 
 @dataclass(slots=True)
+class SpatialRadiusPolicy(StreamingPolicy):
+    """Radius streaming accelerated by a spatial hash for irregular cells.
+
+    Instead of scanning every chunk for distance every frame, candidate chunks
+    are gathered from a spatial-hash query around each anchor. Works for
+    arbitrary 3D bounds (irregular interiors, corridors, outer-space volumes).
+    """
+
+    anchors: list[MapAnchor] = field(default_factory=list)
+    load_radius: float = 32.0
+    unload_radius: float = 48.0
+    max_active: int = 0
+    bucket_size: float = 32.0
+    _index: object = field(default=None, init=False, repr=False)
+    _index_key: tuple = field(default=(), init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.load_radius <= 0.0:
+            raise ValueError("load_radius must be > 0")
+        if self.unload_radius < self.load_radius:
+            raise ValueError("unload_radius must be >= load_radius")
+        self.anchors = list(self.anchors)
+        self.max_active = max(0, int(self.max_active))
+
+    def _ensure_index(self, definition):
+        key = (id(definition), float(self.bucket_size))
+        if self._index is None or self._index_key != key:
+            from pymordial_map.spatial import ChunkSpatialIndex
+
+            self._index = ChunkSpatialIndex(definition, self.bucket_size)
+            self._index_key = key
+        return self._index
+
+    def evaluate(self, streamer) -> StreamingDecision:
+        if not self.anchors:
+            return StreamingDecision()
+        definition = streamer.definition
+        index = self._ensure_index(definition)
+        from pymordial_map.spatial import chunk_center_distance
+
+        positions = [anchor.position() for anchor in self.anchors]
+        loaded = set(streamer.active_chunks)
+        loading = set(streamer.loading_chunks)
+
+        unload: list[str] = []
+        distances: dict[str, float] = {}
+        for chunk_id in loaded:
+            chunk = definition.chunks.get(chunk_id)
+            if chunk is None:
+                continue
+            distance = min(
+                chunk_center_distance(chunk, position) for position in positions
+            )
+            distances[chunk_id] = distance
+            if distance > self.unload_radius:
+                unload.append(chunk_id)
+        kept = [chunk_id for chunk_id in loaded if chunk_id not in unload]
+
+        candidates: set[str] = set()
+        for position in positions:
+            candidates.update(index.query_sphere(position, self.load_radius))
+        scored: list[tuple[float, int, str]] = []
+        for chunk_id in candidates:
+            if chunk_id in loaded or chunk_id in loading:
+                continue
+            chunk = definition.chunks.get(chunk_id)
+            if chunk is None:
+                continue
+            distance = min(
+                chunk_center_distance(chunk, position) for position in positions
+            )
+            if distance <= self.load_radius:
+                scored.append((distance, -chunk.priority, chunk_id))
+        scored.sort()
+
+        capacity: Optional[int] = None
+        if self.max_active > 0:
+            capacity = max(0, self.max_active - len(kept) - len(loading))
+        load: list[str] = []
+        for _, _, chunk_id in scored:
+            if capacity is not None and len(load) >= capacity:
+                break
+            load.append(chunk_id)
+
+        if self.max_active > 0 and len(kept) > self.max_active:
+            ordered = sorted(
+                kept,
+                key=lambda cid: distances.get(cid, math.inf),
+                reverse=True,
+            )
+            unload.extend(ordered[: len(kept) - self.max_active])
+        return StreamingDecision(tuple(load), tuple(unload))
+
+
+@dataclass(slots=True)
+class GridNeighborhoodPolicy(StreamingPolicy):
+    """Grid-native streaming policy with fixed cell rings around anchors.
+
+    Instead of computing distances to every chunk each frame, the policy maps
+    each anchor position to its ``MapGrid`` cell (O(1)) and enumerates a fixed
+    ring of cell offsets around it. Load/unload decisions use precomputed
+    integer offset lists and dictionary lookups only — no per-chunk distance
+    math and no sqrt. Ring sets are cached until an anchor crosses a cell
+    boundary.
+    """
+
+    anchors: list[MapAnchor] = field(default_factory=list)
+    # Chebyshev radius in cells for loading (1 = 3x3 block, 2 = 5x5, ...).
+    load_radius_cells: int = 1
+    # Outer keep radius for hysteresis; must be >= load_radius_cells.
+    unload_radius_cells: int = 2
+    # Maximum active chunks (loaded + loading); 0 means unlimited.
+    max_active: int = 0
+    # "square" (Chebyshev), "diamond" (Manhattan) or "circle" (Euclidean
+    # squared test on integer offsets).
+    shape: str = "square"
+    # "auto" uses 3D rings only when the MapGrid has a 3D cell size; "2d" or
+    # "3d" force the ring dimensions (3D rings still require a 3D grid).
+    dimensions: str = "auto"
+    _offset_cache: dict = field(default_factory=dict, init=False, repr=False)
+    _ring_cache: dict = field(default_factory=dict, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self.load_radius_cells = max(0, int(self.load_radius_cells))
+        self.unload_radius_cells = max(
+            self.load_radius_cells, int(self.unload_radius_cells)
+        )
+        self.max_active = max(0, int(self.max_active))
+        self.anchors = list(self.anchors)
+        self.shape = str(self.shape).lower()
+        if self.shape not in ("square", "diamond", "circle"):
+            raise ValueError("shape must be 'square', 'diamond' or 'circle'")
+        self.dimensions = str(self.dimensions).lower()
+        if self.dimensions not in ("auto", "2d", "3d"):
+            raise ValueError("dimensions must be 'auto', '2d' or '3d'")
+
+    def _offsets(self, radius: int, use_3d: bool) -> tuple[tuple[int, ...], ...]:
+        key = (radius, use_3d)
+        cached = self._offset_cache.get(key)
+        if cached is not None:
+            return cached
+        result: list[tuple[int, ...]] = []
+        r2 = radius * radius
+        if use_3d:
+            for dz in range(-radius, radius + 1):
+                for dy in range(-radius, radius + 1):
+                    for dx in range(-radius, radius + 1):
+                        if self.shape == "diamond":
+                            if abs(dx) + abs(dy) + abs(dz) > radius:
+                                continue
+                        elif self.shape == "circle":
+                            if dx * dx + dy * dy + dz * dz > r2:
+                                continue
+                        result.append((dx, dy, dz))
+            result.sort(
+                key=lambda o: (
+                    o[0] * o[0] + o[1] * o[1] + o[2] * o[2],
+                    o[2],
+                    o[1],
+                    o[0],
+                )
+            )
+        else:
+            for dz in range(-radius, radius + 1):
+                for dx in range(-radius, radius + 1):
+                    if self.shape == "diamond":
+                        if abs(dx) + abs(dz) > radius:
+                            continue
+                    elif self.shape == "circle":
+                        if dx * dx + dz * dz > r2:
+                            continue
+                    result.append((dx, dz))
+            result.sort(key=lambda o: (o[0] * o[0] + o[1] * o[1], o[1], o[0]))
+        cached = tuple(result)
+        self._offset_cache[key] = cached
+        return cached
+
+    def _ring_ids(
+        self,
+        streamer,
+        anchor_cells: tuple[tuple[int, ...], ...],
+        radius: int,
+        use_3d: bool,
+    ) -> set[str]:
+        cache_key = (anchor_cells, radius, use_3d)
+        cached = self._ring_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        definition = streamer.definition
+        grid = definition.grid
+        chunks = definition.chunks
+        offsets = self._offsets(radius, use_3d)
+        ids: set[str] = set()
+        grid_is_3d = grid.is_3d
+        for anchor in anchor_cells:
+            if grid_is_3d:
+                ax, ay, az = anchor[0], anchor[1], anchor[2]
+                if use_3d:
+                    for dx, dy, dz in offsets:
+                        cell_id = grid.cell_id((ax + dx, ay + dy, az + dz))
+                        if cell_id in chunks:
+                            ids.add(cell_id)
+                else:
+                    for dx, dz in offsets:
+                        cell_id = grid.cell_id((ax + dx, ay, az + dz))
+                        if cell_id in chunks:
+                            ids.add(cell_id)
+            else:
+                ax, az = anchor[0], anchor[1]
+                for dx, dz in offsets:
+                    cell_id = grid.cell_id((ax + dx, az + dz))
+                    if cell_id in chunks:
+                        ids.add(cell_id)
+        if len(self._ring_cache) > 8:
+            self._ring_cache.clear()
+        self._ring_cache[cache_key] = ids
+        return ids
+
+    def evaluate(self, streamer) -> StreamingDecision:
+        definition = streamer.definition
+        grid = definition.grid
+        if grid is None or not self.anchors:
+            return StreamingDecision()
+        use_3d = grid.is_3d and self.dimensions != "2d"
+        anchor_cells = tuple(
+            grid.cell_coords(anchor.position()) for anchor in self.anchors
+        )
+        desired = self._ring_ids(
+            streamer, anchor_cells, self.load_radius_cells, use_3d
+        )
+        keep = (
+            desired
+            if self.unload_radius_cells == self.load_radius_cells
+            else self._ring_ids(
+                streamer, anchor_cells, self.unload_radius_cells, use_3d
+            )
+        )
+        loaded = set(streamer.active_chunks)
+        loading = set(streamer.loading_chunks)
+
+        unload = [
+            chunk_id for chunk_id in loaded if chunk_id not in keep
+        ]
+
+        # Nearest anchors first; simple integer metric on grid offsets.
+        def _score(chunk_id: str):
+            chunk = definition.chunks[chunk_id]
+            coords = chunk.coords
+            if coords is None:
+                return (10**9, -chunk.priority, chunk_id)
+            best = 10**9
+            for anchor_cell in anchor_cells:
+                d = sum(
+                    (int(c) - int(a)) ** 2
+                    for c, a in zip(coords, anchor_cell)
+                )
+                if d < best:
+                    best = d
+            return (best, -chunk.priority, chunk_id)
+
+        candidates = [
+            chunk_id
+            for chunk_id in desired
+            if chunk_id not in loaded and chunk_id not in loading
+        ]
+        candidates.sort(key=_score)
+        kept = [chunk_id for chunk_id in loaded if chunk_id not in unload]
+
+        capacity: Optional[int] = None
+        if self.max_active > 0:
+            capacity = max(
+                0, self.max_active - len(kept) - len(loading)
+            )
+        load: list[str] = []
+        for chunk_id in candidates:
+            if capacity is not None and len(load) >= capacity:
+                break
+            load.append(chunk_id)
+
+        if self.max_active > 0 and len(kept) > self.max_active:
+            kept_sorted = sorted(kept, key=_score)
+            extra = len(kept) - self.max_active
+            unload.extend(kept_sorted[-extra:])
+        return StreamingDecision(tuple(load), tuple(unload))
+
+
+@dataclass(slots=True)
 class LinearPolicy(StreamingPolicy):
     """Ordered chunk progression: load current window, unload the rest.
 
@@ -222,5 +509,7 @@ __all__ = [
     "StreamingPolicy",
     "ManualPolicy",
     "RadiusPolicy",
+    "SpatialRadiusPolicy",
+    "GridNeighborhoodPolicy",
     "LinearPolicy",
 ]

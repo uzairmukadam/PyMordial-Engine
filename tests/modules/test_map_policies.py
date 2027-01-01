@@ -41,6 +41,125 @@ def _drive(streamer, steps=1):
         streamer.wait_for_pending(5.0)
 
 
+def test_grid_neighborhood_policy_uses_fixed_rings_and_hysteresis():
+    from pymordial_map import ChunkDefinition, MapDefinition, MapGrid, GridNeighborhoodPolicy
+
+    app, module = _session(None)
+    try:
+        grid = MapGrid(cell_size=(10.0, 10.0))
+        chunks = {
+            grid.cell_id((x, z)): ChunkDefinition.grid_cell(
+                grid, (x, z), nodes=({"name": f"{x}_{z}"},)
+            )
+            for x in range(-1, 2)
+            for z in range(-1, 2)
+        }
+        definition = MapDefinition("grid-policy", grid=grid, chunks=chunks)
+        position = [5.0, 0.0, 5.0]  # cell (0, 0)
+        policy = GridNeighborhoodPolicy(
+            anchors=[MapAnchor(lambda: position)],
+            load_radius_cells=1,
+            unload_radius_cells=2,
+        )
+        streamer = module.create_streamer(app, definition, policy=policy)
+        _drive(streamer, 4)
+        assert set(streamer.active_chunks) == set(chunks)
+
+        # Move to an empty area far away: everything is unloaded.
+        position[:] = [500.0, 0.0, 500.0]
+        _drive(streamer, 2)
+        assert streamer.active_chunks == ()
+    finally:
+        app.shutdown()
+
+
+def test_grid_neighborhood_policy_supports_2d_and_3d_rings():
+    from pymordial_map import ChunkDefinition, MapDefinition, MapGrid, GridNeighborhoodPolicy
+
+    app, module = _session(None)
+    try:
+        grid = MapGrid(cell_size=(10.0, 10.0, 10.0))
+        chunks = {}
+        for x in range(-1, 2):
+            for y in range(-1, 2):
+                for z in range(-1, 2):
+                    coords = (x, y, z)
+                    chunks[grid.cell_id(coords)] = ChunkDefinition.grid_cell(
+                        grid, coords, nodes=({"name": f"{x}_{y}_{z}"},)
+                    )
+        definition = MapDefinition("space-grid", grid=grid, chunks=chunks)
+        position = [5.0, 5.0, 5.0]  # cell (0, 0, 0)
+
+        policy = GridNeighborhoodPolicy(
+            anchors=[MapAnchor(lambda: position)],
+            load_radius_cells=1,
+            unload_radius_cells=1,
+            dimensions="auto",
+        )
+        streamer = module.create_streamer(app, definition, policy=policy)
+        _drive(streamer, 12)
+        assert len(streamer.active_chunks) == 27
+
+        # Force 2D rings on the same 3D grid: only the anchor's y layer loads.
+        streamer.shutdown()
+        module.streamers.clear()
+        policy2 = GridNeighborhoodPolicy(
+            anchors=[MapAnchor(lambda: position)],
+            load_radius_cells=1,
+            unload_radius_cells=1,
+            dimensions="2d",
+        )
+        streamer2 = module.create_streamer(app, definition, policy=policy2)
+        _drive(streamer2, 6)
+        assert len(streamer2.active_chunks) == 9
+        assert all(
+            streamer2.definition.get_chunk(cid).coords[1] == 0
+            for cid in streamer2.active_chunks
+        )
+    finally:
+        app.shutdown()
+
+
+def test_spatial_radius_policy_streams_nearby_3d_volumes():
+    from pymordial_map import SpatialRadiusPolicy
+
+    app, module = _session(None)
+    try:
+        definition = MapDefinition(
+            map_id="space",
+            chunks={
+                "origin": ChunkDefinition(
+                    "origin", bounds=(-5, -5, -5, 5, 5, 5), nodes=({"name": "o"},)
+                ),
+                "near": ChunkDefinition(
+                    "near", bounds=(20, -5, -5, 30, 5, 5), nodes=({"name": "n"},)
+                ),
+                "far": ChunkDefinition(
+                    "far", bounds=(200, -5, -5, 210, 5, 5), nodes=({"name": "f"},)
+                ),
+            },
+        )
+        position = [0.0, 0.0, 0.0]
+        policy = SpatialRadiusPolicy(
+            anchors=[MapAnchor(lambda: position)],
+            load_radius=30.0,
+            unload_radius=40.0,
+            bucket_size=16.0,
+        )
+        streamer = module.create_streamer(app, definition, policy=policy)
+        _drive(streamer, 2)
+        assert streamer.is_loaded("origin")
+        assert streamer.is_loaded("near")
+        assert not streamer.is_loaded("far")
+
+        position[:] = [205.0, 0.0, 0.0]
+        _drive(streamer, 2)
+        assert streamer.is_loaded("far")
+        assert not streamer.is_loaded("origin")
+    finally:
+        app.shutdown()
+
+
 def test_manual_policy_does_not_stream_automatically():
     app, module = _session(None)
     try:

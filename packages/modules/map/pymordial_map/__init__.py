@@ -17,13 +17,16 @@ from pymordial_map.map import (
     MapStreamer,
 )
 from pymordial_map.policies import (
+    GridNeighborhoodPolicy,
     LinearPolicy,
     ManualPolicy,
     MapAnchor,
     RadiusPolicy,
+    SpatialRadiusPolicy,
     StreamingDecision,
     StreamingPolicy,
 )
+from pymordial_map.spatial import ChunkSpatialIndex
 from pymordial_map.schema import (
     SCHEMA_VERSION,
     MapValidationError,
@@ -53,7 +56,10 @@ __all__ = [
     "StreamingPolicy",
     "ManualPolicy",
     "RadiusPolicy",
+    "SpatialRadiusPolicy",
+    "GridNeighborhoodPolicy",
     "LinearPolicy",
+    "ChunkSpatialIndex",
     "MapTrigger",
     "MapKit",
     "load_prefab_library",

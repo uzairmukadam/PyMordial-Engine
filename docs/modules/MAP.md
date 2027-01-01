@@ -53,6 +53,19 @@ system, ECS/world ownership and `Scene`/`SceneNode` JSON format.
 - `StreamingPolicy` / `StreamingDecision` — policy contract
 - `ManualPolicy` — no automatic streaming (default)
 - `RadiusPolicy` — load/unload radii with hysteresis, `max_active` budget
+  (distance-based; best for small irregular maps)
+- `SpatialRadiusPolicy` — radius streaming accelerated by `ChunkSpatialIndex`
+  (spatial hash): gathers candidates from nearby hash buckets instead of
+  scanning every cell; handles arbitrary 3D bounds (outer space, volumes)
+- `MapGrid` supports 2D `[x, z]` or 3D `[x, y, z]` `cell_size`; 3D grids emit
+  `x_y_z` cell ids and full 3D bounds for space-style streaming
+- `GridNeighborhoodPolicy` — grid-native streaming: resolves anchor cell in
+  O(1) via `MapGrid.cell_coords`, enumerates a fixed ring of integer cell
+  offsets (square/diamond/circle) with hysteresis and `max_active`, no
+  per-chunk distance math per frame (cached rings until anchor changes cell).
+  `dimensions="auto"` uses 3D rings only for 3D `MapGrid`s (no extra cost on
+  2D maps); `"2d"` forces a 2D ring (same y layer on 3D grids) and `"3d"`
+  requests 3D rings when the grid is 3D.
 - `LinearPolicy` — ordered chunk window (`behind`/`ahead`) following an anchor
   or a manual current index
 - `MapTrigger` — box volume that loads/unloads chunks when anchors enter/exit,

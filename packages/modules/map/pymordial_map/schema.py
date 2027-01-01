@@ -85,17 +85,19 @@ def validate_map_dict(data: Mapping[str, Any]) -> ValidationReport:
             cell_size = grid.get("cell_size", (32.0, 32.0))
             if (
                 not isinstance(cell_size, (list, tuple))
-                or len(cell_size) != 2
+                or len(cell_size) not in (2, 3)
                 or not all(_is_number(v) and float(v) > 0 for v in cell_size)
             ):
-                errors.append("grid.cell_size must be two positive numbers [x, z]")
+                errors.append(
+                    "grid.cell_size must be two [x, z] or three [x, y, z] positive numbers"
+                )
             origin = grid.get("origin", (0.0, 0.0))
             if (
                 not isinstance(origin, (list, tuple))
-                or len(origin) != 2
+                or len(origin) not in (2, 3)
                 or not all(_is_number(v) for v in origin)
             ):
-                errors.append("grid.origin must be two numbers [x, z]")
+                errors.append("grid.origin must be two or three numbers")
 
     layers = data.get("layers")
     layer_names: set[str] = set()
@@ -142,10 +144,10 @@ def validate_map_dict(data: Mapping[str, Any]) -> ValidationReport:
             coords = raw_cell.get("coords")
             if (
                 not isinstance(coords, (list, tuple))
-                or len(coords) != 2
+                or len(coords) not in (2, 3)
                 or not all(isinstance(v, int) and not isinstance(v, bool) for v in coords)
             ):
-                errors.append(f"{path}.coords must be two integers [x, z]")
+                errors.append(f"{path}.coords must be two or three integers")
             elif grid is None:
                 errors.append(f"{path} uses grid coords but the map has no grid")
         layer = raw_cell.get("layer")

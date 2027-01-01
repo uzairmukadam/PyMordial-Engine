@@ -39,42 +39,77 @@ def _bounds_tuple(values: Any) -> tuple[float, float, float, float, float, float
 
 @dataclass(slots=True)
 class MapGrid:
-    """World-partition grid describing cell coordinates and bounds."""
+    """World-partition grid describing cell coordinates and bounds.
 
-    cell_size: tuple[float, float] = (32.0, 32.0)
-    origin: tuple[float, float] = (0.0, 0.0)
+    A 2-element ``cell_size`` defines a 2D grid (X/Z cells, Y unbounded in
+    bounds — typical open-world/linear flat-land maps). A 3-element size
+    defines a 3D grid (X/Y/Z cells — e.g. outer-space streaming).
+    """
+
+    cell_size: tuple[float, ...] = (32.0, 32.0)
+    origin: tuple[float, ...] = (0.0, 0.0)
 
     def __post_init__(self) -> None:
-        sx = float(self.cell_size[0])
-        sz = float(self.cell_size[1])
-        if sx <= 0.0 or sz <= 0.0:
+        size = tuple(float(v) for v in self.cell_size)
+        if len(size) not in (2, 3):
+            raise ValueError("MapGrid.cell_size must have 2 or 3 elements")
+        if any(v <= 0.0 for v in size):
             raise ValueError("MapGrid.cell_size must be positive")
-        self.cell_size = (sx, sz)
-        self.origin = (float(self.origin[0]), float(self.origin[1]))
+        origin = tuple(float(v) for v in self.origin)
+        if len(origin) == 2 and len(size) == 3:
+            origin = (origin[0], 0.0, origin[1])
+            # 2 values map to X/Y for a 3D grid is ambiguous; use X/Z for 2D.
+        elif len(origin) != len(size):
+            raise ValueError("MapGrid.origin must match cell_size dimensions")
+        self.cell_size = size
+        self.origin = origin
 
-    def cell_coords(self, position) -> tuple[int, int]:
-        x = float(position[0]) - self.origin[0]
-        z = float(position[2]) - self.origin[1]
+    @property
+    def is_3d(self) -> bool:
+        return len(self.cell_size) == 3
+
+    def cell_coords(self, position) -> tuple[int, ...]:
+        if self.is_3d:
+            return (
+                int(math.floor((float(position[0]) - self.origin[0]) / self.cell_size[0])),
+                int(math.floor((float(position[1]) - self.origin[1]) / self.cell_size[1])),
+                int(math.floor((float(position[2]) - self.origin[2]) / self.cell_size[2])),
+            )
         return (
-            int(math.floor(x / self.cell_size[0])),
-            int(math.floor(z / self.cell_size[1])),
+            int(math.floor((float(position[0]) - self.origin[0]) / self.cell_size[0])),
+            int(math.floor((float(position[2]) - self.origin[1]) / self.cell_size[1])),
         )
 
     @staticmethod
-    def cell_id(coords: tuple[int, int]) -> str:
-        return f"{int(coords[0])}_{int(coords[1])}"
+    def cell_id(coords: tuple[int, ...]) -> str:
+        return "_".join(str(int(v)) for v in coords)
 
     @staticmethod
-    def parse_cell_id(cell_id: str) -> Optional[tuple[int, int]]:
+    def parse_cell_id(cell_id: str) -> Optional[tuple[int, ...]]:
         parts = str(cell_id).split("_")
-        if len(parts) != 2:
+        if len(parts) not in (2, 3):
             return None
         try:
-            return (int(parts[0]), int(parts[1]))
+            return tuple(int(part) for part in parts)
         except ValueError:
             return None
 
-    def cell_bounds(self, coords: tuple[int, int]) -> tuple[float, float, float, float, float, float]:
+    def cell_bounds(
+        self, coords: tuple[int, ...]
+    ) -> tuple[float, float, float, float, float, float]:
+        if self.is_3d:
+            cx, cy, cz = (int(coords[0]), int(coords[1]), int(coords[2]))
+            min_x = self.origin[0] + cx * self.cell_size[0]
+            min_y = self.origin[1] + cy * self.cell_size[1]
+            min_z = self.origin[2] + cz * self.cell_size[2]
+            return (
+                min_x,
+                min_y,
+                min_z,
+                min_x + self.cell_size[0],
+                min_y + self.cell_size[1],
+                min_z + self.cell_size[2],
+            )
         cx, cz = int(coords[0]), int(coords[1])
         min_x = self.origin[0] + cx * self.cell_size[0]
         min_z = self.origin[1] + cz * self.cell_size[1]
@@ -89,8 +124,8 @@ class MapGrid:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "cell_size": [self.cell_size[0], self.cell_size[1]],
-            "origin": [self.origin[0], self.origin[1]],
+            "cell_size": [self.cell_size[i] for i in range(len(self.cell_size))],
+            "origin": [self.origin[i] for i in range(len(self.origin))],
         }
 
     @classmethod
@@ -131,23 +166,23 @@ class ChunkDefinition:
         self.priority = int(self.priority)
         self.layer = str(self.layer)
         if self.coords is not None:
-            self.coords = (int(self.coords[0]), int(self.coords[1]))
+            self.coords = tuple(int(v) for v in self.coords)  # type: ignore[assignment]
         self.metadata = dict(self.metadata or {})
 
     @classmethod
     def grid_cell(
         cls,
         grid: MapGrid,
-        coords: tuple[int, int],
+        coords: tuple[int, ...],
         *,
         chunk_id: Optional[str] = None,
         **kwargs: Any,
     ) -> "ChunkDefinition":
-        coords = (int(coords[0]), int(coords[1]))
+        coords = tuple(int(v) for v in coords)  # type: ignore[assignment]
         return cls(
             chunk_id=chunk_id or MapGrid.cell_id(coords),
             bounds=grid.cell_bounds(coords),
-            coords=coords,
+            coords=coords,  # type: ignore[arg-type]
             **kwargs,
         )
 
@@ -157,7 +192,7 @@ class ChunkDefinition:
             "bounds": list(self.bounds),
         }
         if self.coords is not None:
-            data["coords"] = [self.coords[0], self.coords[1]]
+            data["coords"] = [int(v) for v in self.coords]
         if self.layer and self.layer != "gameplay":
             data["layer"] = self.layer
         if self.depends_on:
@@ -174,6 +209,7 @@ class ChunkDefinition:
     def from_dict(cls, data: Mapping[str, Any]) -> "ChunkDefinition":
         chunk_id = data.get("id", data.get("chunk_id", ""))
         coords = data.get("coords")
+        parsed_coords = tuple(int(v) for v in coords) if coords else None
         return cls(
             chunk_id=str(chunk_id),
             bounds=_bounds_tuple(data.get("bounds")),
@@ -183,7 +219,7 @@ class ChunkDefinition:
             tags=tuple(data.get("tags") or ()),
             priority=int(data.get("priority", 0) or 0),
             layer=str(data.get("layer", "gameplay")),
-            coords=(int(coords[0]), int(coords[1])) if coords else None,
+            coords=parsed_coords,
             metadata=dict(data.get("metadata") or {}),
         )
 

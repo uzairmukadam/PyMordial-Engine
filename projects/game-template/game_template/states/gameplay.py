@@ -9,7 +9,7 @@ import numpy as np
 
 import engine
 from engine.graphics.renderer import RendererMaterial
-from pymordial_map import MapAnchor, RadiusPolicy
+from pymordial_map import GridNeighborhoodPolicy, MapAnchor
 from pymordial_menu import Menu, MenuItem
 
 from game_template.states.base import GameState
@@ -76,10 +76,10 @@ class GameplayState(GameState):
         anchor = MapAnchor(
             lambda: tuple(float(v) for v in shell.camera.position)
         )
-        policy = RadiusPolicy(
+        policy = GridNeighborhoodPolicy(
             anchors=[anchor],
-            load_radius=48.0,
-            unload_radius=72.0,
+            load_radius_cells=1,
+            unload_radius_cells=2,
             max_active=12,
         )
         self._streamer = shell.map_module.create_streamer(

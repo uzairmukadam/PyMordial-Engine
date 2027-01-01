@@ -62,6 +62,16 @@ def test_grid_cells_resolve_bounds_and_lookup():
     assert MapGrid.parse_cell_id("-2_5") == (-2, 5)
 
 
+def test_map_grid_supports_3d_cells_for_space_maps():
+    grid = MapGrid(cell_size=(16.0, 8.0, 16.0), origin=(0.0, 0.0, 0.0))
+    assert grid.is_3d
+    coords = grid.cell_coords((17.0, 5.0, 3.0))
+    assert coords == (1, 0, 0)
+    assert grid.cell_id(coords) == "1_0_0"
+    assert grid.parse_cell_id("1_0_0") == (1, 0, 0)
+    assert grid.cell_bounds((1, 0, 0)) == (16.0, 0.0, 0.0, 32.0, 8.0, 16.0)
+
+
 def test_map_manifest_roundtrip_with_grid_and_layers():
     grid = MapGrid(cell_size=(8.0, 8.0))
     definition = MapDefinition(
