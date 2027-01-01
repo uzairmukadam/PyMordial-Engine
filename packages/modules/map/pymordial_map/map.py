@@ -59,6 +59,7 @@ class MapChunk:
     definition: ChunkDefinition
     scene: Scene | None = None
     entities: list[Any] = field(default_factory=list)
+    node_map: dict[Any, SceneNode] = field(default_factory=dict)
     # Persisted delta state shared across unload/reload (doors, pickups, ...).
     state: dict[str, Any] = field(default_factory=dict)
 
@@ -75,20 +76,28 @@ class _TriggerBinding:
 class MapComponentRegistry:
     """Maps node ``components`` keys to main-thread binder callbacks.
 
-    A binder receives ``(app, entity, value, node)``. Register binders for
-    physics/render/gameplay component types; chunks not using a component type
-    simply create their transform entities.
+    A binder receives ``(app, entity, value, node)``. An optional ``detach``
+    callback receives the same arguments when the owning cell unloads, which
+    lets modules release renderer/audio/physics resources for their entities.
     """
 
     def __init__(self) -> None:
-        self._handlers: dict[str, Callable[[Any, Any, Any, SceneNode], None]] = {}
+        self._handlers: dict[
+            str,
+            tuple[
+                Callable[[Any, Any, Any, SceneNode], None],
+                Optional[Callable[[Any, Any, Any, SceneNode], None]],
+            ],
+        ] = {}
 
     def register(
         self,
         component_name: str,
         handler: Callable[[Any, Any, Any, SceneNode], None],
+        *,
+        detach: Optional[Callable[[Any, Any, Any, SceneNode], None]] = None,
     ) -> "MapComponentRegistry":
-        self._handlers[str(component_name)] = handler
+        self._handlers[str(component_name)] = (handler, detach)
         return self
 
     def unregister(self, component_name: str) -> None:
@@ -96,9 +105,18 @@ class MapComponentRegistry:
 
     def __call__(self, app, entity, node: SceneNode) -> None:
         for name, value in (node.components or {}).items():
-            handler = self._handlers.get(str(name))
-            if handler is not None:
-                handler(app, entity, value, node)
+            entry = self._handlers.get(str(name))
+            if entry is not None:
+                entry[0](app, entity, value, node)
+
+    def detach(self, app, entity, node: SceneNode) -> None:
+        for name, value in (node.components or {}).items():
+            entry = self._handlers.get(str(name))
+            if entry is not None and entry[1] is not None:
+                try:
+                    entry[1](app, entity, value, node)
+                except Exception:
+                    continue
 
 
 class MapStreamer:
@@ -458,12 +476,13 @@ class MapStreamer:
     def _handle_chunk_loaded(self, key: str, scene: Scene) -> None:
         self._loading.discard(key)
         definition = self.definition.get_chunk(key)
-        entities = self._instantiate_scene(scene)
+        entities, node_map = self._instantiate_scene(scene)
         chunk = MapChunk(
             chunk_id=key,
             definition=definition,
             scene=scene,
             entities=entities,
+            node_map=node_map,
             state=self._persistent_state.setdefault(key, {}),
         )
         self.chunks[key] = chunk
@@ -480,9 +499,10 @@ class MapStreamer:
             self._on_chunk_unloaded(key)
 
     # ------------------------------------------------------------------ ECS ownership
-    def _instantiate_scene(self, scene: Scene) -> list[Any]:
+    def _instantiate_scene(self, scene: Scene) -> tuple[list[Any], dict[Any, SceneNode]]:
         ecs = self.app.ecs
         created: list[Any] = []
+        node_map: dict[Any, SceneNode] = {}
 
         def visit(node: SceneNode, parent) -> None:
             entity = self.app.world.create_entity()
@@ -491,6 +511,7 @@ class MapStreamer:
             if parent is not None:
                 ecs.set_parent(entity, parent)
             created.append(entity)
+            node_map[entity] = node
             if self.component_binder is not None:
                 self.component_binder(self.app, entity, node)
             for child in node.children:
@@ -507,10 +528,19 @@ class MapStreamer:
                 except Exception:
                     pass
             raise
-        return created
+        return created, node_map
 
     def _destroy_entities(self, chunk: MapChunk) -> None:
         ecs = self.app.ecs
+        detach = getattr(self.component_binder, "detach", None)
+        if callable(detach):
+            for entity in chunk.entities:
+                node = chunk.node_map.get(entity)
+                if node is not None:
+                    try:
+                        detach(self.app, entity, node)
+                    except Exception:
+                        pass
         for entity in chunk.entities:
             try:
                 if ecs.is_alive(entity):
@@ -518,6 +548,7 @@ class MapStreamer:
             except Exception:
                 pass
         chunk.entities.clear()
+        chunk.node_map.clear()
 
     # ------------------------------------------------------------------ lifecycle
     def shutdown(self) -> None:
@@ -549,15 +580,17 @@ class MapModule(Module):
         self,
         component_name: str,
         handler: Callable[[Any, Any, Any, SceneNode], None],
+        *,
+        detach: Optional[Callable[[Any, Any, Any, SceneNode], None]] = None,
     ) -> "MapModule":
-        """Register a binder for a map node component type.
+        """Register a binder (and optional detach) for a map node component.
 
         Modules define their own components (e.g. ``"water:surface"``) and
         register their handler here; any map node or prefab that carries that
         component key will invoke the handler on the main thread when the
-        owning cell activates.
+        owning cell activates, and ``detach`` when it unloads.
         """
-        self.component_registry.register(component_name, handler)
+        self.component_registry.register(component_name, handler, detach=detach)
         return self
 
     def unregister_component(self, component_name: str) -> None:
@@ -620,6 +653,15 @@ class MapModule(Module):
     def get_streamer(self, map_id: str) -> Optional[MapStreamer]:
         return self.streamers.get(str(map_id))
 
+    def shutdown_all(self) -> None:
+        """Shut down every active streamer and unload all streamed entities."""
+        for streamer in list(self.streamers.values()):
+            try:
+                streamer.shutdown()
+            except Exception:
+                pass
+        self.streamers.clear()
+
     def load_chunk(
         self,
         map_id: str,
@@ -679,18 +721,11 @@ class MapModule(Module):
         self.discover_component_modules(app)
 
     def on_update(self, app, dt: float) -> None:
-        if self._app is not None:
-            self.discover_component_modules(self._app)
         for streamer in self.streamers.values():
             streamer.update(dt)
 
     def on_detach(self, app) -> None:
-        for streamer in list(self.streamers.values()):
-            try:
-                streamer.shutdown()
-            except Exception:
-                pass
-        self.streamers.clear()
+        self.shutdown_all()
 
 
 __all__ = [

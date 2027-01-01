@@ -173,10 +173,14 @@ def test_map_module_discovers_module_component_binders():
     module.component_registry(None, "entity-1", node)
     assert calls == [("entity-1", {"height": 2.0})]
 
-    # Direct convenience registration also works.
+    # Direct convenience registration also works, including detach hooks.
     module.register_component(
         "light:point",
         lambda app, entity, value, node: calls.append((entity, value)),
+        detach=lambda app, entity, value, node: calls.append(("detach", entity)),
     )
-    module.component_registry(None, "e2", SimpleNamespace(components={"light:point": 1}))
+    node2 = SimpleNamespace(components={"light:point": 1})
+    module.component_registry(None, "e2", node2)
     assert ("e2", 1) in calls
+    module.component_registry.detach(None, "e2", node2)
+    assert ("detach", "e2") in calls

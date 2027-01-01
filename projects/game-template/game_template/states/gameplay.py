@@ -58,9 +58,19 @@ class GameplayState(GameState):
                     roughness=roughness,
                 )
                 self._materials[key] = material
-            renderer.register_entity(entity, self._box_mesh, material)
+            renderer.register_entity(
+                entity,
+                self._box_mesh,
+                material,
+                cast_shadow=bool(value.get("cast_shadow", True)),
+            )
 
-        shell.map_module.register_component(_COMPONENT, _bind_box)
+        def _unbind_box(app, entity, value, node) -> None:
+            renderer.unregister_entity(entity)
+
+        shell.map_module.register_component(
+            _COMPONENT, _bind_box, detach=_unbind_box
+        )
 
         definition = build_template_map()
         anchor = MapAnchor(
@@ -113,12 +123,14 @@ class GameplayState(GameState):
         shell.menu_module.set_toggle_menu(None)
         if shell.menu_module.is_open:
             shell.menu_module.close()
-        shell.map_module.unregister_component(_COMPONENT)
+        # Shut the streamer down first so detach hooks can still unbind the
+        # renderer before the component binder is removed.
         if self._streamer is not None:
             map_id = self._streamer.definition.map_id
             self._streamer.shutdown()
             shell.map_module.streamers.pop(map_id, None)
             self._streamer = None
+        shell.map_module.unregister_component(_COMPONENT)
         if self._box_mesh is not None:
             shell.gfx.destroy_mesh(self._box_mesh)
             self._box_mesh = None

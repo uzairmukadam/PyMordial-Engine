@@ -241,6 +241,7 @@ def test_cloud_settings_api_updates_live_sources():
         steps=64,
         view_distance=600.0,
         shadow_strength=0.4,
+        shadows_enabled=True,
     )
     source = module.cloud_sources[0]
     assert source.noise_style == 1
@@ -255,6 +256,11 @@ def test_cloud_settings_api_updates_live_sources():
     assert module.cloud_steps == 64
     assert module.cloud_view_distance == 600.0
     assert module.cloud_shadow_strength == 0.4
+
+    module.set_cloud_settings(shadows_enabled=False)
+    assert source.shadow_strength == 0.0
+    module.set_cloud_settings(shadows_enabled=True)
+    assert source.shadow_strength == 0.4
 
 
 def test_volumetric_fog_source_registers_and_tracks_settings():
@@ -336,6 +342,12 @@ def test_register_debug_options_exposes_live_parameters():
     assert module.fog.enabled is True
     _option("DENSITY").set_value(0.05)
     assert module.fog.density == 0.05
+
+    # Cloud shadow toggle.
+    _option("CLOUD SHADOWS").set_value(False)
+    assert module.cloud_shadows_enabled is False
+    module.set_cloud_settings(shadows_enabled=True, shadow_strength=0.5)
+    assert module.cloud_shadow_strength == 0.5
 
 
 def test_atmosphere_animation_pauses_with_application():

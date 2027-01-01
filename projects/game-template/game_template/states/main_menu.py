@@ -20,6 +20,9 @@ class MainMenuState(GameState):
     def enter(self, shell: "GameShell") -> None:
         if getattr(shell, "atmosphere", None) is not None:
             shell.atmosphere.set_sky_enabled(False)
+        if getattr(shell, "map_module", None) is not None:
+            # The menu shows no world: unload every active map streamer.
+            shell.map_module.shutdown_all()
         gfx = shell.gfx
 
         def _scale_from_gfx() -> float:

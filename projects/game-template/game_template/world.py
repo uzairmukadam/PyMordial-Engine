@@ -38,7 +38,11 @@ def build_template_map() -> MapDefinition:
                 "position": (0.0, -0.1, 0.0),
                 "scale": (CELL_SIZE * 0.5, 0.1, CELL_SIZE * 0.5),
                 "components": {
-                    _COMPONENT: {"color": (0.27, 0.32, 0.40, 1.0), "roughness": 0.8}
+                    _COMPONENT: {
+                        "color": (0.27, 0.32, 0.40, 1.0),
+                        "roughness": 0.8,
+                        "cast_shadow": False,
+                    }
                 },
             }
         ],

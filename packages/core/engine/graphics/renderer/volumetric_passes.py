@@ -373,22 +373,47 @@ float cloud_density_at(vec3 p, vec3 wind, float detail_fade) {
     float thickness = mix(0.65, 1.5, clamp(u_CloudThickness / 100.0, 0.0, 1.0));
     return cloud * h_falloff * u_CloudDensity * thickness;
 }
+// Cheap cloud coverage approximation used for ground shadows. One low-octave
+// noise sample at the slab midpoint keeps the per-pixel shadow cost small.
+float cloud_shadow_density(vec3 p, vec3 wind) {
+    if (p.y < u_CloudAltitudeMin || p.y > u_CloudAltitudeMax) return 0.0;
+    vec3 np = (p + wind) * u_CloudNoiseScale;
+    if (u_CloudNoiseStyle == 1) {
+        np.y *= 2.5;
+        np.xz *= 0.45;
+    } else if (u_CloudNoiseStyle == 2) {
+        np.y *= 0.35;
+        np.xz *= 2.0;
+    } else if (u_CloudNoiseStyle == 3) {
+        np.xz *= 1.4;
+        np.y *= 0.85;
+    }
+    float n = cloud_fbm(np, min(u_CloudOctaves, 2));
+    float coverage = clamp(u_CloudCoveragePercent / 100.0, 0.0, 0.97);
+    float threshold = 1.0 - coverage;
+    float softness = mix(0.34, 0.16, clamp(u_CloudContrast / 6.0, 0.0, 1.0));
+    float cloud = smoothstep(threshold, threshold + softness, n);
+    float h = clamp(
+        (p.y - u_CloudAltitudeMin) /
+            max(u_CloudAltitudeMax - u_CloudAltitudeMin, 0.001),
+        0.0,
+        1.0
+    );
+    float h_falloff = smoothstep(0.0, 0.2, h) * (1.0 - smoothstep(0.8, 1.0, h));
+    return cloud * h_falloff;
+}
 // Cloud shadow cast on scene geometry: sample the cloud slab along the ray
 // from the surface toward the sun.
 float cloud_sun_shadow(vec3 scene_pos, vec3 sun_dir, vec3 wind) {
     if (u_CloudShadowStrength <= 0.0 || sun_dir.y <= 0.01) return 1.0;
+    if (scene_pos.y >= u_CloudAltitudeMax) return 1.0;
     float ta = (u_CloudAltitudeMin - scene_pos.y) / sun_dir.y;
     float tb = (u_CloudAltitudeMax - scene_pos.y) / sun_dir.y;
     float t_near = max(min(ta, tb), 0.0);
     float t_far = max(ta, tb);
     if (t_far <= t_near) return 1.0;
-    float occ = 0.0;
-    for (int i = 0; i < 3; ++i) {
-        float t = mix(t_near, t_far, (float(i) + 0.5) / 3.0);
-        vec3 p = scene_pos + sun_dir * t;
-        occ += cloud_density_at(p, wind, 1.0) / max(u_CloudDensity, 1e-4);
-    }
-    occ = clamp(occ / 3.0, 0.0, 1.0);
+    vec3 p = scene_pos + sun_dir * mix(t_near, t_far, 0.5);
+    float occ = clamp(cloud_shadow_density(p, wind), 0.0, 1.0);
     return 1.0 - occ * clamp(u_CloudShadowStrength, 0.0, 1.0);
 }
 void main() {

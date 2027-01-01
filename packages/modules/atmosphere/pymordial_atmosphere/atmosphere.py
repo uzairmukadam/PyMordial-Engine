@@ -54,6 +54,7 @@ class AtmosphereSettings:
     cloud_vertical_softness: float = 0.3
     cloud_ambient_multiplier: float = 1.0
     cloud_lighting_scale: float = 1.0
+    cloud_shadows_enabled: bool = True
     cloud_shadow_strength: float = 0.6
     cloud_wind_direction_3d: tuple[float, float, float] = (1.0, 0.0, 0.35)
     cloud_wind_speed: float = 1.5
@@ -267,9 +268,15 @@ class AtmosphereModule(Module):
             step=25.0,
             formatter=lambda value: f"{int(round(float(value)))} M",
         )
-        options.add_number(
+        options.add_toggle(
             section,
             "CLOUD SHADOWS",
+            lambda: bool(self.cloud_shadows_enabled),
+            lambda value: self.set_cloud_settings(shadows_enabled=bool(value)),
+        )
+        options.add_number(
+            section,
+            "SHADOW STRENGTH",
             0.0,
             1.0,
             lambda: self.cloud_shadow_strength,
@@ -743,6 +750,7 @@ class AtmosphereModule(Module):
             "vertical_softness": float(s.cloud_vertical_softness),
             "ambient_multiplier": float(s.cloud_ambient_multiplier),
             "lighting_scale": float(s.cloud_lighting_scale),
+            "shadows_enabled": bool(s.cloud_shadows_enabled),
             "shadow_strength": float(s.cloud_shadow_strength),
             "wind_direction": tuple(float(v) for v in s.cloud_wind_direction_3d),
             "wind_speed": float(s.cloud_wind_speed),
@@ -780,7 +788,11 @@ class AtmosphereModule(Module):
             noise_style=self._cloud_noise_style(layer),
             ambient_multiplier=float(layer.get("ambient_multiplier", 1.0)),
             lighting_scale=float(layer.get("lighting_scale", 1.0)),
-            shadow_strength=float(layer.get("shadow_strength", 0.0)),
+            shadow_strength=(
+                float(layer.get("shadow_strength", 0.0))
+                if bool(layer.get("shadows_enabled", True))
+                else 0.0
+            ),
             wind_direction=tuple(float(v) for v in layer.get("wind_direction", (1.0, 0.0, 0.35))),
             wind_speed=float(layer.get("wind_speed", 1.5)),
             steps=max(1, int(layer.get("steps", 56))),
@@ -812,7 +824,11 @@ class AtmosphereModule(Module):
         source.noise_style = self._cloud_noise_style(layer)
         source.ambient_multiplier = float(layer.get("ambient_multiplier", 1.0))
         source.lighting_scale = float(layer.get("lighting_scale", 1.0))
-        source.shadow_strength = float(layer.get("shadow_strength", 0.0))
+        source.shadow_strength = (
+            float(layer.get("shadow_strength", 0.0))
+            if bool(layer.get("shadows_enabled", True))
+            else 0.0
+        )
         source.wind_direction = tuple(float(v) for v in layer.get("wind_direction", (1.0, 0.0, 0.35)))
         source.wind_speed = float(layer.get("wind_speed", 1.5))
         source.steps = max(1, int(layer.get("steps", 56)))
@@ -949,6 +965,16 @@ class AtmosphereModule(Module):
         return float(self.settings.cloud_view_distance)
 
     @property
+    def cloud_shadows_enabled(self) -> bool:
+        if self._cloud_layers:
+            return bool(
+                self._cloud_layers[0].get(
+                    "shadows_enabled", self.settings.cloud_shadows_enabled
+                )
+            )
+        return bool(self.settings.cloud_shadows_enabled)
+
+    @property
     def cloud_shadow_strength(self) -> float:
         if self._cloud_layers:
             return float(
@@ -995,6 +1021,7 @@ class AtmosphereModule(Module):
         steps: int | None = None,
         view_distance: float | None = None,
         shadow_strength: float | None = None,
+        shadows_enabled: bool | None = None,
     ) -> None:
         """Edit cloud formation parameters at runtime.
 
@@ -1023,6 +1050,8 @@ class AtmosphereModule(Module):
             self.settings.cloud_shadow_strength = float(
                 max(0.0, min(1.0, shadow_strength))
             )
+        if shadows_enabled is not None:
+            self.settings.cloud_shadows_enabled = bool(shadows_enabled)
         for layer in self._cloud_layers:
             if pattern is not None:
                 layer["pattern"] = str(pattern)
@@ -1044,6 +1073,8 @@ class AtmosphereModule(Module):
                 layer["view_distance"] = float(max(1.0, view_distance))
             if shadow_strength is not None:
                 layer["shadow_strength"] = float(max(0.0, min(1.0, shadow_strength)))
+            if shadows_enabled is not None:
+                layer["shadows_enabled"] = bool(shadows_enabled)
         if self.renderer is not None:
             self._apply_cloud_layers(self._cloud_layers)
         self.sync()

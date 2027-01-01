@@ -25,8 +25,11 @@ system, ECS/world ownership and `Scene`/`SceneNode` JSON format.
 > - Module components: a module may implement
 >   `register_map_components(registry)` to register binders for its own
 >   component keys (e.g. `"water:surface"`), or games can call
->   `map_module.register_component(name, handler)`. Map nodes/prefabs carrying
->   that key invoke the binder on the main thread when the cell activates.
+>   `map_module.register_component(name, handler, detach=...)`. Map nodes/prefabs
+>   carrying that key invoke the binder on the main thread when the cell
+>   activates and the optional `detach` hook when it unloads (release renderer,
+>   physics or audio resources there). Streamed entities are detached and
+>   unregistered from the renderer cleanly on chunk unload.
 
 ## Public API
 

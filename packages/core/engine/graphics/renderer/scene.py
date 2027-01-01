@@ -87,8 +87,10 @@ class RenderScene:
         # matrix rows instead of recomputing quaternion math per entity.
         ecs.refresh_transforms()
         matrices = ecs.matrices_view()
+        stale_registrations: list[object] = []
         for entity, registration in registrations.items():
             if not ecs.is_alive(entity) or not ecs.has_transform(entity):
+                stale_registrations.append(entity)
                 continue
             slot = ecs.transform_slot(entity)
             if slot is None:
@@ -115,6 +117,9 @@ class RenderScene:
             instance.bounds = registration.get("bounds")
             self.instances.append(instance)
             live_keys.append(key)
+        if stale_registrations:
+            for entity in stale_registrations:
+                registrations.pop(entity, None)
         if len(cache) != len(live_keys):
             live = set(live_keys)
             for key in list(cache):
