@@ -91,6 +91,10 @@ Cloud quality is fully numeric: `AtmosphereSettings.cloud_steps` (default 56)
 and `cloud_view_distance` (raymarch draw distance, default 420), editable via
 `set_cloud_settings(steps=..., view_distance=...)`.
 
+Cloud shadows: `cloud_shadow_strength` (0..1) samples the cloud slab along the
+ray from each surface point toward the sun, darkening sunlit geometry under
+clouds (`set_cloud_settings(shadow_strength=...)`, F3 `CLOUD SHADOWS`).
+
 The module registers a Core `FogSource` with the renderer. Core runs a
 depth-aware raymarched height-fog pass over the opaque HDR frame before cloud
 layers, lit by the active directional light and ambient color. The marcher

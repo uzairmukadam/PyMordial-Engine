@@ -297,6 +297,7 @@ uniform float u_CloudVerticalBias;
 uniform float u_CloudVerticalSoftness;
 uniform float u_CloudAmbientMultiplier;
 uniform float u_CloudLightingScale;
+uniform float u_CloudShadowStrength;
 uniform int u_CloudNoiseStyle;
 uniform int u_CloudSteps;
 
@@ -335,6 +336,61 @@ float cloud_fbm(vec3 p, int octaves) {
     }
     return total / max(norm, 0.001);
 }
+float cloud_density_at(vec3 p, vec3 wind, float detail_fade) {
+    float height_span = max(u_CloudAltitudeMax - u_CloudAltitudeMin, 0.001);
+    if (p.y < u_CloudAltitudeMin || p.y > u_CloudAltitudeMax) return 0.0;
+    vec3 np = (p + wind) * u_CloudNoiseScale;
+    if (u_CloudNoiseStyle == 1) {
+        np.y *= 2.5;
+        np.xz *= 0.45;
+    } else if (u_CloudNoiseStyle == 2) {
+        np.y *= 0.35;
+        np.xz *= 2.0;
+    } else if (u_CloudNoiseStyle == 3) {
+        np.xz *= 1.4;
+        np.y *= 0.85;
+    }
+    float warp = cloud_noise(np * 1.7 + vec3(3.1, 7.7, 1.3));
+    vec3 warped = np + vec3(warp - 0.5) * u_CloudWarpStrength;
+    float n = cloud_fbm(warped, u_CloudOctaves);
+    float detail = cloud_noise(warped * 4.7);
+    n += (detail - 0.5) * u_CloudDetailStrength * detail_fade;
+    n -= (1.0 - detail) * u_CloudErosionStrength;
+    float local_min = u_CloudAltitudeMin + (warp - 0.5) * height_span * 0.38;
+    float local_max = u_CloudAltitudeMax + (detail - 0.5) * height_span * 0.38;
+    float local_span = max(local_max - local_min, height_span * 0.25);
+    float vh = (p.y - local_min) / local_span + u_CloudVerticalBias;
+    float soft = clamp(u_CloudVerticalSoftness, 0.05, 0.5);
+    float h_falloff = smoothstep(0.0, soft, vh) *
+        (1.0 - smoothstep(1.0 - soft, 1.0, vh));
+    float h_global = clamp((p.y - u_CloudAltitudeMin) / height_span, 0.0, 1.0);
+    h_falloff *= smoothstep(0.0, 0.2, h_global) *
+        (1.0 - smoothstep(0.8, 1.0, h_global));
+    float coverage = clamp(u_CloudCoveragePercent / 100.0, 0.0, 0.97);
+    float threshold = 1.0 - coverage;
+    float softness = mix(0.34, 0.16, clamp(u_CloudContrast / 6.0, 0.0, 1.0));
+    float cloud = smoothstep(threshold, threshold + softness, n);
+    float thickness = mix(0.65, 1.5, clamp(u_CloudThickness / 100.0, 0.0, 1.0));
+    return cloud * h_falloff * u_CloudDensity * thickness;
+}
+// Cloud shadow cast on scene geometry: sample the cloud slab along the ray
+// from the surface toward the sun.
+float cloud_sun_shadow(vec3 scene_pos, vec3 sun_dir, vec3 wind) {
+    if (u_CloudShadowStrength <= 0.0 || sun_dir.y <= 0.01) return 1.0;
+    float ta = (u_CloudAltitudeMin - scene_pos.y) / sun_dir.y;
+    float tb = (u_CloudAltitudeMax - scene_pos.y) / sun_dir.y;
+    float t_near = max(min(ta, tb), 0.0);
+    float t_far = max(ta, tb);
+    if (t_far <= t_near) return 1.0;
+    float occ = 0.0;
+    for (int i = 0; i < 3; ++i) {
+        float t = mix(t_near, t_far, (float(i) + 0.5) / 3.0);
+        vec3 p = scene_pos + sun_dir * t;
+        occ += cloud_density_at(p, wind, 1.0) / max(u_CloudDensity, 1e-4);
+    }
+    occ = clamp(occ / 3.0, 0.0, 1.0);
+    return 1.0 - occ * clamp(u_CloudShadowStrength, 0.0, 1.0);
+}
 void main() {
     vec2 uv = v_UV;
     vec3 opaque = texture(u_OpaqueHDR, uv).rgb;
@@ -349,6 +405,12 @@ void main() {
         max_dist = min(u_FarPlane, length(vpos));
     }
     vec3 origin = u_CameraPosition;
+    vec3 wind = u_CloudWindDirection * u_CloudWindSpeed * u_CloudTime;
+    vec3 sun_dir = normalize(u_SunDirection);
+    if (depth > 0.0 && depth < 1.0 && u_CloudShadowStrength > 0.0) {
+        vec3 scene_world = origin + dir * max_dist;
+        opaque *= cloud_sun_shadow(scene_world, sun_dir, wind);
+    }
     float height_span = max(u_CloudAltitudeMax - u_CloudAltitudeMin, 0.001);
     float t0 = 0.0;
     float t1 = max_dist;
@@ -372,8 +434,6 @@ void main() {
     float jitter_hash = fract(
         52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))
     );
-    vec3 wind = u_CloudWindDirection * u_CloudWindSpeed * u_CloudTime;
-    vec3 sun_dir = normalize(u_SunDirection);
     float cos_theta = dot(dir, sun_dir);
     // Broad soft lobe: bright cloud bodies with gentle sun-direction shaping.
     float phase = 0.55 + 0.45 * max(cos_theta, 0.0);
@@ -388,46 +448,13 @@ void main() {
         float t = t0 + dt * (float(i) + step_jitter);
         vec3 p = origin + dir * t;
         float h = clamp((p.y - u_CloudAltitudeMin) / height_span, 0.0, 1.0);
-        vec3 np = (p + wind) * u_CloudNoiseScale;
-        if (u_CloudNoiseStyle == 1) {
-            np.y *= 2.5;
-            np.xz *= 0.45;
-        } else if (u_CloudNoiseStyle == 2) {
-            np.y *= 0.35;
-            np.xz *= 2.0;
-        } else if (u_CloudNoiseStyle == 3) {
-            np.xz *= 1.4;
-            np.y *= 0.85;
-        }
-        float warp = cloud_noise(np * 1.7 + vec3(3.1, 7.7, 1.3));
-        vec3 warped = np + vec3(warp - 0.5) * u_CloudWarpStrength;
-        float n = cloud_fbm(warped, u_CloudOctaves);
-        float detail_fade = 1.0 - smoothstep(80.0, 300.0, t);
-        float detail = cloud_noise(warped * 4.7);
-        n += (detail - 0.5) * u_CloudDetailStrength * detail_fade;
-        n -= (1.0 - detail) * u_CloudErosionStrength;
-        // Modulate the effective cloud base/top per column so the layer does
-        // not read as a flat horizontal slab.
-        float local_min = u_CloudAltitudeMin + (warp - 0.5) * height_span * 0.38;
-        float local_max = u_CloudAltitudeMax + (detail - 0.5) * height_span * 0.38;
-        float local_span = max(local_max - local_min, height_span * 0.25);
-        float vh = (p.y - local_min) / local_span + u_CloudVerticalBias;
-        float soft = clamp(u_CloudVerticalSoftness, 0.05, 0.5);
-        float h_falloff = smoothstep(0.0, soft, vh) *
-            (1.0 - smoothstep(1.0 - soft, 1.0, vh));
-        // Guarantee the density fades to zero at the slab limits so the
-        // layer never reads as a flat cut-off plane.
-        float h_global = clamp((p.y - u_CloudAltitudeMin) / height_span, 0.0, 1.0);
-        h_falloff *= smoothstep(0.0, 0.2, h_global) *
-            (1.0 - smoothstep(0.8, 1.0, h_global));
         float coverage = clamp(u_CloudCoveragePercent / 100.0, 0.0, 0.97);
         float threshold = 1.0 - coverage;
         float softness = mix(0.34, 0.16, clamp(u_CloudContrast / 6.0, 0.0, 1.0));
-        float cloud = smoothstep(threshold, threshold + softness, n);
+        float detail_fade = 1.0 - smoothstep(80.0, 300.0, t);
         float view_distance = max(u_CloudViewDistance, 1.0);
         float distance_fade = 1.0 - smoothstep(view_distance * 0.4, view_distance, t);
-        float thickness = mix(0.65, 1.5, clamp(u_CloudThickness / 100.0, 0.0, 1.0));
-        float density = cloud * h_falloff * distance_fade * u_CloudDensity * thickness;
+        float density = cloud_density_at(p, wind, detail_fade) * distance_fade;
         if (density <= 0.00001) continue;
         vec3 extinction = u_ScatteringColor * density;
         vec3 T = exp(-extinction * dt);
@@ -666,8 +693,6 @@ void main() {
                 gfx.device.set_uniform(prog, f"u_SourceParams[{s_idx}]",
                                        (bmax[1], bmax[2], source.density, source.material.density_multiplier))
                 type_index = {
-                    VolumeSourceType.GLOBAL_ATMOSPHERE: 0,
-                    VolumeSourceType.HEIGHT_FOG: 1,
                     VolumeSourceType.LOCAL_BOX: 2,
                     VolumeSourceType.LOCAL_SPHERE: 3,
                     VolumeSourceType.PROCEDURAL: 4,
@@ -801,6 +826,9 @@ void main() {
         gfx.device.set_uniform(prog, "u_CloudVerticalSoftness", float(cloud.get("vertical_softness", 0.3)))
         gfx.device.set_uniform(prog, "u_CloudAmbientMultiplier", float(cloud.get("ambient_multiplier", 1.0)))
         gfx.device.set_uniform(prog, "u_CloudLightingScale", float(cloud.get("lighting_scale", 1.0)))
+        gfx.device.set_uniform(
+            prog, "u_CloudShadowStrength", float(cloud.get("shadow_strength", 0.0))
+        )
         gfx.device.set_uniform(prog, "u_CloudNoiseStyle", int(cloud.get("noise_style", 0)))
         gfx.device.set_uniform(prog, "u_CloudSteps", int(cloud.get("steps", 32)))
         gfx.device.draw_indexed(self._resources.fullscreen_mesh, prog, index_count=3, instance_count=1)

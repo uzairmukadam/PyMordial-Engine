@@ -2542,6 +2542,7 @@ void main() {
                 "noise_style": int(getattr(cloud_source, "noise_style", 0)),
                 "ambient_multiplier": float(getattr(cloud_source, "ambient_multiplier", 1.0)),
                 "lighting_scale": float(getattr(cloud_source, "lighting_scale", 1.0)),
+                "shadow_strength": float(getattr(cloud_source, "shadow_strength", 0.0)),
                 "wind_direction": tuple(float(v) for v in getattr(cloud_source, "wind_direction", (1.0, 0.0, 0.35))),
                 "wind_speed": float(getattr(cloud_source, "wind_speed", 2.0)),
                 "anisotropy": float(getattr(cloud_source.material, "anisotropy", 0.35)),

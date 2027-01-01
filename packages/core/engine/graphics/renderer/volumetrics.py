@@ -17,8 +17,6 @@ import numpy as np
 class VolumeSourceType(str, Enum):
     """Classification of density source."""
 
-    GLOBAL_ATMOSPHERE = "global_atmosphere"
-    HEIGHT_FOG = "height_fog"
     LOCAL_BOX = "local_box"
     LOCAL_SPHERE = "local_sphere"
     PROCEDURAL = "procedural"
@@ -127,67 +125,6 @@ class VolumeDensitySource:
         """Per-frame source update (coarse parameters only)."""
         if self.motion_enabled:
             self.animated_offset = (self.animated_offset + self.wind_speed * dt) % 1000.0
-
-
-@dataclass(slots=True)
-class GlobalAtmosphereSource(VolumeDensitySource):
-    """Global atmospheric density with distance-dependent extinction."""
-
-    base_density: float = 0.02
-    height_falloff: float = 0.0
-    max_distance: float = 500.0
-    scattering_color: tuple[float, float, float] = (0.8, 0.9, 1.0)
-    absorption_color: tuple[float, float, float] = (0.01, 0.01, 0.015)
-
-    def __post_init__(self) -> None:
-        VolumeDensitySource.__post_init__(self)
-        self.source_type = VolumeSourceType.GLOBAL_ATMOSPHERE
-        self.material = VolumeMaterial(
-            density_multiplier=self.base_density,
-            scattering_color=self.scattering_color,
-            absorption_color=self.absorption_color,
-        )
-        self.bounds = (-1e6, -1e6, -1e6, 1e6, 1e6, 1e6)
-
-    def density_at(self, world_position: np.ndarray, time: float = 0.0) -> float:
-        height = float(world_position[1])
-        falloff = math.exp(-abs(height) * max(self.height_falloff, 0.0001))
-        return float(self.base_density) * falloff * self.material.density_multiplier
-
-
-@dataclass(slots=True)
-class HeightFogSource(VolumeDensitySource):
-    """Height-dependent density for morning/distant fog."""
-
-    reference_height: float = 0.0
-    falloff: float = 1.0
-    base_density: float = 0.1
-    noise_modulation: float = 0.0
-
-    def __post_init__(self) -> None:
-        VolumeDensitySource.__post_init__(self)
-        self.source_type = VolumeSourceType.HEIGHT_FOG
-        self.material = VolumeMaterial(
-            density_multiplier=self.base_density,
-            scattering_color=(0.9, 0.95, 1.0),
-            absorption_color=(0.0, 0.0, 0.0),
-        )
-
-    def density_at(self, world_position: np.ndarray, time: float = 0.0) -> float:
-        height = float(world_position[1])
-        rel = max(0.0, self.reference_height - height)
-        falloff = math.exp(-rel * max(self.falloff, 0.0001))
-        density = float(self.base_density) * falloff * self.material.density_multiplier
-        if self.noise_modulation > 0.0:
-            # Simple deterministic noise modulation.
-            n = (
-                math.sin(world_position[0] * 0.5 + time * 0.5)
-                * math.cos(world_position[2] * 0.5 + time * 0.3)
-                * 0.5
-                + 0.5
-            )
-            density *= 1.0 + self.noise_modulation * n
-        return max(0.0, density)
 
 
 @dataclass(slots=True)
@@ -301,6 +238,7 @@ class CloudSource(VolumeDensitySource):
     noise_style: int = 0
     ambient_multiplier: float = 1.0
     lighting_scale: float = 1.0
+    shadow_strength: float = 0.0
     wind_direction: tuple[float, float, float] = (1.0, 0.0, 0.0)
     wind_speed: float = 2.0
     # Quality controls: explicit raymarch steps (0 = derive from quality) and
@@ -380,8 +318,6 @@ __all__ = [
     "VolumeSourceType",
     "VolumeMaterial",
     "VolumeDensitySource",
-    "GlobalAtmosphereSource",
-    "HeightFogSource",
     "LocalBoxSource",
     "LocalSphereSource",
     "ProceduralSource",

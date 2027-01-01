@@ -22,8 +22,6 @@ from engine.graphics.renderer import (
     VolumeMaterial,
     VolumeDensitySource,
     VolumeSourceType,
-    GlobalAtmosphereSource,
-    HeightFogSource,
     LocalBoxSource,
     LocalSphereSource,
     ProceduralSource,
@@ -97,7 +95,7 @@ def test_density_source_registration_lifecycle():
     vsys = VolumetricSystem.__new__(VolumetricSystem)
     vsys._sources = {}
     vsys.diagnostics = VolumetricDiagnostics()
-    source = GlobalAtmosphereSource(source_id="fog-1")
+    source = LocalBoxSource(source_id="fog-1")
     vsys.register_source(source)
     assert vsys.get_source("fog-1") is source
     assert source in vsys.active_sources()
@@ -106,34 +104,6 @@ def test_density_source_registration_lifecycle():
     vsys.enable_source("fog-1", True)
     assert vsys.unregister_source("fog-1")
     assert vsys.get_source("fog-1") is None
-
-
-def test_global_atmosphere_density():
-    source = GlobalAtmosphereSource(
-        source_id="atmos",
-        base_density=0.1,
-        height_falloff=0.5,
-    )
-    d0 = source.density_at(np.array([0.0, 0.0, 0.0], dtype=np.float32))
-    d1 = source.density_at(np.array([0.0, 10.0, 0.0], dtype=np.float32))
-    assert d0 > d1  # density decreases with height
-    assert d0 > 0.0
-
-
-def test_height_fog_density():
-    source = HeightFogSource(
-        source_id="hfog",
-        reference_height=5.0,
-        falloff=1.0,
-        base_density=0.5,
-    )
-    # Density is highest at and above reference height, falls off below it.
-    d_at_ref = source.density_at(np.array([0.0, 5.0, 0.0], dtype=np.float32))
-    d_above = source.density_at(np.array([0.0, 10.0, 0.0], dtype=np.float32))
-    d_below = source.density_at(np.array([0.0, 0.0, 0.0], dtype=np.float32))
-    assert d_at_ref == d_above  # flat above reference height
-    assert d_at_ref > d_below   # falls off below reference height
-    assert d_at_ref > 0.0
 
 
 def test_local_box_density():
@@ -234,7 +204,7 @@ def test_volumetric_system_with_source():
     vsys._sources = {}
     vsys.settings = VolumetricSettings(enabled=True)
     vsys.diagnostics = VolumetricDiagnostics()
-    source = GlobalAtmosphereSource(source_id="fog", base_density=0.1)
+    source = LocalBoxSource(source_id="fog", density=0.1)
     vsys.register_source(source)
     assert not vsys.is_empty()
     assert len(vsys) == 1
@@ -312,7 +282,7 @@ def test_volumetric_settings_defaults():
 
 def test_source_update_does_not_allocate():
     """Source update should only modify coarse parameters (no per-froxel work)."""
-    source = HeightFogSource(source_id="hf", base_density=0.1)
+    source = LocalBoxSource(source_id="hf", density=0.1)
     initial_offset = source.animated_offset
     source.update(time=1.0, dt=0.016)
     assert source.animated_offset != initial_offset or source.motion_enabled is False

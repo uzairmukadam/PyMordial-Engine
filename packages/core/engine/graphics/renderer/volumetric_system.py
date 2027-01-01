@@ -21,8 +21,6 @@ from .volumetrics import (
     VolumeDensitySource,
     VolumeMaterial,
     VolumeSourceType,
-    GlobalAtmosphereSource,
-    HeightFogSource,
     LocalBoxSource,
     LocalSphereSource,
     ProceduralSource,

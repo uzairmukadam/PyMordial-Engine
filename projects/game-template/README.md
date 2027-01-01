@@ -66,7 +66,8 @@ workspace.
 - `app.py` — thin entry point that starts the `GameShell`.
 - `shell.py` — owns one `Application`, renderer, atmosphere and menu module,
   and switches between states. The atmosphere module provides the procedural
-  sky, drifting clouds and sun lighting.
+  sky, drifting clouds with cloud shadows, optional volumetric fog with light
+  shafts, and sun/moon lighting.
 - `states/` — `GameState` interface, `MainMenuState`, and placeholder
   `GameplayState` with a pause menu.
 - `__main__.py` — delegates to `cli.main()`.
