@@ -86,6 +86,7 @@ uniform vec3 u_CameraPosition;
 uniform vec3 u_DirectionalDirection;
 uniform vec3 u_DirectionalColor;
 uniform float u_DirectionalIntensity;
+uniform vec3 u_AmbientColor;
 uniform vec3 u_PointPosition;
 uniform vec3 u_PointColor;
 uniform float u_PointIntensity;
@@ -540,7 +541,7 @@ void main() {
     vec3 v=normalize(u_CameraPosition-v_WorldPosition);
     vec2 surfaceUV=pomDisplace(v_UV,v);
     vec3 albedo=u_BaseColor.rgb;
-    vec3 result=vec3(0.025)*albedo;
+    vec3 result=u_AmbientColor*albedo;
     vec3 dl=normalize(-u_DirectionalDirection);
     float shadow=shadowFactor(v_WorldPosition,n);
     if (u_ShadowDebug == 1) { out_Color=vec4(cascadeDebugColor(g_CascadeIndex),1.0); return; }
@@ -727,7 +728,7 @@ void main() {
     if (u_ShadowDebug == 2) { out_Color = vec4(vec3(shadow), 1.0); return; }
     if (u_ShadowDebug == 3) { out_Color = vec4(vec3(g_CascadeBlend), 1.0); return; }
 
-    vec3 result = vec3(0.025) * albedo;
+    vec3 result = u_AmbientColor * albedo;
     result += pbr(n, v, dl, u_DirectionalColor * u_DirectionalIntensity, albedo, metallic, roughness) * shadow;
 
     // Point lights (physical inverse-square core with a smooth radius window).
@@ -1124,6 +1125,7 @@ class RendererSettings:
     exposure: float = 1.0
     fxaa_enabled: bool = True
     fxaa_quality: int = 1
+    ambient_color: tuple[float, float, float] = (0.025, 0.025, 0.025)
     environment_intensity: float = 0.15
     geaa_quality: str = "medium"
     displacement_enabled: bool = True
@@ -1318,6 +1320,8 @@ class Renderer:
         self.ecs = ecs
         self.settings = settings if settings is not None else RendererSettings()
         self.background_pass = None
+        self._environment_texture = None
+        self._environment_color_cache = None
         if overlay_provider is None:
             # Core debug menus attach to Graphics when enabled (opt-in), so
             # the built-in renderer picks them up automatically.
@@ -1537,6 +1541,43 @@ class Renderer:
         self.background_pass = background_pass
         if self._initialized:
             self._deferred_light_program = self._compile_deferred_light_program()
+
+    def set_ambient_light(self, color) -> None:
+        """Set the sky/ambient light color applied by the deferred pass."""
+        values = tuple(float(v) for v in color)
+        if len(values) < 3:
+            return
+        rgb = (values[0], values[1], values[2])
+        self.settings.ambient_color = rgb
+        self._update_environment_color(rgb)
+
+    def _update_environment_color(self, color) -> None:
+        rounded = tuple(max(0.0, min(1.0, float(v))) for v in color[:3])
+        if self._environment_color_cache == rounded:
+            return
+        self._environment_color_cache = rounded
+        if self.graphics is None:
+            return
+        device = getattr(self.graphics, "device", None)
+        if device is None:
+            return
+        try:
+            if self._environment_texture is not None:
+                device.destroy_texture(self._environment_texture)
+                self._environment_texture = None
+            data = bytes(
+                (
+                    int(round(rounded[0] * 255.0)),
+                    int(round(rounded[1] * 255.0)),
+                    int(round(rounded[2] * 255.0)),
+                    255,
+                )
+            )
+            self._environment_texture = device.create_texture(
+                TextureFormat.RGBA8_UNORM, 1, 1, data=data
+            )
+        except Exception:
+            self._environment_texture = None
 
     def initialize(self) -> None:
         if self._initialized:
@@ -1896,6 +1937,12 @@ void main() {
     def shutdown(self) -> None:
         if not self._initialized:
             return
+        if self._environment_texture is not None:
+            try:
+                self.graphics.device.destroy_texture(self._environment_texture)
+            except Exception:
+                pass
+            self._environment_texture = None
         for target in self._shadow_targets:
             self.graphics.destroy_render_target(target)
         self._shadow_targets = []
@@ -2209,7 +2256,7 @@ void main() {
             if gpu.resources().indirect_diffuse is not None else None,
             gpu.resources().ambient_visibility.color_texture
             if gpu.resources().ambient_visibility is not None else None,
-            None,  # environment fallback texture (future: IBL)
+            self._environment_texture,  # simple ambient environment color (IBL later)
             depth_tex=depth_tex,
             albedo_tex=albedo_tex,
             material_tex=(
@@ -3931,6 +3978,9 @@ void main() {
         device.set_uniform(prog, "u_InvView", np.linalg.inv(view.camera.view_matrix()))
         device.set_uniform(prog, "u_CameraPosition", tuple(float(v) for v in camera_position))
         device.set_uniform(prog, "u_ReceiveShadow", 1)
+        device.set_uniform(
+            prog, "u_AmbientColor", tuple(float(v) for v in self.settings.ambient_color)
+        )
         self._apply_shadow_uniforms(prog, shadow_enabled, camera_forward)
         self._apply_background_uniforms(prog)
 

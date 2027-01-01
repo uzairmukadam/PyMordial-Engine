@@ -34,6 +34,9 @@ class AtmosphereSettings:
     sun_light_color: tuple[float, float, float] = (1.0, 0.95, 0.85)
     sun_light_intensity: float = 3.0
     sun_light_cast_shadow: bool = True
+    # Derive sun/ambient light color and intensity from the physical sky.
+    physical_lighting: bool = True
+    ambient_intensity: float = 0.34
     # Whether the procedural sky/cloud background is rendered.
     sky_enabled: bool = True
     # Cloud drift.
@@ -135,12 +138,58 @@ class AtmosphereModule(Module):
         self.sync()
         return renderer
 
+    def sun_lighting(self) -> tuple[tuple[float, float, float], float]:
+        """Derive directional sun color/intensity from the sky model."""
+        direction = np.asarray(self.sun_direction(), dtype=np.float64)
+        if not self.settings.physical_lighting:
+            return (
+                tuple(float(v) for v in self.settings.sun_light_color),
+                float(self.settings.sun_light_intensity),
+            )
+        elevation = max(float(direction[1]), 0.0)
+        if elevation <= 0.0:
+            return (float(self.settings.sun_light_color[0]),
+                    float(self.settings.sun_light_color[1]),
+                    float(self.settings.sun_light_color[2])), 0.0
+        air_mass = 1.0 / (elevation + 0.12)
+        turbidity = max(float(self.sky.turbidity), 0.1)
+        mie = max(float(self.sky.mie_strength), 0.0)
+        extinction = np.exp(
+            -air_mass
+            * (0.045 * turbidity + 0.03 * mie)
+            * np.array([0.55, 0.85, 1.6], dtype=np.float64)
+        )
+        base = np.asarray(self.settings.sun_light_color, dtype=np.float64)
+        color = np.clip(base * extinction, 0.0, 1.0)
+        day_factor = max(0.0, min(1.0, elevation * 2.3))
+        intensity = float(self.settings.sun_light_intensity) * day_factor
+        return (
+            (float(color[0]), float(color[1]), float(color[2])),
+            intensity,
+        )
+
+    def ambient_color(self) -> tuple[float, float, float]:
+        """Derive an ambient sky-light color from the current sky state."""
+        direction = np.asarray(self.sun_direction(), dtype=np.float64)
+        elevation = max(float(direction[1]), 0.0)
+        day_factor = max(0.0, min(1.0, elevation * 2.2))
+        zenith = np.asarray(self.sky.zenith_color, dtype=np.float64)
+        horizon = np.asarray(self.sky.horizon_color, dtype=np.float64)
+        base = zenith * 0.45 + horizon * 0.55
+        color = np.clip(
+            base * day_factor * float(self.settings.ambient_intensity),
+            0.0,
+            1.0,
+        )
+        return (float(color[0]), float(color[1]), float(color[2]))
+
     def sync(self) -> None:
-        """Push current settings to the sky and the optional sun light."""
+        """Push current settings to the sky, sun light and ambient light."""
         direction = self.sun_direction()
         self.sky.enabled = bool(self.settings.sky_enabled)
         self.sky.sun_direction = direction
         self.sky.cloud_offset = (self._cloud_offset[0], self._cloud_offset[1])
+        sun_color, sun_intensity = self.sun_lighting()
         if self.sun_light is not None:
             # RenderLight.direction is the light travel direction (toward scene).
             self.sun_light.direction = (
@@ -148,17 +197,20 @@ class AtmosphereModule(Module):
                 -direction[1],
                 -direction[2],
             )
-            self.sun_light.color = tuple(
-                float(v) for v in self.settings.sun_light_color
-            )
+            self.sun_light.color = sun_color
             self.sun_light.intensity = (
-                float(self.settings.sun_light_intensity)
-                if self.settings.drive_sun_light
-                else 0.0
+                sun_intensity if self.settings.drive_sun_light else 0.0
             )
             self.sun_light.cast_shadow = bool(
                 self.settings.sun_light_cast_shadow
             )
+        if self.renderer is not None:
+            set_ambient = getattr(self.renderer, "set_ambient_light", None)
+            if callable(set_ambient):
+                try:
+                    set_ambient(self.ambient_color())
+                except Exception:
+                    pass
 
     def on_update(self, app, dt: float) -> None:
         if self.settings.animate_clouds:

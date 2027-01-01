@@ -38,6 +38,9 @@ atmosphere.bind_renderer(renderer)
   driven by the sun parameters.
 - `set_sun(elevation=..., azimuth=...)` updates the sun and sun light live.
 - `set_sky_enabled(...)` toggles the sky background.
+- In physical lighting mode, sun color/intensity are derived from sun elevation,
+  turbidity and Mie strength, and a sky-derived ambient color is sent to the
+  renderer (`Renderer.set_ambient_light`).
 - The module supplies the `backgroundEvaluate(...)` shader and uploads its own
   uniforms into the Core deferred background pass.
 - Rendering is performed inside the Core deferred pass for pixels without

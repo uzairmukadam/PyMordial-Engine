@@ -8,10 +8,14 @@ from pymordial_atmosphere import AtmosphereModule, AtmosphereSettings
 class _FakeRenderer:
     def __init__(self):
         self.background_pass = None
+        self.ambient_color = None
         self.lights = []
 
     def set_background_pass(self, background_pass):
         self.background_pass = background_pass
+
+    def set_ambient_light(self, color):
+        self.ambient_color = tuple(color)
 
     def register_scene_light(self, light):
         self.lights.append(light)
@@ -46,6 +50,7 @@ def test_bind_renderer_installs_sky_and_directional_sun_light():
             drive_sun_light=True,
             sun_light_intensity=2.5,
             sun_light_color=(1.0, 0.9, 0.8),
+            physical_lighting=False,
         )
     )
     renderer = _FakeRenderer()
@@ -69,6 +74,46 @@ def test_bind_renderer_installs_sky_and_directional_sun_light():
     finally:
         # Light reference is owned by the module only; no cleanup needed.
         pass
+
+
+def test_physical_lighting_derives_sun_and_ambient_from_sky():
+    low = AtmosphereModule(
+        AtmosphereSettings(
+            sun_elevation=15.0,
+            sun_azimuth=0.0,
+            physical_lighting=True,
+        )
+    )
+    renderer = _FakeRenderer()
+    low.bind_renderer(renderer)
+    light = renderer.lights[0]
+    assert 0.0 < light.intensity < 3.0
+    assert all(0.0 <= c <= 1.0 for c in light.color)
+    assert renderer.ambient_color is not None
+    assert any(c > 0.0 for c in renderer.ambient_color)
+
+    high = AtmosphereModule(
+        AtmosphereSettings(
+            sun_elevation=90.0,
+            sun_azimuth=0.0,
+            physical_lighting=True,
+        )
+    )
+    high.bind_renderer(_FakeRenderer())
+    high_color, high_intensity = high.sun_lighting()
+    assert high_intensity > light.intensity
+    assert all(0.0 <= c <= 1.0 for c in high_color)
+
+    night = AtmosphereModule(
+        AtmosphereSettings(
+            sun_elevation=-15.0,
+            sun_azimuth=0.0,
+            physical_lighting=True,
+        )
+    )
+    _, night_intensity = night.sun_lighting()
+    assert night_intensity == 0.0
+    assert all(c == 0.0 for c in night.ambient_color())
 
 
 def test_clouds_animate_over_time():
