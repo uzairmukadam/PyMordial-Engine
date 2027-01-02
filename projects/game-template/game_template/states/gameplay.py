@@ -11,7 +11,7 @@ import numpy as np
 import engine
 from engine.graphics.renderer import RendererMaterial
 from pymordial_camera import CameraRig
-from pymordial_character import AnimationPlayer
+from pymordial_character import CharacterAnimationController
 from pymordial_map import GridNeighborhoodPolicy, MapAnchor
 from engine.animation import AnimationClip
 from pymordial_menu import Menu, MenuItem
@@ -66,8 +66,13 @@ class GameplayState(GameState):
         self._character_material: RendererMaterial | None = None
         self._skeleton = None
         self._clips: dict = {}
-        self._anim_player: AnimationPlayer | None = None
+        self._anim_controller: CharacterAnimationController | None = None
         self._facing_yaw = 0.0
+        self._velocity_y = 0.0
+        self._grounded = True
+        self._crouching = False
+        self._rolling = False
+        self._roll_dir = (0.0, 0.0)
         self._rig: CameraRig | None = None
 
     # ------------------------------------------------------------------ setup
@@ -173,11 +178,11 @@ class GameplayState(GameState):
             # Normalise clip naming to the template's canonical clip names.
             for canonical, aliases in (
                 ("idle", ("Idle_Loop", "idle-loop", "idle-a", "idle")),
-                ("walk", ("Walk_Loop", "walk-loop", "walk")),
-                ("sprint", ("Sprint_Loop", "run-loop", "sprint")),
-                ("jog", ("Jog_Fwd_Loop", "jog-loop")),
-                ("strafe_left", ("Walk_L_Loop", "strafe_left")),
-                ("strafe_right", ("Walk_R_Loop", "strafe_right")),
+                ("walk", ("walk_fwd", "Walk_Loop", "walk-loop", "walk")),
+                ("sprint", ("sprint_fwd", "Sprint_Loop", "run-loop", "sprint")),
+                ("jog", ("jog_fwd", "Jog_Fwd_Loop", "jog-loop")),
+                ("strafe_left", ("walk_left", "Walk_L_Loop", "strafe_left")),
+                ("strafe_right", ("walk_right", "Walk_R_Loop", "strafe_right")),
                 ("turn_left_90", ("Turn90_L", "turn_left_90")),
                 ("turn_right_90", ("Turn90_R", "turn_right_90")),
                 ("turn_left_180", ("Turn180_L", "turn_left_180")),
@@ -188,7 +193,9 @@ class GameplayState(GameState):
                         if alias in clips:
                             clips[canonical] = clips[alias]
                             break
-            if "idle" not in clips or "walk" not in clips:
+            if "idle" not in clips or (
+                "walk_fwd" not in clips and "walk" not in clips
+            ):
                 basic = build_basic_clips(skeleton)
                 clips.setdefault("idle", basic.get("idle"))
                 clips.setdefault("walk", basic.get("walk"))
@@ -203,13 +210,13 @@ class GameplayState(GameState):
             base_color=(0.78, 0.60, 0.45, 1.0),
             roughness=0.65,
         )
-        self._anim_player = AnimationPlayer(skeleton, clips)
-        initial_clip_name = (
-            "idle" if "idle" in clips else (next(iter(clips), None))
-        )
-        if initial_clip_name is not None:
-            self._anim_player.play(initial_clip_name)
+        self._anim_controller = CharacterAnimationController(skeleton, clips)
         self._facing_yaw = _yaw_for_direction(0.0, -1.0, self._forward_axis)
+        self._velocity_y = 0.0
+        self._grounded = True
+        self._crouching = False
+        self._rolling = False
+        self._roll_dir = (0.0, 0.0)
         character = shell.app.world.create_entity()
         shell.app.ecs.add_transform(character)
         # Spawn facing away from the camera (towards -Z).
@@ -221,7 +228,7 @@ class GameplayState(GameState):
             (0.0, math.sin(initial_half), 0.0, math.cos(initial_half)),
             (1.0, 1.0, 1.0),
         )
-        initial_palette = self._anim_player.skin_palette()
+        initial_palette = self._anim_controller.skin_palette()
         renderer.register_entity(
             character,
             self._character_mesh,
@@ -294,7 +301,7 @@ class GameplayState(GameState):
             self._box_mesh = None
         self._materials = {}
         self._rig = None
-        self._anim_player = None
+        self._anim_controller = None
         self._shell = None
 
     # ------------------------------------------------------------------ update
@@ -339,7 +346,45 @@ class GameplayState(GameState):
             dir_z /= mag
             mag = 1.0
 
-        moving = mag > 1e-4
+        controller = self._anim_controller
+        sprinting = bool(actions.held("sprint"))
+        jump_pressed = bool(actions.pressed("jump"))
+        crouch_pressed = bool(actions.pressed("crouch"))
+        roll_pressed = bool(actions.pressed("roll"))
+
+        # Crouch toggle (grounded only).
+        if crouch_pressed and self._grounded and not self._rolling:
+            self._crouching = not self._crouching
+            if controller is not None:
+                controller.set_crouching(self._crouching)
+
+        # Roll (one-shot, forward/last input direction).
+        if (
+            roll_pressed
+            and self._grounded
+            and not self._rolling
+            and not self._crouching
+            and controller is not None
+        ):
+            if controller.start_roll():
+                self._rolling = True
+                self._roll_dir = (
+                    (dir_x, dir_z) if mag > 1e-4 else (forward_x, forward_z)
+                )
+
+        # Jump impulse.
+        if (
+            jump_pressed
+            and self._grounded
+            and not self._rolling
+        ):
+            self._velocity_y = 7.0
+            self._grounded = False
+            if controller is not None:
+                controller.start_jump()
+
+        landing = bool(controller is not None and controller.state == "land")
+        moving = mag > 1e-4 and not self._rolling and not landing
         facing_target = _yaw_for_direction(
             forward_x, forward_z, self._forward_axis
         )
@@ -347,21 +392,44 @@ class GameplayState(GameState):
             math.sin(facing_target - self._facing_yaw),
             math.cos(facing_target - self._facing_yaw),
         )
-        turning = not moving and abs(delta_yaw) > 0.35
 
         if self._entity is not None:
-            speed = 6.0 * (1.6 if actions.held("sprint") else 1.0)
             transform = shell.app.ecs.get_transform(self._entity)
             if transform is not None:
                 pos = np.asarray(transform.position, dtype=np.float32)
-                if moving:
+                if self._rolling:
+                    roll_speed = 8.0
+                    pos[0] += self._roll_dir[0] * roll_speed * max(0.0, float(dt))
+                    pos[2] += self._roll_dir[1] * roll_speed * max(0.0, float(dt))
+                elif moving:
+                    speed = 6.0
+                    if self._crouching:
+                        speed *= 0.45
+                    elif sprinting:
+                        speed *= 1.6
                     pos[0] += dir_x * speed * max(0.0, float(dt))
                     pos[2] += dir_z * speed * max(0.0, float(dt))
-                    # Face camera forward; strafe clips handle lateral movement.
+                    # Face camera forward; directional clips handle strafe/back.
                     self._facing_yaw = facing_target
-                elif turning:
-                    max_step = 5.0 * max(0.0, float(dt))
-                    self._facing_yaw += max(-max_step, min(max_step, delta_yaw))
+                elif landing:
+                    # Hold position during the landing clip.
+                    pass
+                elif controller is not None and self._grounded:
+                    if controller.turning:
+                        self._facing_yaw += controller.turn_yaw_step(dt)
+                    elif abs(delta_yaw) > 0.35:
+                        if controller.start_turn(delta_yaw):
+                            self._facing_yaw += controller.turn_yaw_step(dt)
+                # Vertical jump physics (flat ground plane at y = 0).
+                if not self._grounded:
+                    self._velocity_y -= 20.0 * max(0.0, float(dt))
+                    pos[1] += self._velocity_y * max(0.0, float(dt))
+                    if pos[1] <= 0.0:
+                        pos[1] = 0.0
+                        self._velocity_y = 0.0
+                        self._grounded = True
+                        if controller is not None:
+                            controller.land()
                 half = self._facing_yaw * 0.5
                 shell.app.ecs.set_trs(
                     self._entity,
@@ -370,29 +438,26 @@ class GameplayState(GameState):
                     (1.0, 1.0, 1.0),
                 )
 
-        # Animation playback with crossfade + skin palette upload.
-        player = self._anim_player
-        if self._entity is not None and player is not None and self._clips:
-            desired = None
-            if moving:
-                sprinting = actions.held("sprint")
-                if sprinting and "sprint" in self._clips:
-                    desired = "sprint"
-                elif "walk" in self._clips:
-                    desired = "walk"
-            elif turning:
-                if abs(delta_yaw) > math.pi * 0.5:
-                    desired = "turn_left_180" if delta_yaw > 0 else "turn_right_180"
-                else:
-                    desired = "turn_left_90" if delta_yaw > 0 else "turn_right_90"
-            if desired is None or desired not in self._clips:
-                desired = "idle" if "idle" in self._clips else player.current_name
-            if desired is not None and player.current_name != desired:
-                player.play(desired, blend=0.2)
-            player.update(max(0.0, float(dt)))
+        # Animation state machine (idle / 8-way locomotion / turn / jump / roll).
+        if self._entity is not None and controller is not None and self._clips:
+            local_x = max(-1.0, min(1.0, float(move_x)))
+            local_y = max(-1.0, min(1.0, float(move_y)))
+            if self._crouching:
+                tier = "crouch"
+            elif sprinting:
+                tier = "sprint"
+            else:
+                tier = "walk"
+            air_input_x = local_x if (moving or not self._grounded) else 0.0
+            air_input_y = local_y if (moving or not self._grounded) else 0.0
+            controller.update(
+                dt, local_x=air_input_x, local_y=air_input_y, tier=tier
+            )
+            if self._rolling and controller.state != "roll":
+                self._rolling = False
             registration = shell.renderer.registrations.get(self._entity)
             if registration is not None:
-                registration["skin_palette"] = player.skin_palette()
+                registration["skin_palette"] = controller.skin_palette()
 
     # ------------------------------------------------------------------ render
     def render(self, shell: "GameShell", dt: float) -> None:

@@ -43,9 +43,10 @@ REBIND_TARGETS: tuple[RebindTarget, ...] = (
     RebindTarget("gameplay", "move", "Move Back", 0, "negative_key"),
     RebindTarget("gameplay", "move", "Move Right", 1, "positive_key"),
     RebindTarget("gameplay", "move", "Move Left", 1, "negative_key"),
-    RebindTarget("gameplay", "up_down", "Fly Up", 0, "positive_key"),
-    RebindTarget("gameplay", "up_down", "Fly Down", 0, "negative_key"),
     RebindTarget("gameplay", "sprint", "Sprint", 0, "key"),
+    RebindTarget("gameplay", "jump", "Jump", 0, "key"),
+    RebindTarget("gameplay", "crouch", "Crouch", 0, "key"),
+    RebindTarget("gameplay", "roll", "Roll", 0, "key"),
 )
 
 
@@ -125,6 +126,25 @@ def build_action_set() -> ActionSet:
         ActionValueType.DIGITAL,
         ActionBinding.key_binding(engine.Key.LSHIFT),
         ActionBinding.gamepad_button(engine.GamepadButton.LEFT_BUMPER),
+    )
+    gameplay.bind(
+        "jump",
+        ActionValueType.DIGITAL,
+        ActionBinding.key_binding(engine.Key.SPACE),
+        ActionBinding.gamepad_button(engine.GamepadButton.SOUTH),
+    )
+    gameplay.bind(
+        "crouch",
+        ActionValueType.DIGITAL,
+        ActionBinding.key_binding(engine.Key.C),
+        ActionBinding.key_binding(engine.Key.LCTRL),
+        ActionBinding.gamepad_button(engine.GamepadButton.EAST),
+    )
+    gameplay.bind(
+        "roll",
+        ActionValueType.DIGITAL,
+        ActionBinding.key_binding(engine.Key.LALT),
+        ActionBinding.gamepad_button(engine.GamepadButton.WEST),
     )
 
     menu = ActionMap("menu", exclusive=True)

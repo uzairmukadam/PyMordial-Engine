@@ -95,9 +95,12 @@ override, cooldown wind gust).
 Third-person character controls (driven by `pymordial-input-actions`
 contextual actions, keyboard/mouse and gamepad):
 
-- **W/A/S/D** or left stick — move the character (camera-relative)
+- **W/A/S/D** or left stick — move the character (camera-relative, 8-way)
 - **Mouse** or right stick — orbit the third-person camera
 - **Left Shift / Left Bumper** — sprint
+- **Space / South** — jump
+- **C or Left Ctrl / East** — toggle crouch
+- **Left Alt / West** — roll
 - **ESC** — pause menu (menu navigation uses the exclusive `menu` context:
   arrows/WASD/DPAD, Enter/Space/South accept, ESC/East back)
 

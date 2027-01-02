@@ -1,9 +1,16 @@
 """Tests for character animation playback, crossfading and blend spaces."""
 
+import math
+
 import numpy as np
 
 from engine.animation import AnimationClip, Bone, BoneChannel, Skeleton
-from pymordial_character import AnimationPlayer, BlendSpace1D
+from pymordial_character import (
+    AnimationPlayer,
+    BlendSpace1D,
+    BlendSpace2D,
+    CharacterAnimationController,
+)
 
 
 def _skeleton():
@@ -47,6 +54,99 @@ def test_crossfade_blends_previous_and_current_poses():
     assert player.previous is None
     pose_end = player.local_pose()[0][0]
     assert float(pose_end[0]) > 2.0
+
+
+def test_controller_directional_locomotion_and_one_shot_turn():
+    skeleton = _skeleton()
+    clips = {
+        "idle": _clip("idle", 0.0),
+        "walk_fwd": _clip("walk_fwd", 1.0, loop=False),
+        "walk_bwd": _clip("walk_bwd", -1.0, loop=False),
+        "walk_left": _clip("walk_left", -2.0, loop=False),
+        "walk_right": _clip("walk_right", 2.0, loop=False),
+        "turn_left_90": _clip("turn_left_90", 3.0, duration=0.5, loop=False),
+        "turn_right_90": _clip("turn_right_90", 4.0, duration=0.5, loop=False),
+    }
+    controller = CharacterAnimationController(skeleton, clips)
+    controller.update(0.5, local_x=0.0, local_y=1.0, tier="walk")
+    pose_fwd = controller._last_pose[0][0]
+    assert float(pose_fwd[0]) > 0.25
+
+    controller.blend_duration = 0.0
+    controller.update(0.5, local_x=0.0, local_y=-1.0, tier="walk")
+    pose_bwd = controller._last_pose[0][0]
+    assert float(pose_bwd[0]) < -0.25
+
+    controller.update(0.5, local_x=1.0, local_y=0.0, tier="walk")
+    pose_right = controller._last_pose[0][0]
+    assert float(pose_right[0]) > 0.25
+
+    # One-shot turn: completes and returns to idle instead of looping.
+    assert controller.start_turn(math.pi * 0.5) is True
+    assert controller.turning is True
+    step = controller.turn_yaw_step(0.25)
+    assert abs(step) > 0.0
+    controller.update(0.25, local_x=0.0, local_y=0.0)
+    assert controller.turning is True
+    controller.update(0.3, local_x=0.0, local_y=0.0)
+    assert controller.turning is False
+    assert controller.state == "idle"
+
+
+def test_controller_jump_land_and_roll_states():
+    skeleton = _skeleton()
+    clips = {
+        "idle": _clip("idle", 0.0),
+        "jump_start": _clip("jump_start", 1.0, duration=0.2, loop=False),
+        "jump_loop": _clip("jump_loop", 1.0, duration=1.0),
+        "jump_land": _clip("jump_land", 1.0, duration=0.2, loop=False),
+        "roll": _clip("roll", 1.0, duration=0.5, loop=False),
+    }
+    controller = CharacterAnimationController(skeleton, clips)
+    assert controller.start_jump() is True
+    assert controller.state == "jump"
+    controller.update(0.1)
+    assert controller.state == "jump"
+    controller.update(0.2)
+    assert controller.jump_phase == "loop"
+    assert controller.land() is True
+    assert controller.state == "land"
+    controller.update(0.3)
+    assert controller.state == "idle"
+
+    assert controller.start_roll() is True
+    assert controller.state == "roll"
+    controller.update(0.3)
+    assert controller.state == "roll"
+    controller.update(0.3)
+    assert controller.state == "idle"
+
+
+def test_controller_crouch_idle_without_movement():
+    skeleton = _skeleton()
+    clips = {
+        "idle": _clip("idle", 0.0),
+        "crouch_idle": _clip("crouch_idle", 0.5, loop=False),
+        "crouch_fwd": _clip("crouch_fwd", 0.5),
+    }
+    controller = CharacterAnimationController(skeleton, clips)
+    controller.update(0.5, local_x=0.0, local_y=0.0)
+    standing = float(controller._last_pose[0][0][0])
+    controller.set_crouching(True)
+    controller.blend_duration = 0.0
+    controller.update(0.5, local_x=0.0, local_y=0.0, tier="crouch")
+    crouched = float(controller._last_pose[0][0][0])
+    assert controller.state == "idle"
+    assert crouched > standing
+
+
+def test_blend_space_2d_direction_interpolation():
+    skeleton = _skeleton()
+    fwd = _clip("fwd", 2.0)
+    right = _clip("right", 4.0)
+    space = BlendSpace2D([(0.0, 1.0, fwd), (1.0, 0.0, right)])
+    diagonal = space.sample(skeleton, 1.0, 1.0, 0.5)
+    assert 1.0 < float(diagonal[0][0][0]) < 2.5
 
 
 def test_clip_events_and_blend_space():
