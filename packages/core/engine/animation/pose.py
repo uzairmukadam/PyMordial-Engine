@@ -69,4 +69,43 @@ class Pose:
         return palette
 
 
-__all__ = ["local_matrix", "compute_global_transforms", "Pose"]
+def blend_local_poses(poses, weights) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """Blend local TRS poses with normalized weights (translation/scale lerp, rotation slerp)."""
+    from .skeleton import quat_slerp
+
+    if not poses:
+        return []
+    weights = [max(0.0, float(w)) for w in weights]
+    total = sum(weights)
+    if total <= 1e-8:
+        return list(poses[0])
+    count = len(poses[0])
+    result: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+    for bone_index in range(count):
+        first = poses[0][bone_index]
+        acc_t = np.asarray(first[0], dtype=np.float32) * weights[0]
+        acc_s = np.asarray(first[2], dtype=np.float32) * weights[0]
+        acc_r = np.asarray(first[1], dtype=np.float32)
+        acc_w = weights[0]
+        for pose, weight in zip(poses[1:], weights[1:]):
+            if weight <= 0.0:
+                continue
+            t, r, s = pose[bone_index]
+            new_w = acc_w + weight
+            alpha = weight / new_w if new_w > 0.0 else 0.0
+            acc_t = acc_t + np.asarray(t, dtype=np.float32) * weight
+            acc_s = acc_s + np.asarray(s, dtype=np.float32) * weight
+            acc_r = np.asarray(quat_slerp(acc_r, r, alpha), dtype=np.float32)
+            acc_w = new_w
+        inv_total = 1.0 / total
+        result.append(
+            (
+                (acc_t * inv_total).astype(np.float32),
+                np.asarray(acc_r, dtype=np.float32),
+                (acc_s * inv_total).astype(np.float32),
+            )
+        )
+    return result
+
+
+__all__ = ["local_matrix", "compute_global_transforms", "Pose", "blend_local_poses"]

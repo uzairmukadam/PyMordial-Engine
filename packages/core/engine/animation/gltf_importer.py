@@ -307,10 +307,75 @@ def load_gltf_character(source: bytes | str | Path) -> GltfCharacter:
     return GltfCharacter(skeleton=animation.skeleton, clips=animation.clips, mesh=mesh)
 
 
+def retarget_clips_to_skeleton(
+    source: GltfAnimationData, target_skeleton: Skeleton
+) -> dict[str, AnimationClip]:
+    """Remap clips from one skeleton onto another by bone name."""
+    target_index = {bone.name: index for index, bone in enumerate(target_skeleton.bones)}
+    mapping: dict[int, int] = {}
+    for source_index, bone in enumerate(source.skeleton.bones):
+        if bone.name in target_index:
+            mapping[source_index] = target_index[bone.name]
+    result: dict[str, AnimationClip] = {}
+    for clip_name, clip in source.clips.items():
+        channels = {
+            mapping[bone_index]: channel
+            for bone_index, channel in clip.channels.items()
+            if bone_index in mapping
+        }
+        result[clip_name] = AnimationClip(
+            name=clip.name,
+            duration=clip.duration,
+            loop=clip.loop,
+            events=list(clip.events),
+            channels=channels,
+        )
+    return result
+
+
+def load_animation_library(
+    skeleton: Skeleton, files: dict[str, str | Path]
+) -> dict[str, AnimationClip]:
+    """Load named clip files (e.g. Mesh2Motion separate animation GLBs)."""
+    result: dict[str, AnimationClip] = {}
+    for name, path in files.items():
+        try:
+            source = load_gltf_animations(path)
+        except Exception:
+            continue
+        retargeted = retarget_clips_to_skeleton(source, skeleton)
+        if not retargeted:
+            continue
+        # Prefer the single clip; keep the requested canonical name.
+        clip = next(iter(retargeted.values()))
+        clip.name = str(name)
+        result[str(name)] = clip
+    return result
+
+
+def load_animation_packs(
+    skeleton: Skeleton, paths
+) -> dict[str, AnimationClip]:
+    """Load all clips from one or more multi-clip GLB packs (e.g. Quaternius UAL)."""
+    result: dict[str, AnimationClip] = {}
+    for path in paths:
+        try:
+            source = load_gltf_animations(path)
+        except Exception:
+            continue
+        retargeted = retarget_clips_to_skeleton(source, skeleton)
+        for name, clip in retargeted.items():
+            result.setdefault(str(name), clip)
+    return result
+
+
 __all__ = [
     "GltfAnimationData",
     "GltfCharacter",
     "parse_gltf_animation",
     "load_gltf_animations",
     "load_gltf_character",
+    "retarget_clips_to_skeleton",
+    "load_animation_library",
+    "load_animation_packs",
 ]

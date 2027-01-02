@@ -80,6 +80,48 @@ def _read_accessor(gltf: dict, accessor_index: int, bin_chunk: Optional[bytes]) 
     dtype = np.dtype(_COMPONENT_DTYPES[acc["componentType"]])
     type_count = _TYPE_COUNTS[acc["type"]]
     count = int(acc["count"])
+    ext = (view.get("extensions") or {}).get("EXT_meshopt_compression")
+    if ext is not None:
+        from engine.resources.meshopt import decode_index_buffer, decode_vertex_buffer
+
+        raw = _buffer_bytes(gltf, int(ext.get("buffer", 0)), bin_chunk)
+        start = int(ext.get("byteOffset", 0))
+        length = int(ext.get("byteLength", max(0, len(raw) - start)))
+        compressed = raw[start : start + length]
+        mode = str(ext.get("mode", "ATTRIBUTES")).upper()
+        byte_stride = int(ext.get("byteStride", dtype.itemsize * type_count))
+        if mode == "ATTRIBUTES":
+            buffer = decode_vertex_buffer(
+                compressed,
+                int(ext.get("count", count)),
+                byte_stride,
+                filter_name=str(ext.get("filter", "NONE")),
+            )
+        elif mode == "INDICES":
+            buffer = decode_index_buffer(
+                compressed, int(ext.get("count", count)), byte_stride
+            )
+        else:
+            raise ValueError(f"Unsupported meshopt compression mode '{mode}'")
+        offset = int(acc.get("byteOffset", 0))
+        stride = byte_stride
+        if stride == dtype.itemsize * type_count:
+            arr = np.frombuffer(
+                buffer, dtype=dtype, count=count * type_count, offset=offset
+            )
+            if type_count > 1:
+                arr = arr.reshape(count, type_count)
+        else:
+            arr = np.zeros((count, type_count), dtype=dtype)
+            for i in range(count):
+                row_start = offset + i * stride
+                arr[i] = np.frombuffer(
+                    buffer, dtype=dtype, count=type_count, offset=row_start
+                )
+            if type_count == 1:
+                arr = arr.reshape(count)
+        arr = np.array(arr, copy=True)
+        return _normalize_accessor(arr, acc)
     buffer = _buffer_bytes(gltf, view.get("buffer", 0), bin_chunk)
     offset = int(view.get("byteOffset", 0)) + int(acc.get("byteOffset", 0))
     stride = int(view.get("byteStride", 0)) or dtype.itemsize * type_count
@@ -94,7 +136,23 @@ def _read_accessor(gltf: dict, accessor_index: int, bin_chunk: Optional[bytes]) 
             arr[i] = np.frombuffer(buffer, dtype=dtype, count=type_count, offset=start)
         if type_count == 1:
             arr = arr.reshape(count)
-    return np.array(arr, copy=True)
+    arr = np.array(arr, copy=True)
+    return _normalize_accessor(arr, acc)
+
+
+def _normalize_accessor(arr: np.ndarray, acc: dict) -> np.ndarray:
+    if not acc.get("normalized"):
+        return arr
+    component_type = int(acc.get("componentType", 5126))
+    scale = {
+        5120: 127.0,
+        5121: 255.0,
+        5122: 32767.0,
+        5123: 65535.0,
+    }.get(component_type)
+    if scale is None:
+        return arr
+    return arr.astype(np.float32) / scale
 
 
 def load_gltf(data: bytes, key=None) -> CpuMesh:

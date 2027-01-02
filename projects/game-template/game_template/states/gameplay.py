@@ -11,7 +11,9 @@ import numpy as np
 import engine
 from engine.graphics.renderer import RendererMaterial
 from pymordial_camera import CameraRig
+from pymordial_character import AnimationPlayer
 from pymordial_map import GridNeighborhoodPolicy, MapAnchor
+from engine.animation import AnimationClip
 from pymordial_menu import Menu, MenuItem
 
 from game_template.skinned_demo import build_basic_clips, build_procedural_character
@@ -23,7 +25,15 @@ if TYPE_CHECKING:
 
 
 _COMPONENT = "template:box"
-_CHARACTER_ASSET = Path(__file__).resolve().parent.parent / "assets" / "character.glb"
+_ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
+# Prefer an asset with uncompressed animation clips.
+_CHARACTER_ASSETS = (
+    _ASSETS_DIR / "character.glb",
+    _ASSETS_DIR / "humanoid_motions.glb",
+)
+# Pre-baked compact library (Quaternius UAL 1 + 2 clips retargeted to the
+# template character skeleton). Faster than decoding the 40 MB source GLBs.
+_CLIP_LIBRARY = _ASSETS_DIR / "animation_library.json"
 # Local forward axis of the character mesh ("+Z" is the glTF convention).
 CHARACTER_FORWARD_AXIS = "+Z"
 
@@ -56,7 +66,7 @@ class GameplayState(GameState):
         self._character_material: RendererMaterial | None = None
         self._skeleton = None
         self._clips: dict = {}
-        self._anim_time = 0.0
+        self._anim_player: AnimationPlayer | None = None
         self._facing_yaw = 0.0
         self._rig: CameraRig | None = None
 
@@ -130,13 +140,59 @@ class GameplayState(GameState):
 
         # ---------------------------------------------------------- test character
         self._forward_axis = CHARACTER_FORWARD_AXIS
-        if _CHARACTER_ASSET.exists():
-            imported = engine.load_gltf_character(_CHARACTER_ASSET)
+        character_asset = next(
+            (path for path in _CHARACTER_ASSETS if path.exists()), None
+        )
+        clips: dict = {}
+        if character_asset is not None:
+            imported = engine.load_gltf_character(character_asset)
             skeleton = imported.skeleton
-            clips = dict(imported.clips)
-            if not clips:
-                clips = build_basic_clips(skeleton)
             cpu_mesh = imported.mesh
+            # Quaternius Universal Animation Library (UAL 1 + 2) is the only
+            # locomotion source. Fast path: pre-baked compact clip library.
+            if _CLIP_LIBRARY.exists():
+                try:
+                    import json
+
+                    payload = json.loads(_CLIP_LIBRARY.read_text(encoding="utf-8"))
+                    for clip_name, clip_data in (payload.get("clips") or {}).items():
+                        clips[str(clip_name)] = AnimationClip.from_dict(clip_data)
+                except Exception:
+                    pass
+            if not clips:
+                ual_paths = [
+                    path
+                    for path in (_ASSETS_DIR / "ual1.glb", _ASSETS_DIR / "ual2.glb")
+                    if path.exists()
+                ]
+                if ual_paths:
+                    try:
+                        clips.update(engine.load_animation_packs(skeleton, ual_paths))
+                    except Exception:
+                        pass
+            # Normalise clip naming to the template's canonical clip names.
+            for canonical, aliases in (
+                ("idle", ("Idle_Loop", "idle-loop", "idle-a", "idle")),
+                ("walk", ("Walk_Loop", "walk-loop", "walk")),
+                ("sprint", ("Sprint_Loop", "run-loop", "sprint")),
+                ("jog", ("Jog_Fwd_Loop", "jog-loop")),
+                ("strafe_left", ("Walk_L_Loop", "strafe_left")),
+                ("strafe_right", ("Walk_R_Loop", "strafe_right")),
+                ("turn_left_90", ("Turn90_L", "turn_left_90")),
+                ("turn_right_90", ("Turn90_R", "turn_right_90")),
+                ("turn_left_180", ("Turn180_L", "turn_left_180")),
+                ("turn_right_180", ("Turn180_R", "turn_right_180")),
+            ):
+                if canonical not in clips:
+                    for alias in aliases:
+                        if alias in clips:
+                            clips[canonical] = clips[alias]
+                            break
+            if "idle" not in clips or "walk" not in clips:
+                basic = build_basic_clips(skeleton)
+                clips.setdefault("idle", basic.get("idle"))
+                clips.setdefault("walk", basic.get("walk"))
+                clips = {k: v for k, v in clips.items() if v is not None}
         else:
             skeleton, clips, cpu_mesh = build_procedural_character()
         self._skeleton = skeleton
@@ -147,8 +203,13 @@ class GameplayState(GameState):
             base_color=(0.78, 0.60, 0.45, 1.0),
             roughness=0.65,
         )
-        self._anim_time = 0.0
-        self._facing_yaw = 0.0
+        self._anim_player = AnimationPlayer(skeleton, clips)
+        initial_clip_name = (
+            "idle" if "idle" in clips else (next(iter(clips), None))
+        )
+        if initial_clip_name is not None:
+            self._anim_player.play(initial_clip_name)
+        self._facing_yaw = _yaw_for_direction(0.0, -1.0, self._forward_axis)
         character = shell.app.world.create_entity()
         shell.app.ecs.add_transform(character)
         # Spawn facing away from the camera (towards -Z).
@@ -160,10 +221,7 @@ class GameplayState(GameState):
             (0.0, math.sin(initial_half), 0.0, math.cos(initial_half)),
             (1.0, 1.0, 1.0),
         )
-        initial_clip = clips.get("idle") or next(iter(clips.values()), None)
-        initial_palette = engine.Pose(
-            skeleton, engine.sample_pose(initial_clip, skeleton, 0.0)
-        ).skin_palette()
+        initial_palette = self._anim_player.skin_palette()
         renderer.register_entity(
             character,
             self._character_mesh,
@@ -236,6 +294,7 @@ class GameplayState(GameState):
             self._box_mesh = None
         self._materials = {}
         self._rig = None
+        self._anim_player = None
         self._shell = None
 
     # ------------------------------------------------------------------ update
@@ -280,16 +339,30 @@ class GameplayState(GameState):
             dir_z /= mag
             mag = 1.0
 
-        if self._entity is not None and mag > 1e-4:
+        moving = mag > 1e-4
+        facing_target = _yaw_for_direction(
+            forward_x, forward_z, self._forward_axis
+        )
+        delta_yaw = math.atan2(
+            math.sin(facing_target - self._facing_yaw),
+            math.cos(facing_target - self._facing_yaw),
+        )
+        turning = not moving and abs(delta_yaw) > 0.35
+
+        if self._entity is not None:
             speed = 6.0 * (1.6 if actions.held("sprint") else 1.0)
             transform = shell.app.ecs.get_transform(self._entity)
             if transform is not None:
                 pos = np.asarray(transform.position, dtype=np.float32)
-                pos[0] += dir_x * speed * max(0.0, float(dt))
-                pos[2] += dir_z * speed * max(0.0, float(dt))
-                entity_yaw = _yaw_for_direction(dir_x, dir_z, self._forward_axis)
-                self._facing_yaw = entity_yaw
-                half = entity_yaw * 0.5
+                if moving:
+                    pos[0] += dir_x * speed * max(0.0, float(dt))
+                    pos[2] += dir_z * speed * max(0.0, float(dt))
+                    # Face camera forward; strafe clips handle lateral movement.
+                    self._facing_yaw = facing_target
+                elif turning:
+                    max_step = 5.0 * max(0.0, float(dt))
+                    self._facing_yaw += max(-max_step, min(max_step, delta_yaw))
+                half = self._facing_yaw * 0.5
                 shell.app.ecs.set_trs(
                     self._entity,
                     tuple(float(v) for v in pos),
@@ -297,17 +370,29 @@ class GameplayState(GameState):
                     (1.0, 1.0, 1.0),
                 )
 
-        # FK animation update + skin palette upload.
-        if self._entity is not None and self._skeleton is not None and self._clips:
-            self._anim_time += max(0.0, float(dt))
-            clip = self._select_clip(mag > 0.05)
-            pose = engine.Pose(
-                self._skeleton,
-                engine.sample_pose(clip, self._skeleton, self._anim_time),
-            )
+        # Animation playback with crossfade + skin palette upload.
+        player = self._anim_player
+        if self._entity is not None and player is not None and self._clips:
+            desired = None
+            if moving:
+                sprinting = actions.held("sprint")
+                if sprinting and "sprint" in self._clips:
+                    desired = "sprint"
+                elif "walk" in self._clips:
+                    desired = "walk"
+            elif turning:
+                if abs(delta_yaw) > math.pi * 0.5:
+                    desired = "turn_left_180" if delta_yaw > 0 else "turn_right_180"
+                else:
+                    desired = "turn_left_90" if delta_yaw > 0 else "turn_right_90"
+            if desired is None or desired not in self._clips:
+                desired = "idle" if "idle" in self._clips else player.current_name
+            if desired is not None and player.current_name != desired:
+                player.play(desired, blend=0.2)
+            player.update(max(0.0, float(dt)))
             registration = shell.renderer.registrations.get(self._entity)
             if registration is not None:
-                registration["skin_palette"] = pose.skin_palette()
+                registration["skin_palette"] = player.skin_palette()
 
     # ------------------------------------------------------------------ render
     def render(self, shell: "GameShell", dt: float) -> None:

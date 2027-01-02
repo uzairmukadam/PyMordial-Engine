@@ -101,10 +101,13 @@ contextual actions, keyboard/mouse and gamepad):
 - **ESC** — pause menu (menu navigation uses the exclusive `menu` context:
   arrows/WASD/DPAD, Enter/Space/South accept, ESC/East back)
 
-The test character is a procedural skinned figure with FK idle/walk clips
-(`game_template/skinned_demo.py`). If `game_template/assets/character.glb`
-exists (for example a Mesh2Motion export), it is imported automatically with
-its skeleton, clips and skinned mesh instead.
+The test character uses `game_template/assets/character.glb` (human model) with
+the Quaternius Universal Animation Library (UAL 1 + 2, CC0) as the only
+locomotion animation set. The needed clips are pre-baked into
+`assets/animation_library.json` (idle, walk, jog, sprint, strafe, turns, jump,
+crouch) for fast startup; regenerate with the UAL source GLBs if needed. The
+procedural skinned figure (`game_template/skinned_demo.py`) is the final
+fallback when no character asset exists.
 
 The **Options** screen is owned by the template itself and uses the module's
 generic `ChoiceItem`, `SliderItem` and `RebindingItem` controls to edit
