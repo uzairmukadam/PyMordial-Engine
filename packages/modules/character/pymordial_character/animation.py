@@ -238,13 +238,16 @@ class BlendSpace2D:
             items.append((angle, clip))
         items.sort(key=lambda item: item[0])
         self.entries = items
+        self.last_mix: list[tuple[AnimationClip, float]] = []
 
     def sample(
         self, skeleton: Skeleton, x: float, y: float, time: float
     ) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
         if not self.entries:
+            self.last_mix = []
             return sample_pose(None, skeleton, 0.0)
         if len(self.entries) == 1:
+            self.last_mix = [(self.entries[0][1], 1.0)]
             return sample_pose(self.entries[0][1], skeleton, time)
         angle = math.atan2(float(x), float(y)) % math.tau
         count = len(self.entries)
@@ -259,9 +262,11 @@ class BlendSpace2D:
                 pair = (a0, clip0, span, offset, clip1)
                 break
         if pair is None:
+            self.last_mix = [(self.entries[0][1], 1.0)]
             return sample_pose(self.entries[0][1], skeleton, time)
         _a0, clip0, span, offset, clip1 = pair
         alpha = 0.0 if span <= 1e-6 else max(0.0, min(1.0, offset / span))
+        self.last_mix = [(clip0, 1.0 - alpha), (clip1, alpha)]
         pose0 = sample_pose(clip0, skeleton, time)
         pose1 = sample_pose(clip1, skeleton, time)
         return blend_local_poses([pose0, pose1], [1.0 - alpha, alpha])
@@ -315,6 +320,23 @@ class CharacterAnimationController:
         self.jump_time = 0.0
         self.roll_time = 0.0
         self.roll_duration = float(self.roll_clip.duration) if self.roll_clip else 0.0
+        # Reference ground speeds for velocity-synced clip time scaling.
+        self.tier_speeds: dict[str, float] = {
+            "walk": 6.0,
+            "jog": 6.0,
+            "sprint": 9.6,
+            "crouch": 2.7,
+        }
+        self.playback_scale = 1.0
+        self.move_speed = 0.0
+        # Root-motion extraction: local-space root displacement per update.
+        self.root_bone_index = 0
+        for index, bone in enumerate(skeleton.bones):
+            if bone.name == "root":
+                self.root_bone_index = index
+                break
+        self.root_motion_delta: tuple[float, float, float] = (0.0, 0.0, 0.0)
+        self._last_root_translation = None
 
     def _resolve_clip(self, tier: str, direction: str) -> AnimationClip | None:
         order = []
@@ -342,6 +364,40 @@ class CharacterAnimationController:
     def turning(self) -> bool:
         return self.state == "turn"
 
+    def _reset_root_motion(self) -> None:
+        self._last_root_translation = None
+        self.root_motion_delta = (0.0, 0.0, 0.0)
+
+    def _clip_root_total(self, clip: AnimationClip) -> tuple[float, float, float]:
+        channel = clip.channels.get(self.root_bone_index)
+        if channel is None or channel.translations is None or len(channel.translations) < 2:
+            return (0.0, 0.0, 0.0)
+        first = channel.translations[0]
+        last = channel.translations[-1]
+        return tuple(float(last[i] - first[i]) for i in range(3))
+
+    def _update_root_motion(self, pose, correction=(0.0, 0.0, 0.0)) -> None:
+        root = pose[self.root_bone_index]
+        translation = tuple(float(v) for v in root[0])
+        if self._last_root_translation is None:
+            self.root_motion_delta = (0.0, 0.0, 0.0)
+        else:
+            self.root_motion_delta = tuple(
+                translation[i] - self._last_root_translation[i] + float(correction[i])
+                for i in range(3)
+            )
+        self._last_root_translation = translation
+        # Strip root translation from the visual pose: motion is applied to the
+        # entity instead, so the mesh must stay anchored at the character root.
+        rest_translation = self.skeleton.bones[self.root_bone_index].rest_translation
+        root_rotation = root[1]
+        root_scale = root[2]
+        pose[self.root_bone_index] = (
+            np.asarray(rest_translation, dtype=np.float32),
+            root_rotation,
+            root_scale,
+        )
+
     def start_turn(self, delta_radians: float) -> bool:
         """Begin a one-shot turn clip matching the remaining yaw delta."""
         if self.state == "turn" or abs(delta_radians) < 0.05:
@@ -358,6 +414,7 @@ class CharacterAnimationController:
         self.turn_duration = max(float(clip.duration), 0.1)
         self.turn_time = 0.0
         self.state = "turn"
+        self._reset_root_motion()
         return True
 
     def turn_yaw_step(self, dt: float) -> float:
@@ -373,6 +430,7 @@ class CharacterAnimationController:
         self.state = "jump"
         self.jump_phase = "start"
         self.jump_time = 0.0
+        self._reset_root_motion()
         return True
 
     def land(self) -> bool:
@@ -383,6 +441,7 @@ class CharacterAnimationController:
         self._blend_elapsed = 0.0
         self.state = "land"
         self.jump_time = 0.0
+        self._reset_root_motion()
         return True
 
     def start_roll(self) -> bool:
@@ -392,6 +451,7 @@ class CharacterAnimationController:
         self._blend_elapsed = 0.0
         self.state = "roll"
         self.roll_time = 0.0
+        self._reset_root_motion()
         return True
 
     def set_crouching(self, crouching: bool) -> None:
@@ -408,6 +468,7 @@ class CharacterAnimationController:
         local_x: float = 0.0,
         local_y: float = 0.0,
         tier: str = "walk",
+        move_speed: float | None = None,
         allow_locomotion: bool = True,
     ) -> None:
         step = max(0.0, float(dt))
@@ -417,6 +478,16 @@ class CharacterAnimationController:
         if self.state in ("jump", "land", "roll"):
             self._update_action_state(step)
             return
+        if move_speed is None:
+            self.move_speed = math.hypot(self.local_x, self.local_y)
+        else:
+            self.move_speed = max(0.0, float(move_speed))
+        target_scale = 1.0
+        if self.state != "turn" and self.move_speed > 0.05:
+            reference = max(self.tier_speeds.get(self.tier, 6.0), 1e-3)
+            target_scale = max(0.35, min(2.5, self.move_speed / reference))
+        blend = min(1.0, step * 12.0) if step > 0.0 else 1.0
+        self.playback_scale += (target_scale - self.playback_scale) * blend
         if self.state == "turn":
             self.turn_time += step
             if self.turn_time >= self.turn_duration:
@@ -427,6 +498,7 @@ class CharacterAnimationController:
                 self._blend_elapsed = 0.0
             else:
                 self._last_pose = self._sample_current_pose()
+                self._update_root_motion(self._last_pose)
                 return
         moving = allow_locomotion and math.hypot(local_x, local_y) > 0.05
         new_state = "locomotion" if moving else "idle"
@@ -434,15 +506,26 @@ class CharacterAnimationController:
             self._previous_pose = self._last_pose
             self._blend_elapsed = 0.0
             self.state = new_state
+            self._reset_root_motion()
             if new_state == "idle":
                 self.time = 0.0
-        self.local_x = float(local_x)
-        self.local_y = float(local_y)
-        self.tier = tier if tier in self.spaces else "walk"
-        self.time += step
+        old_time = self.time
+        self.time += step * self.playback_scale
         if self.state == "locomotion" and self.tier == "walk" and (local_x or local_y):
             self.tier = tier if tier in self.spaces else "walk"
         current = self._sample_current_pose()
+        correction = (0.0, 0.0, 0.0)
+        if self.state == "locomotion":
+            space = self.spaces.get(self.tier)
+            if space is not None and space.last_mix:
+                cx = cz = 0.0
+                for mix_clip, weight in space.last_mix:
+                    duration = float(mix_clip.duration)
+                    if duration > 0.0 and int(old_time / duration) != int(self.time / duration):
+                        total = self._clip_root_total(mix_clip)
+                        cx += total[0] * weight
+                        cz += total[2] * weight
+                correction = (cx, 0.0, cz)
         if self._previous_pose is not None and self.blend_duration > 0.0:
             self._blend_elapsed += step
             alpha = min(1.0, self._blend_elapsed / self.blend_duration)
@@ -452,6 +535,7 @@ class CharacterAnimationController:
             if alpha >= 1.0:
                 self._previous_pose = None
         self._last_pose = current
+        self._update_root_motion(current, correction)
 
     def _update_action_state(self, step: float) -> None:
         if self.state == "jump":
@@ -475,6 +559,7 @@ class CharacterAnimationController:
                 self._previous_pose = self._last_pose
                 self._blend_elapsed = 0.0
         self._last_pose = self._sample_current_pose()
+        self._update_root_motion(self._last_pose)
 
     def _sample_current_pose(self):
         if self.state == "jump":

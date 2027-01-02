@@ -60,26 +60,32 @@ def test_controller_directional_locomotion_and_one_shot_turn():
     skeleton = _skeleton()
     clips = {
         "idle": _clip("idle", 0.0),
-        "walk_fwd": _clip("walk_fwd", 1.0, loop=False),
-        "walk_bwd": _clip("walk_bwd", -1.0, loop=False),
-        "walk_left": _clip("walk_left", -2.0, loop=False),
-        "walk_right": _clip("walk_right", 2.0, loop=False),
+        "walk_fwd": _clip("walk_fwd", 1.0, loop=True),
+        "walk_bwd": _clip("walk_bwd", -1.0, loop=True),
+        "walk_left": _clip("walk_left", -2.0, loop=True),
+        "walk_right": _clip("walk_right", 2.0, loop=True),
         "turn_left_90": _clip("turn_left_90", 3.0, duration=0.5, loop=False),
         "turn_right_90": _clip("turn_right_90", 4.0, duration=0.5, loop=False),
     }
     controller = CharacterAnimationController(skeleton, clips)
-    controller.update(0.5, local_x=0.0, local_y=1.0, tier="walk")
-    pose_fwd = controller._last_pose[0][0]
-    assert float(pose_fwd[0]) > 0.25
-
     controller.blend_duration = 0.0
-    controller.update(0.5, local_x=0.0, local_y=-1.0, tier="walk")
-    pose_bwd = controller._last_pose[0][0]
-    assert float(pose_bwd[0]) < -0.25
+    controller.update(0.25, local_x=0.0, local_y=1.0, tier="walk", move_speed=6.0)
+    controller.update(0.25, local_x=0.0, local_y=1.0, tier="walk", move_speed=6.0)
+    assert controller.root_motion_delta[0] > 0.0
+    assert abs(controller.playback_scale - 1.0) < 1e-3
 
-    controller.update(0.5, local_x=1.0, local_y=0.0, tier="walk")
-    pose_right = controller._last_pose[0][0]
-    assert float(pose_right[0]) > 0.25
+    controller.update(0.25, local_x=0.0, local_y=-1.0, tier="walk", move_speed=6.0)
+    controller.update(0.25, local_x=0.0, local_y=-1.0, tier="walk", move_speed=6.0)
+    assert controller.root_motion_delta[0] < 0.0
+
+    controller.update(0.25, local_x=1.0, local_y=0.0, tier="walk", move_speed=6.0)
+    controller.update(0.25, local_x=1.0, local_y=0.0, tier="walk", move_speed=6.0)
+    assert controller.root_motion_delta[0] > 0.0
+
+    # Slower movement scales playback time down smoothly.
+    controller.playback_scale = 1.0
+    controller.update(0.5, local_x=0.0, local_y=1.0, tier="walk", move_speed=3.0)
+    assert controller.playback_scale < 0.9
 
     # One-shot turn: completes and returns to idle instead of looping.
     assert controller.start_turn(math.pi * 0.5) is True
@@ -131,13 +137,38 @@ def test_controller_crouch_idle_without_movement():
     }
     controller = CharacterAnimationController(skeleton, clips)
     controller.update(0.5, local_x=0.0, local_y=0.0)
-    standing = float(controller._last_pose[0][0][0])
     controller.set_crouching(True)
     controller.blend_duration = 0.0
     controller.update(0.5, local_x=0.0, local_y=0.0, tier="crouch")
-    crouched = float(controller._last_pose[0][0][0])
     assert controller.state == "idle"
-    assert crouched > standing
+    assert controller.crouching is True
+    assert controller._last_pose is not None
+
+
+def test_root_motion_stays_continuous_across_loop_wrap():
+    skeleton = _skeleton()
+    clip = _clip("walk_fwd", 1.0, duration=1.0, loop=True)
+    controller = CharacterAnimationController(
+        skeleton, {"walk_fwd": clip, "idle": _clip("idle", 0.0)}
+    )
+    controller.blend_duration = 0.0
+    controller.update(0.9, local_x=0.0, local_y=1.0, tier="walk", move_speed=6.0)
+    controller.update(0.2, local_x=0.0, local_y=1.0, tier="walk", move_speed=6.0)
+    dx, _dy, dz = controller.root_motion_delta
+    # Crossing the loop boundary must not produce a large negative reset.
+    assert dx > 0.0
+
+
+def test_root_motion_delta_is_extracted():
+    skeleton = _skeleton()
+    clip = _clip("walk_fwd", 2.0, duration=2.0, loop=False)
+    controller = CharacterAnimationController(skeleton, {"walk_fwd": clip, "idle": _clip("idle", 0.0)})
+    controller.update(0.5, local_x=0.0, local_y=1.0, tier="walk", move_speed=6.0)
+    delta = controller.root_motion_delta
+    # First update establishes the baseline; subsequent updates yield movement.
+    controller.update(0.25, local_x=0.0, local_y=1.0, tier="walk", move_speed=6.0)
+    delta = controller.root_motion_delta
+    assert abs(delta[0]) + abs(delta[2]) > 0.0
 
 
 def test_blend_space_2d_direction_interpolation():

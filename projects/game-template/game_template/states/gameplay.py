@@ -73,6 +73,8 @@ class GameplayState(GameState):
         self._crouching = False
         self._rolling = False
         self._roll_dir = (0.0, 0.0)
+        self._air_velocity = (0.0, 0.0)
+        self._last_root_velocity = (0.0, 0.0)
         self._rig: CameraRig | None = None
 
     # ------------------------------------------------------------------ setup
@@ -217,6 +219,8 @@ class GameplayState(GameState):
         self._crouching = False
         self._rolling = False
         self._roll_dir = (0.0, 0.0)
+        self._air_velocity = (0.0, 0.0)
+        self._last_root_velocity = (0.0, 0.0)
         character = shell.app.world.create_entity()
         shell.app.ecs.add_transform(character)
         # Spawn facing away from the camera (towards -Z).
@@ -372,19 +376,22 @@ class GameplayState(GameState):
                     (dir_x, dir_z) if mag > 1e-4 else (forward_x, forward_z)
                 )
 
+        landing = bool(controller is not None and controller.state == "land")
+        moving = mag > 1e-4 and not self._rolling and not landing
+
         # Jump impulse.
-        if (
-            jump_pressed
-            and self._grounded
-            and not self._rolling
-        ):
+        if jump_pressed and self._grounded and not self._rolling:
             self._velocity_y = 7.0
             self._grounded = False
+            if moving:
+                self._air_velocity = self._last_root_velocity
+                if math.hypot(*self._air_velocity) < 0.1:
+                    self._air_velocity = (dir_x * 4.5, dir_z * 4.5)
+            else:
+                self._air_velocity = (0.0, 0.0)
             if controller is not None:
                 controller.start_jump()
 
-        landing = bool(controller is not None and controller.state == "land")
-        moving = mag > 1e-4 and not self._rolling and not landing
         facing_target = _yaw_for_direction(
             forward_x, forward_z, self._forward_axis
         )
@@ -392,54 +399,17 @@ class GameplayState(GameState):
             math.sin(facing_target - self._facing_yaw),
             math.cos(facing_target - self._facing_yaw),
         )
+        if moving:
+            self._facing_yaw = facing_target
+        elif controller is not None and self._grounded and not self._rolling:
+            if controller.turning:
+                self._facing_yaw += controller.turn_yaw_step(dt)
+            elif abs(delta_yaw) > 0.35:
+                if controller.start_turn(delta_yaw):
+                    self._facing_yaw += controller.turn_yaw_step(dt)
 
-        if self._entity is not None:
-            transform = shell.app.ecs.get_transform(self._entity)
-            if transform is not None:
-                pos = np.asarray(transform.position, dtype=np.float32)
-                if self._rolling:
-                    roll_speed = 8.0
-                    pos[0] += self._roll_dir[0] * roll_speed * max(0.0, float(dt))
-                    pos[2] += self._roll_dir[1] * roll_speed * max(0.0, float(dt))
-                elif moving:
-                    speed = 6.0
-                    if self._crouching:
-                        speed *= 0.45
-                    elif sprinting:
-                        speed *= 1.6
-                    pos[0] += dir_x * speed * max(0.0, float(dt))
-                    pos[2] += dir_z * speed * max(0.0, float(dt))
-                    # Face camera forward; directional clips handle strafe/back.
-                    self._facing_yaw = facing_target
-                elif landing:
-                    # Hold position during the landing clip.
-                    pass
-                elif controller is not None and self._grounded:
-                    if controller.turning:
-                        self._facing_yaw += controller.turn_yaw_step(dt)
-                    elif abs(delta_yaw) > 0.35:
-                        if controller.start_turn(delta_yaw):
-                            self._facing_yaw += controller.turn_yaw_step(dt)
-                # Vertical jump physics (flat ground plane at y = 0).
-                if not self._grounded:
-                    self._velocity_y -= 20.0 * max(0.0, float(dt))
-                    pos[1] += self._velocity_y * max(0.0, float(dt))
-                    if pos[1] <= 0.0:
-                        pos[1] = 0.0
-                        self._velocity_y = 0.0
-                        self._grounded = True
-                        if controller is not None:
-                            controller.land()
-                half = self._facing_yaw * 0.5
-                shell.app.ecs.set_trs(
-                    self._entity,
-                    tuple(float(v) for v in pos),
-                    (0.0, math.sin(half), 0.0, math.cos(half)),
-                    (1.0, 1.0, 1.0),
-                )
-
-        # Animation state machine (idle / 8-way locomotion / turn / jump / roll).
-        if self._entity is not None and controller is not None and self._clips:
+        # Advance animation state machine; root motion drives the character.
+        if controller is not None and self._clips:
             local_x = max(-1.0, min(1.0, float(move_x)))
             local_y = max(-1.0, min(1.0, float(move_y)))
             if self._crouching:
@@ -451,13 +421,62 @@ class GameplayState(GameState):
             air_input_x = local_x if (moving or not self._grounded) else 0.0
             air_input_y = local_y if (moving or not self._grounded) else 0.0
             controller.update(
-                dt, local_x=air_input_x, local_y=air_input_y, tier=tier
+                dt,
+                local_x=air_input_x,
+                local_y=air_input_y,
+                tier=tier,
+                move_speed=controller.tier_speeds.get(tier, 6.0),
             )
             if self._rolling and controller.state != "roll":
                 self._rolling = False
-            registration = shell.renderer.registrations.get(self._entity)
-            if registration is not None:
-                registration["skin_palette"] = controller.skin_palette()
+
+        if self._entity is not None:
+            transform = shell.app.ecs.get_transform(self._entity)
+            if transform is not None:
+                pos = np.asarray(transform.position, dtype=np.float32)
+                root_dx = root_dz = 0.0
+                if controller is not None and not landing:
+                    root_dx, _root_dy, root_dz = controller.root_motion_delta
+                yaw_rad = self._facing_yaw
+                cos_y = math.cos(yaw_rad)
+                sin_y = math.sin(yaw_rad)
+                # Rotate local root motion into world space.
+                world_dx = root_dx * cos_y + root_dz * sin_y
+                world_dz = -root_dx * sin_y + root_dz * cos_y
+                if not self._grounded and controller is not None and controller.state == "jump":
+                    # Preserve running jump momentum in the air.
+                    pos[0] += self._air_velocity[0] * max(0.0, float(dt))
+                    pos[2] += self._air_velocity[1] * max(0.0, float(dt))
+                else:
+                    pos[0] += world_dx
+                    pos[2] += world_dz
+                    if dt > 0.0:
+                        self._last_root_velocity = (
+                            world_dx / dt,
+                            world_dz / dt,
+                        )
+                # Vertical jump physics (flat ground plane at y = 0).
+                if not self._grounded:
+                    self._velocity_y -= 20.0 * max(0.0, float(dt))
+                    pos[1] += self._velocity_y * max(0.0, float(dt))
+                    if pos[1] <= 0.0:
+                        pos[1] = 0.0
+                        self._velocity_y = 0.0
+                        self._grounded = True
+                        self._air_velocity = (0.0, 0.0)
+                        if controller is not None:
+                            controller.land()
+                half = self._facing_yaw * 0.5
+                shell.app.ecs.set_trs(
+                    self._entity,
+                    tuple(float(v) for v in pos),
+                    (0.0, math.sin(half), 0.0, math.cos(half)),
+                    (1.0, 1.0, 1.0),
+                )
+                if controller is not None and self._clips:
+                    registration = shell.renderer.registrations.get(self._entity)
+                    if registration is not None:
+                        registration["skin_palette"] = controller.skin_palette()
 
     # ------------------------------------------------------------------ render
     def render(self, shell: "GameShell", dt: float) -> None:
