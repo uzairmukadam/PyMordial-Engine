@@ -5,8 +5,15 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from engine.graphics.device import WindowMode
-from pymordial_menu import ChoiceItem, Menu, MenuItem, SliderItem
+from pymordial_menu import ChoiceItem, Menu, MenuItem, RebindingItem, SliderItem
 
+from game_template.controls import (
+    REBIND_TARGETS,
+    apply_rebind,
+    capture_keyboard_binding,
+    save_bindings,
+    target_label,
+)
 from game_template.states.base import GameState
 from game_template.states.gameplay import GameplayState
 
@@ -23,6 +30,8 @@ class MainMenuState(GameState):
         if getattr(shell, "map_module", None) is not None:
             # The menu shows no world: unload every active map streamer.
             shell.map_module.shutdown_all()
+        if getattr(shell, "input_actions", None) is not None:
+            shell.input_actions.set_context_stack(["menu"])
         gfx = shell.gfx
 
         def _scale_from_gfx() -> float:
@@ -77,6 +86,37 @@ class MainMenuState(GameState):
         if pending["resolution"] not in resolutions:
             resolutions = tuple(sorted(set(resolutions) | {pending["resolution"]}))
 
+        def _make_rebind_item(target):
+            def _start() -> None:
+                return None
+
+            def _poll() -> bool:
+                input_service = shell.app.input
+                if input_service is None:
+                    return True
+                binding = capture_keyboard_binding(
+                    input_service, shell.input_actions
+                )
+                if binding is not None and binding.key is not None:
+                    apply_rebind(shell.input_actions, target, binding.key)
+                    save_bindings(shell.input_actions)
+                    return True
+                return False
+
+            return RebindingItem(
+                id=f"rebind_{target.action}_{target.binding_index}_{target.field}",
+                label=target.label,
+                display=lambda: target_label(shell.input_actions, target),
+                start=_start,
+                poll=_poll,
+            )
+
+        controls_menu = Menu(
+            "CONTROLS",
+            [_make_rebind_item(target) for target in REBIND_TARGETS],
+            footer_text="ENTER REBIND   ESC BACK",
+        )
+
         options_menu = Menu(
             "OPTIONS",
             [
@@ -106,6 +146,11 @@ class MainMenuState(GameState):
                     options=("Windowed", "Borderless", "Fullscreen"),
                     get=lambda: pending["window_type"],
                     set=lambda value: pending.__setitem__("window_type", str(value)),
+                ),
+                MenuItem(
+                    "controls",
+                    "Controls",
+                    submenu=controls_menu,
                 ),
             ],
             secondary_items=[

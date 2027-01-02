@@ -60,12 +60,15 @@ def test_state_switching_reuses_single_application():
     try:
         assert isinstance(shell.state, MainMenuState)
         assert shell.atmosphere.sky.enabled is False
+        assert shell.input_actions.has_context("menu")
         app.step(frame_time=app.time.fixed_dt)
 
         shell.switch_state(GameplayState())
         assert isinstance(shell.state, GameplayState)
         assert shell.atmosphere.sky.enabled is True
         assert shell.map_module.streamers  # streamer is active in gameplay
+        assert shell.input_actions.has_context("gameplay")
+        assert not shell.input_actions.has_context("menu")
         app.step(frame_time=app.time.fixed_dt)
         assert shell.atmosphere.sky.enabled is True
 

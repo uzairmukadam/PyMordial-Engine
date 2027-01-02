@@ -154,6 +154,34 @@ class ChoiceItem:
 
 
 @dataclass(slots=True)
+class RebindingItem:
+    """Generic key-capture row for rebinding UIs.
+
+    ``start`` begins a capture (typically on the game's input action system)
+    and ``poll`` is called each frame while capturing; returning ``True`` ends
+    capture. ``display`` provides the current binding text.
+    """
+
+    id: str
+    label: str
+    display: Callable[[], str]
+    start: Callable[[], None]
+    poll: Callable[[], bool]
+    description: str = ""
+    enabled: bool = True
+    capturing: bool = False
+    capture_text: str = "PRESS A KEY..."
+
+    def display_value(self) -> str:
+        if self.capturing:
+            return self.capture_text
+        try:
+            return str(self.display())
+        except Exception:
+            return "?"
+
+
+@dataclass(slots=True)
 class SliderItem:
     """Numeric game-owned setting adjusted by Left/Right."""
 
@@ -915,6 +943,8 @@ class MenuModule(Module):
         self._app = None
         self._toggle_menu: Menu | None = None
         self._toggle_key = Key.ESCAPE
+        self._actions = None
+        self._actions_context = "menu"
         self.cursor_visible = True
         self._cursor_drawer: Callable[[object, float, float, float], None] | None = None
         self._cursor_x: float | None = None
@@ -963,6 +993,16 @@ class MenuModule(Module):
         self._toggle_menu = menu
         self._toggle_key = key
 
+    def bind_input_actions(self, action_set, context: str = "menu") -> None:
+        """Use semantic input actions for menu navigation when available.
+
+        The active menu context's ``ui_up``, ``ui_down``, ``ui_left``,
+        ``ui_right``, ``ui_accept`` and ``ui_cancel`` actions replace raw key
+        polling; raw keys remain the fallback when not bound.
+        """
+        self._actions = action_set
+        self._actions_context = str(context)
+
     @property
     def is_open(self) -> bool:
         return bool(self._stack)
@@ -1007,6 +1047,18 @@ class MenuModule(Module):
     def _activate_current(self) -> None:
         menu = self.active
         if menu is None:
+            return
+        target = (
+            menu.secondary_items[menu.secondary_selected]
+            if menu.focus == "secondary" and menu.secondary_items
+            else menu.items[menu.selected] if menu.items else None
+        )
+        if isinstance(target, RebindingItem):
+            target.capturing = True
+            try:
+                target.start()
+            except Exception:
+                target.capturing = False
             return
         if menu.focus == "secondary":
             result = menu.activate_secondary()
@@ -1069,13 +1121,39 @@ class MenuModule(Module):
             ):
                 self.open(self._toggle_menu)
             return
+        # Active key-capture rows consume input until capture completes.
+        for item in list(menu.items) + list(menu.secondary_items):
+            if isinstance(item, RebindingItem) and item.capturing:
+                try:
+                    done = bool(item.poll())
+                except Exception:
+                    done = True
+                if done:
+                    item.capturing = False
+                return
         if inp is not None:
             try:
-                key_pressed = inp.key_pressed
-                up = key_pressed(Key.UP) or key_pressed(Key.W)
-                down = key_pressed(Key.DOWN) or key_pressed(Key.S)
-                left = key_pressed(Key.LEFT) or key_pressed(Key.A)
-                right = key_pressed(Key.RIGHT) or key_pressed(Key.D)
+                actions = self._actions
+                use_actions = (
+                    actions is not None
+                    and hasattr(actions, "has_context")
+                    and actions.has_context(self._actions_context)
+                )
+                if use_actions:
+                    up = actions.pressed("ui_up")
+                    down = actions.pressed("ui_down")
+                    left = actions.pressed("ui_left")
+                    right = actions.pressed("ui_right")
+                    accept = actions.pressed("ui_accept")
+                    cancel = actions.pressed("ui_cancel")
+                else:
+                    key_pressed = inp.key_pressed
+                    up = key_pressed(Key.UP) or key_pressed(Key.W)
+                    down = key_pressed(Key.DOWN) or key_pressed(Key.S)
+                    left = key_pressed(Key.LEFT) or key_pressed(Key.A)
+                    right = key_pressed(Key.RIGHT) or key_pressed(Key.D)
+                    accept = key_pressed(Key.RETURN) or key_pressed(Key.SPACE)
+                    cancel = key_pressed(Key.ESCAPE) or key_pressed(Key.BACKSPACE)
                 if menu.focus == "secondary" and menu.secondary_items:
                     if left:
                         menu.move_secondary(-1)
@@ -1098,9 +1176,9 @@ class MenuModule(Module):
                         menu.adjust(-1)
                     elif right:
                         menu.adjust(1)
-                if key_pressed(Key.RETURN) or key_pressed(Key.SPACE):
+                if accept:
                     self._activate_current()
-                if key_pressed(Key.ESCAPE) or key_pressed(Key.BACKSPACE):
+                if cancel:
                     self.back()
             except Exception:
                 pass
@@ -1157,6 +1235,7 @@ __all__ = [
     "MenuItem",
     "ToggleItem",
     "ChoiceItem",
+    "RebindingItem",
     "SliderItem",
     "InfoItem",
     "ListMenuStyle",

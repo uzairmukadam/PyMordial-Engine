@@ -17,6 +17,7 @@ from pymordial_menu.menu import (
     MenuModule,
     MenuSkin,
     MenuTheme,
+    RebindingItem,
     SliderItem,
     ToggleItem,
 )
@@ -26,6 +27,7 @@ __all__ = [
     "MenuItem",
     "ToggleItem",
     "ChoiceItem",
+    "RebindingItem",
     "SliderItem",
     "InfoItem",
     "MenuModule",

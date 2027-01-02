@@ -104,12 +104,68 @@ class ActionBinding:
             axis=axis,
         )
 
+    # ------------------------------------------------------------------ serialization
+    def to_dict(self) -> dict:
+        def _enum_name(value):
+            return value.name if isinstance(value, Enum) else value
+
+        return {
+            "scheme": self.scheme.value,
+            "key": _enum_name(self.key),
+            "mouse_button": _enum_name(self.mouse_button),
+            "mouse_axis": self.mouse_axis,
+            "gamepad_button_id": _enum_name(self.gamepad_button_id),
+            "gamepad_axis_id": _enum_name(self.gamepad_axis_id),
+            "gamepad_device_id": self.gamepad_device_id,
+            "positive_key": _enum_name(self.positive_key),
+            "negative_key": _enum_name(self.negative_key),
+            "positive_gamepad_axis": _enum_name(self.positive_gamepad_axis),
+            "negative_gamepad_axis": _enum_name(self.negative_gamepad_axis),
+            "scale": self.scale,
+            "deadzone": self.deadzone,
+            "axis": self.axis,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "ActionBinding":
+        def _key(value):
+            return Key[str(value)] if value is not None else None
+
+        def _mouse_button(value):
+            return MouseButton[str(value)] if value is not None else None
+
+        def _gamepad_button(value):
+            return GamepadButton[str(value)] if value is not None else None
+
+        def _gamepad_axis(value):
+            return GamepadAxis[str(value)] if value is not None else None
+
+        return cls(
+            scheme=ControlScheme(str(data.get("scheme", "keyboard_mouse"))),
+            key=_key(data.get("key")),
+            mouse_button=_mouse_button(data.get("mouse_button")),
+            mouse_axis=data.get("mouse_axis"),
+            gamepad_button_id=_gamepad_button(data.get("gamepad_button_id")),
+            gamepad_axis_id=_gamepad_axis(data.get("gamepad_axis_id")),
+            gamepad_device_id=data.get("gamepad_device_id"),
+            positive_key=_key(data.get("positive_key")),
+            negative_key=_key(data.get("negative_key")),
+            positive_gamepad_axis=_gamepad_axis(data.get("positive_gamepad_axis")),
+            negative_gamepad_axis=_gamepad_axis(data.get("negative_gamepad_axis")),
+            scale=float(data.get("scale", 1.0)),
+            deadzone=float(data.get("deadzone", 0.12)),
+            axis=data.get("axis"),
+        )
+
 
 @dataclass(slots=True)
 class ActionMap:
+    """Named context of action bindings."""
+
     name: str
     actions: dict[str, tuple[ActionValueType, tuple[ActionBinding, ...]]] = field(default_factory=dict)
     enabled: bool = True
+    exclusive: bool = False
 
     def bind(self, name: str, value_type: ActionValueType, *bindings: ActionBinding) -> None:
         self.actions[name] = (value_type, tuple(bindings))
@@ -120,12 +176,44 @@ class ActionMap:
         value_type, _ = self.actions[name]
         self.actions[name] = (value_type, tuple(bindings))
 
+    def to_dict(self) -> dict:
+        return {
+            "name": self.name,
+            "enabled": self.enabled,
+            "exclusive": self.exclusive,
+            "actions": {
+                name: {
+                    "type": value_type.value,
+                    "bindings": [binding.to_dict() for binding in bindings],
+                }
+                for name, (value_type, bindings) in self.actions.items()
+            },
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "ActionMap":
+        action_map = cls(
+            name=str(data.get("name", "map")),
+            enabled=bool(data.get("enabled", True)),
+            exclusive=bool(data.get("exclusive", False)),
+        )
+        for name, entry in (data.get("actions") or {}).items():
+            action_map.actions[str(name)] = (
+                ActionValueType(str(entry.get("type", "digital"))),
+                tuple(
+                    ActionBinding.from_dict(binding)
+                    for binding in (entry.get("bindings") or ())
+                ),
+            )
+        return action_map
+
 
 @dataclass(frozen=True, slots=True)
 class DigitalState:
     pressed: bool
     held: bool
     released: bool
+    held_seconds: float = 0.0
 
 
 class ActionSet:
@@ -140,17 +228,43 @@ class ActionSet:
         self.maps: dict[str, ActionMap] = {}
         for action_map in maps or ():
             self.maps[action_map.name] = action_map
-        self.active_map_name: str | None = next(iter(self.maps), None)
+        first_map = next(iter(self.maps), None)
+        self._context_stack: list[str] = [first_map] if first_map else []
         self.active_scheme = initial_scheme
         self.scheme_mode = SchemeMode.AUTO
         self.active_gamepad_id: int | None = None
         self.analog_switch_threshold = 0.35
         self.mouse_switch_threshold = 3.0
         self.switch_cooldown = 0.25
+        self.buffer_window = 0.15
         self._cooldown = 0.0
         self._digital: dict[str, DigitalState] = {}
         self._axis_1d: dict[str, float] = {}
         self._axis_2d: dict[str, tuple[float, float]] = {}
+        self._held_seconds: dict[str, float] = {}
+        self._buffered: dict[str, float] = {}
+        self._defaults: dict[tuple[str, str], tuple[ActionBinding, ...]] = {
+            (action_map.name, action_name): bindings
+            for action_map in self.maps.values()
+            for action_name, (_, bindings) in action_map.actions.items()
+        }
+
+    @property
+    def active_map_name(self) -> str | None:
+        for name in reversed(self._context_stack):
+            action_map = self.maps.get(name)
+            if action_map is not None and action_map.enabled:
+                return name
+        return self._context_stack[-1] if self._context_stack else None
+
+    @active_map_name.setter
+    def active_map_name(self, name: str | None) -> None:
+        if name is None:
+            self._context_stack = []
+            return
+        if name not in self.maps:
+            raise KeyError(f"Unknown action map '{name}'")
+        self._context_stack = [name]
 
     def enable_map(self, name: str) -> None:
         self.maps[name].enabled = True
@@ -161,7 +275,44 @@ class ActionSet:
     def set_active_map(self, name: str) -> None:
         if name not in self.maps:
             raise KeyError(f"Unknown action map '{name}'")
-        self.active_map_name = name
+        self._context_stack = [name]
+
+    # ------------------------------------------------------------------ context stack
+    def push_context(self, name: str) -> None:
+        """Push a context/action map onto the stack (e.g. menu over gameplay)."""
+        if name not in self.maps:
+            raise KeyError(f"Unknown action map '{name}'")
+        if name in self._context_stack:
+            self._context_stack.remove(name)
+        self._context_stack.append(name)
+        self.clear()
+
+    def pop_context(self, name: str | None = None) -> str | None:
+        """Pop the top context, or a named one, returning the removed name."""
+        if not self._context_stack:
+            return None
+        if name is None:
+            removed = self._context_stack.pop()
+        elif name in self._context_stack:
+            self._context_stack.remove(name)
+            removed = name
+        else:
+            return None
+        self.clear()
+        return removed
+
+    def active_contexts(self) -> tuple[str, ...]:
+        return tuple(self._context_stack)
+
+    def set_context_stack(self, names: Iterable[str]) -> None:
+        for name in names:
+            if name not in self.maps:
+                raise KeyError(f"Unknown action map '{name}'")
+        self._context_stack = list(dict.fromkeys(str(name) for name in names))
+        self.clear()
+
+    def has_context(self, name: str) -> bool:
+        return str(name) in self._context_stack
 
     def lock_scheme(self, scheme: ControlScheme) -> None:
         self.scheme_mode = SchemeMode.LOCKED
@@ -172,11 +323,35 @@ class ActionSet:
         if scheme is not None:
             self.active_scheme = scheme
 
-    def rebind(self, action_name: str, *bindings: ActionBinding) -> None:
-        if self.active_map_name is None:
+    def rebind(
+        self, action_name: str, *bindings: ActionBinding, context: str | None = None
+    ) -> None:
+        name = context if context is not None else self.active_map_name
+        if name is None:
             raise KeyError("No active action map")
-        action_map = self.maps[self.active_map_name]
-        action_map.rebind(action_name, *bindings)
+        self.maps[name].rebind(action_name, *bindings)
+
+    def rebind_in(self, context: str, action_name: str, *bindings: ActionBinding) -> None:
+        if context not in self.maps:
+            raise KeyError(f"Unknown action map '{context}'")
+        self.maps[context].rebind(action_name, *bindings)
+
+    def reset_rebindings(self) -> None:
+        for action_map in self.maps.values():
+            for name, (value_type, bindings) in list(action_map.actions.items()):
+                defaults = self._defaults.get((action_map.name, name))
+                if defaults is not None:
+                    action_map.actions[name] = (value_type, defaults)
+
+    def _remember_default(self, context: str, action_name: str) -> None:
+        entry = self.maps.get(context)
+        if entry is None:
+            return
+        action = entry.actions.get(action_name)
+        if action is not None:
+            key = (context, action_name)
+            if key not in self._defaults:
+                self._defaults[key] = action[1]
 
     @property
     def active_control_scheme(self) -> ControlScheme:
@@ -211,25 +386,41 @@ class ActionSet:
         if self.scheme_mode is SchemeMode.AUTO:
             self._auto_switch(input_service)
 
-        if self.active_map_name is None:
-            self._digital.clear()
-            self._axis_1d.clear()
-            self._axis_2d.clear()
-            return
-        action_map = self.maps[self.active_map_name]
-        if not action_map.enabled:
-            self._digital.clear()
-            self._axis_1d.clear()
-            self._axis_2d.clear()
-            return
+        # Resolve actions from the context stack: topmost context wins for a
+        # given action name; an enabled exclusive context blocks lower ones.
+        resolved: dict[str, tuple[ActionValueType, tuple[ActionBinding, ...]]] = {}
+        for context_name in reversed(self._context_stack):
+            action_map = self.maps.get(context_name)
+            if action_map is None or not action_map.enabled:
+                continue
+            for name, entry in action_map.actions.items():
+                if name not in resolved:
+                    resolved[name] = entry
+            if action_map.exclusive:
+                break
 
-        for name, (value_type, bindings) in action_map.actions.items():
+        self._digital.clear()
+        self._axis_1d.clear()
+        self._axis_2d.clear()
+        for name, (value_type, bindings) in resolved.items():
             relevant = tuple(b for b in bindings if b.scheme is self.active_scheme)
             if value_type is ActionValueType.DIGITAL:
                 pressed = any(self._digital_binding_pressed(input_service, b) for b in relevant)
                 held = any(self._digital_binding_held(input_service, b) for b in relevant)
                 released = any(self._digital_binding_released(input_service, b) for b in relevant)
-                self._digital[name] = DigitalState(pressed, held, released)
+                previous = self._held_seconds.get(name, 0.0)
+                if pressed:
+                    held_seconds = 0.0
+                elif held:
+                    held_seconds = previous + max(0.0, dt)
+                else:
+                    held_seconds = 0.0
+                self._held_seconds[name] = held_seconds
+                self._digital[name] = DigitalState(
+                    pressed, held, released, held_seconds
+                )
+                if pressed and self.buffer_window > 0.0:
+                    self._buffered[name] = self.buffer_window
             elif value_type is ActionValueType.AXIS_1D:
                 value = 0.0
                 for binding in relevant:
@@ -243,6 +434,13 @@ class ActionSet:
                     x += bx
                     y += by
                 self._axis_2d[name] = (x, y)
+
+        # Decay input buffers (jump buffering etc.).
+        if self._buffered:
+            for name in list(self._buffered):
+                self._buffered[name] -= max(0.0, dt)
+                if self._buffered[name] <= 0.0:
+                    self._buffered.pop(name, None)
 
     def _keyboard_activity(self, input_service) -> bool:
         for key in Key:
@@ -390,6 +588,8 @@ class ActionSet:
         self._digital.clear()
         self._axis_1d.clear()
         self._axis_2d.clear()
+        self._held_seconds.clear()
+        self._buffered.clear()
 
     def pressed(self, name: str) -> bool:
         return self._digital.get(name, DigitalState(False, False, False)).pressed
@@ -400,11 +600,159 @@ class ActionSet:
     def released(self, name: str) -> bool:
         return self._digital.get(name, DigitalState(False, False, False)).released
 
+    def held_duration(self, name: str) -> float:
+        return float(self._held_seconds.get(name, 0.0))
+
+    def buffered(self, name: str) -> bool:
+        return self._buffered.get(name, 0.0) > 0.0
+
+    def consume_buffer(self, name: str) -> bool:
+        if self._buffered.pop(name, 0.0) > 0.0:
+            return True
+        return False
+
     def axis(self, name: str) -> float:
         return self._axis_1d.get(name, 0.0)
 
     def axis2d(self, name: str) -> tuple[float, float]:
         return self._axis_2d.get(name, (0.0, 0.0))
+
+    # ------------------------------------------------------------------ binding helpers
+    def capture_binding(self, input_service, scheme: ControlScheme | None = None) -> ActionBinding | None:
+        """Return a binding for the next pressed key/button/axis (rebind UI)."""
+        active = scheme if scheme is not None else self.active_scheme
+        if active is ControlScheme.KEYBOARD_MOUSE:
+            for key in Key:
+                if key is not Key.UNKNOWN and input_service.key_pressed(key):
+                    return ActionBinding.key_binding(key)
+            for button in MouseButton:
+                if button is not MouseButton.UNKNOWN and input_service.mouse_button_pressed(button):
+                    return ActionBinding.mouse_button_binding(button)
+            return None
+        for device in input_service.gamepad_devices():
+            device_id = device.device_id
+            for button in GamepadButton:
+                if input_service.gamepad_button_pressed(device_id, button):
+                    return ActionBinding.gamepad_button(button, device_id=device_id)
+            for axis in GamepadAxis:
+                value = input_service.gamepad_axis(device_id, axis)
+                if abs(value) >= self.analog_switch_threshold:
+                    return ActionBinding.gamepad_axis(axis, device_id=device_id)
+        return None
+
+    def find_conflicts(
+        self, binding: ActionBinding, *, exclude_action: str | None = None, context: str | None = None
+    ) -> tuple[str, ...]:
+        """Return action names in ``context`` that use the same binding."""
+        name = context if context is not None else self.active_map_name
+        if name is None or name not in self.maps:
+            return ()
+        conflicts: list[str] = []
+        for action_name, (_, bindings) in self.maps[name].actions.items():
+            if action_name == exclude_action:
+                continue
+            for existing in bindings:
+                if existing == binding:
+                    conflicts.append(action_name)
+                    break
+        return tuple(conflicts)
+
+    # ------------------------------------------------------------------ serialization
+    def to_dict(self) -> dict:
+        return {
+            "maps": {
+                name: action_map.to_dict()
+                for name, action_map in self.maps.items()
+            },
+            "contexts": list(self._context_stack),
+            "scheme": self.active_scheme.value,
+            "scheme_mode": self.scheme_mode.value,
+            "buffer_window": self.buffer_window,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict, *, initial_scheme: ControlScheme | None = None) -> "ActionSet":
+        maps = [
+            ActionMap.from_dict(entry)
+            for entry in (data.get("maps") or {}).values()
+        ]
+        scheme_value = data.get("scheme")
+        if initial_scheme is None and scheme_value:
+            try:
+                initial_scheme = ControlScheme(str(scheme_value))
+            except ValueError:
+                initial_scheme = ControlScheme.KEYBOARD_MOUSE
+        action_set = cls(
+            maps,
+            initial_scheme=initial_scheme or ControlScheme.KEYBOARD_MOUSE,
+        )
+        contexts = data.get("contexts") or []
+        valid = [str(name) for name in contexts if str(name) in action_set.maps]
+        if valid:
+            action_set.set_context_stack(valid)
+        mode = str(data.get("scheme_mode", "auto"))
+        if mode == "locked":
+            action_set.lock_scheme(action_set.active_scheme)
+        if "buffer_window" in data:
+            action_set.buffer_window = max(0.0, float(data["buffer_window"]))
+        return action_set
+
+    def to_json(self) -> str:
+        import json
+
+        return json.dumps(self.to_dict(), separators=(",", ":"))
+
+    @classmethod
+    def from_json(cls, text: str, *, initial_scheme: ControlScheme | None = None) -> "ActionSet":
+        import json
+
+        return cls.from_dict(json.loads(text), initial_scheme=initial_scheme)
+
+    def apply_bindings(self, data: dict) -> None:
+        """Apply saved bindings onto existing maps, keeping unknown actions."""
+        for map_name, entry in (data.get("maps") or {}).items():
+            action_map = self.maps.get(str(map_name))
+            if action_map is None:
+                continue
+            for action_name, action_entry in (entry.get("actions") or {}).items():
+                if action_name not in action_map.actions:
+                    continue
+                value_type, _ = action_map.actions[action_name]
+                bindings = tuple(
+                    ActionBinding.from_dict(binding)
+                    for binding in (action_entry.get("bindings") or ())
+                )
+                if bindings:
+                    action_map.actions[action_name] = (value_type, bindings)
+                    self._defaults.setdefault(
+                        (action_map.name, action_name), bindings
+                    )
+
+    def save_bindings(self, path) -> bool:
+        import json
+        from pathlib import Path
+
+        try:
+            target = Path(path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(self.to_json(), encoding="utf-8")
+            return True
+        except Exception:
+            return False
+
+    def load_bindings(self, path) -> bool:
+        import json
+        from pathlib import Path
+
+        try:
+            source = Path(path)
+            if not source.exists():
+                return False
+            data = json.loads(source.read_text(encoding="utf-8"))
+            self.apply_bindings(data)
+            return True
+        except Exception:
+            return False
 
 
 class InputActionsModule(Module):
@@ -425,19 +773,23 @@ class InputActionsModule(Module):
     @staticmethod
     def _debug_menu_open(app) -> bool:
         debug = getattr(app, "debug_menu", None)
-        if debug is not None:
-            if hasattr(debug, "blocks_game_input"):
-                if bool(getattr(debug, "blocks_game_input")):
-                    return True
-            elif bool(getattr(debug, "is_open", False)):
-                return True
-        if hasattr(app, "input_blocked"):
-            try:
-                if bool(app.input_blocked):
-                    return True
-            except Exception:
-                pass
-        return False
+        if debug is None:
+            return False
+        if hasattr(debug, "blocks_game_input"):
+            return bool(getattr(debug, "blocks_game_input"))
+        return bool(getattr(debug, "is_open", False))
+
+    def register_debug_options(self, options) -> None:
+        options.add_info(
+            "INPUT",
+            "CONTEXTS",
+            lambda: " > ".join(self.actions.active_contexts()) or "NONE",
+        )
+        options.add_info(
+            "INPUT",
+            "SCHEME",
+            lambda: self.actions.active_control_scheme.value,
+        )
 
     def on_fixed_update(self, app, dt: float) -> None:
         if self._debug_menu_open(app):

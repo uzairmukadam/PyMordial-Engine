@@ -8,8 +8,11 @@ import numpy as np
 import engine
 from engine.graphics.renderer import Renderer, RendererSettings
 from pymordial_atmosphere import AtmosphereModule, AtmosphereSettings
+from pymordial_input_actions import InputActionsModule
 from pymordial_map import MapModule
 from pymordial_menu import MenuModule
+
+from game_template.controls import build_action_set, load_bindings
 
 from game_template.config import GameConfig
 from game_template.states.base import GameState
@@ -81,6 +84,11 @@ class GameShell:
             )
         )
         self.map_module = MapModule()
+        self.input_actions = build_action_set()
+        load_bindings(self.input_actions)
+        self.input_actions_module = InputActionsModule(self.input_actions)
+        self.menu_module.bind_input_actions(self.input_actions, "menu")
+        self.app.add_module_instance(self.input_actions_module)
         self.app.add_module_instance(self.menu_module)
         self.app.add_module_instance(self.atmosphere)
         self.app.add_module_instance(self.map_module)

@@ -37,6 +37,8 @@ class GameplayState(GameState):
     def enter(self, shell: "GameShell") -> None:
         self._shell = shell
         shell.app.set_paused(False)
+        if getattr(shell, "input_actions", None) is not None:
+            shell.input_actions.set_context_stack(["gameplay"])
         if getattr(shell, "atmosphere", None) is not None:
             shell.atmosphere.set_sky_enabled(True)
         shell.app.start_world()
@@ -169,49 +171,47 @@ class GameplayState(GameState):
         )
 
     def update(self, shell: "GameShell", dt: float) -> None:
+        actions = shell.input_actions
         if shell.menu_module.is_open:
+            if not actions.has_context("menu"):
+                actions.push_context("menu")
             shell.app.set_paused(True)
             return
+        if actions.has_context("menu"):
+            actions.pop_context("menu")
         shell.app.set_paused(False)
         if shell.app.input_blocked:
             return
         input_service = shell.app.input
         if input_service is None:
             return
+
+        look_x, look_y = actions.axis2d("look")
         if not shell.config.headless and not input_service.mouse_captured:
             # Window unfocused or a debug menu temporarily released capture.
-            return
-
-        dx, dy = input_service.mouse_delta()
-        self._yaw += float(dx) * 0.003
-        self._pitch = max(-1.4, min(1.4, self._pitch - float(dy) * 0.003))
+            look_x = 0.0
+            look_y = 0.0
+        self._yaw += float(look_x)
+        self._pitch = max(-1.4, min(1.4, self._pitch - float(look_y)))
 
         forward = self._forward(self._yaw, self._pitch)
         right = np.array(
             [math.cos(self._yaw), 0.0, math.sin(self._yaw)],
             dtype=np.float32,
         )
-        move_forward = (
-            float(input_service.key_down(engine.Key.W))
-            - float(input_service.key_down(engine.Key.S))
-        )
-        move_right = (
-            float(input_service.key_down(engine.Key.D))
-            - float(input_service.key_down(engine.Key.A))
-        )
-        move_up = (
-            float(input_service.key_down(engine.Key.SPACE))
-            - float(input_service.key_down(engine.Key.LCTRL))
-        )
+        move_x, move_y = actions.axis2d("move")
+        move_up = actions.axis("up_down")
         direction = (
-            forward * move_forward
-            + right * move_right
+            forward * move_y
+            + right * move_x
             + np.array([0.0, move_up, 0.0], dtype=np.float32)
         )
         length = float(np.linalg.norm(direction))
         if length > 0.0:
             direction = direction / length
             speed = 12.0
+            if actions.held("sprint"):
+                speed *= 1.8
             shell.camera.position = (
                 np.asarray(shell.camera.position, dtype=np.float32)
                 + direction * (speed * max(0.0, float(dt)))

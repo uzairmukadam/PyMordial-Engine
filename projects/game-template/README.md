@@ -92,17 +92,23 @@ prefabs with overrides, biome-driven atmosphere (clear/forest/snow/dusk), and
 trigger volumes (welcome dialog, gate that loads the vault, shrine biome
 override, cooldown wind gust).
 
-Fly camera controls:
+Fly camera controls (driven by `pymordial-input-actions` contextual actions,
+keyboard/mouse and gamepad):
 
-- **W/A/S/D** — fly horizontally
-- **Mouse** — look
-- **Space / Left Ctrl** — up / down
-- **ESC** — pause menu
+- **W/A/S/D** or left stick — fly horizontally
+- **Mouse** or right stick — look
+- **Space / Left Ctrl** or triggers — up / down
+- **Left Shift / Left Bumper** — sprint
+- **ESC** — pause menu (menu navigation uses the exclusive `menu` context:
+  arrows/WASD/DPAD, Enter/Space/South accept, ESC/East back)
 
 The **Options** screen is owned by the template itself and uses the module's
-generic `ChoiceItem` and `SliderItem` controls to edit resolution, scaling and
-window type without changing the menu module. Changes are staged locally;
-**Apply** commits them and **Back** discards them.
+generic `ChoiceItem`, `SliderItem` and `RebindingItem` controls to edit
+resolution, scaling, window type and keyboard bindings without changing the
+menu module. **Controls** opens a rebinding submenu: select an action, press
+the new key, and the binding is applied and saved to
+`~/.pymordial/game_template_bindings.json`. Changes to display settings are
+staged locally; **Apply** commits them and **Back** discards them.
 
 The template's atmosphere is intentionally fixed: a clear sky with 50% cumulus
 cloud cover at 14:00 and no day/night cycle. The Atmosphere module still exposes

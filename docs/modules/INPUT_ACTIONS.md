@@ -8,13 +8,43 @@ Semantic gameplay actions and control schemes layered over Core Input.
 
 - `InputActionsModule` — Core module; samples the active map in fixed and variable updates
 - `ActionSet` — holds `ActionMap`s, active map/scheme, sampled values
-- `ActionMap` — named action declarations + bindings (`bind`, `rebind`, `unbind`)
-- `ActionBinding` — keyboard/mouse/gamepad bindings and key composites
+- `ActionMap` — named action declarations + bindings (`bind`, `rebind`,
+  `unbind`); `exclusive` maps block lower contexts
+- `ActionBinding` — keyboard/mouse/gamepad bindings and key composites; full
+  `to_dict` / `from_dict` serialization
 - `ActionValueType` — `DIGITAL`, `AXIS_1D`, `AXIS_2D`
 - `ActionType` — compatibility alias
 - `ControlScheme` — `KEYBOARD_MOUSE`, `GAMEPAD`
 - `SchemeMode` — `AUTO`, `LOCKED`
-- `DigitalState` — `(pressed, held, released)`
+- `DigitalState` — `(pressed, held, released, held_seconds)`
+
+## Contexts, buffering and persistence
+
+- **Context stack**: `push_context(name)` / `pop_context(name=None)` /
+  `active_contexts()` / `set_context_stack(names)` / `has_context(name)`.
+  The topmost context wins for an action name; an enabled `exclusive` map
+  (e.g. `menu`) blocks all lower contexts. `set_active_map` still replaces the
+  stack with one context.
+- **Digital helpers**: `held_duration(name)`, `buffered(name)`,
+  `consume_buffer(name)` with configurable `buffer_window` (input/jump
+  buffering).
+- **Rebinding**: `rebind(action, *bindings, context=None)`,
+  `rebind_in(context, action, *bindings)`, `reset_rebindings()`,
+  `capture_binding(input_service, scheme=None)` (next pressed key/mouse button/
+  gamepad input), `find_conflicts(binding, exclude_action=None, context=None)`.
+- **Serialization**: `to_dict()` / `from_dict()`, `to_json()` / `from_json()`
+  persist maps, bindings, context stack, scheme and buffer window.
+- F3 `INPUT` section reports active contexts and control scheme.
+- Binding persistence: `action_set.save_bindings(path)` /
+  `load_bindings(path)` and `apply_bindings(data)` merge saved bindings onto an
+  existing action set (keeping unknown/new actions and non-keyboard bindings).
+- Menu module exposes `RebindingItem` (press-to-capture row using generic
+  `start`/`poll` callbacks) for Options rebinding screens.
+- Menu integration: `menu_module.bind_input_actions(action_set, "menu")` makes
+  the menu module navigate through `ui_up/ui_down/ui_left/ui_right/ui_accept/
+  ui_cancel` actions when the `menu` context is active (raw key fallback still
+  works). The template switches `menu` (exclusive) and `gameplay` contexts on
+  state/pause transitions and routes flycam movement/look through actions.
 
 ## Example
 

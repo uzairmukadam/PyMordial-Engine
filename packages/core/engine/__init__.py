@@ -125,6 +125,18 @@ from engine.world.scene import (
     serialize_prefab,
     serialize_scene,
 )
+from engine.animation import (
+    AnimationClip,
+    Bone,
+    BoneChannel,
+    GltfAnimationData,
+    Pose,
+    Skeleton,
+    compute_global_transforms,
+    load_gltf_animations,
+    parse_gltf_animation,
+    sample_pose,
+)
 from engine.world.spatial_index import SpatialIndex
 from engine.world.streaming import (
     ChunkSource,
@@ -163,6 +175,16 @@ from engine.audio.types import (
 ENGINE_API_VERSION = "1.0.0"
 
 __all__ = [
+    "Bone",
+    "Skeleton",
+    "BoneChannel",
+    "AnimationClip",
+    "sample_pose",
+    "Pose",
+    "compute_global_transforms",
+    "GltfAnimationData",
+    "load_gltf_animations",
+    "parse_gltf_animation",
     # version
     "ENGINE_API_VERSION",
     # application
