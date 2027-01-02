@@ -422,6 +422,20 @@ class GridNeighborhoodPolicy(StreamingPolicy):
             capacity = max(
                 0, self.max_active - len(kept) - len(loading)
             )
+            # If nearby cells are waiting to load but the budget is consumed
+            # by hysteresis-kept cells behind the camera, release the farthest
+            # kept cells early so the needed ring loads immediately.
+            if len(candidates) > capacity:
+                need = len(candidates) - capacity
+                evictable = [cid for cid in kept if cid not in desired]
+                evictable.sort(key=_score, reverse=True)
+                for chunk_id in evictable[:need]:
+                    if chunk_id in kept:
+                        kept.remove(chunk_id)
+                        unload.append(chunk_id)
+                capacity = max(
+                    0, self.max_active - len(kept) - len(loading)
+                )
         load: list[str] = []
         for chunk_id in candidates:
             if capacity is not None and len(load) >= capacity:

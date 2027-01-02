@@ -24,6 +24,22 @@ if TYPE_CHECKING:
 
 _COMPONENT = "template:box"
 _CHARACTER_ASSET = Path(__file__).resolve().parent.parent / "assets" / "character.glb"
+# Local forward axis of the character mesh ("+Z" is the glTF convention).
+CHARACTER_FORWARD_AXIS = "+Z"
+
+
+def _yaw_for_direction(dir_x: float, dir_z: float, forward_axis: str) -> float:
+    """Yaw around Y that maps the model's local forward axis to (dir_x, dir_z)."""
+    axis = str(forward_axis).upper()
+    if axis == "+Z":
+        return math.atan2(dir_x, dir_z)
+    if axis == "-Z":
+        return math.atan2(dir_x, -dir_z)
+    if axis == "+X":
+        return math.atan2(-dir_z, dir_x)
+    if axis == "-X":
+        return math.atan2(dir_z, -dir_x)
+    raise ValueError(f"Unsupported forward axis '{forward_axis}'")
 
 
 class GameplayState(GameState):
@@ -92,7 +108,7 @@ class GameplayState(GameState):
             anchors=[anchor],
             load_radius_cells=1,
             unload_radius_cells=2,
-            max_active=12,
+            max_active=20,
         )
         self._streamer = shell.map_module.create_streamer(
             shell.app,
@@ -113,9 +129,7 @@ class GameplayState(GameState):
         _apply_biome()
 
         # ---------------------------------------------------------- test character
-        # glTF humanoids (Mesh2Motion, Quaternius) face +Z; the procedural demo
-        # faces -Z. Use the matching yaw convention when rotating to movement.
-        self._model_faces_plus_z = False
+        self._forward_axis = CHARACTER_FORWARD_AXIS
         if _CHARACTER_ASSET.exists():
             imported = engine.load_gltf_character(_CHARACTER_ASSET)
             skeleton = imported.skeleton
@@ -123,7 +137,6 @@ class GameplayState(GameState):
             if not clips:
                 clips = build_basic_clips(skeleton)
             cpu_mesh = imported.mesh
-            self._model_faces_plus_z = True
         else:
             skeleton, clips, cpu_mesh = build_procedural_character()
         self._skeleton = skeleton
@@ -139,7 +152,7 @@ class GameplayState(GameState):
         character = shell.app.world.create_entity()
         shell.app.ecs.add_transform(character)
         # Spawn facing away from the camera (towards -Z).
-        initial_yaw = math.pi if self._model_faces_plus_z else 0.0
+        initial_yaw = _yaw_for_direction(0.0, -1.0, self._forward_axis)
         initial_half = initial_yaw * 0.5
         shell.app.ecs.set_trs(
             character,
@@ -274,10 +287,7 @@ class GameplayState(GameState):
                 pos = np.asarray(transform.position, dtype=np.float32)
                 pos[0] += dir_x * speed * max(0.0, float(dt))
                 pos[2] += dir_z * speed * max(0.0, float(dt))
-                if self._model_faces_plus_z:
-                    entity_yaw = math.atan2(dir_x, dir_z)
-                else:
-                    entity_yaw = math.atan2(dir_x, -dir_z)
+                entity_yaw = _yaw_for_direction(dir_x, dir_z, self._forward_axis)
                 self._facing_yaw = entity_yaw
                 half = entity_yaw * 0.5
                 shell.app.ecs.set_trs(
