@@ -92,15 +92,19 @@ prefabs with overrides, biome-driven atmosphere (clear/forest/snow/dusk), and
 trigger volumes (welcome dialog, gate that loads the vault, shrine biome
 override, cooldown wind gust).
 
-Fly camera controls (driven by `pymordial-input-actions` contextual actions,
-keyboard/mouse and gamepad):
+Third-person character controls (driven by `pymordial-input-actions`
+contextual actions, keyboard/mouse and gamepad):
 
-- **W/A/S/D** or left stick — fly horizontally
-- **Mouse** or right stick — look
-- **Space / Left Ctrl** or triggers — up / down
+- **W/A/S/D** or left stick — move the character (camera-relative)
+- **Mouse** or right stick — orbit the third-person camera
 - **Left Shift / Left Bumper** — sprint
 - **ESC** — pause menu (menu navigation uses the exclusive `menu` context:
   arrows/WASD/DPAD, Enter/Space/South accept, ESC/East back)
+
+The test character is a procedural skinned figure with FK idle/walk clips
+(`game_template/skinned_demo.py`). If `game_template/assets/character.glb`
+exists (for example a Mesh2Motion export), it is imported automatically with
+its skeleton, clips and skinned mesh instead.
 
 The **Options** screen is owned by the template itself and uses the module's
 generic `ChoiceItem`, `SliderItem` and `RebindingItem` controls to edit

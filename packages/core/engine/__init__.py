@@ -130,10 +130,12 @@ from engine.animation import (
     Bone,
     BoneChannel,
     GltfAnimationData,
+    GltfCharacter,
     Pose,
     Skeleton,
     compute_global_transforms,
     load_gltf_animations,
+    load_gltf_character,
     parse_gltf_animation,
     sample_pose,
 )
@@ -183,7 +185,9 @@ __all__ = [
     "Pose",
     "compute_global_transforms",
     "GltfAnimationData",
+    "GltfCharacter",
     "load_gltf_animations",
+    "load_gltf_character",
     "parse_gltf_animation",
     # version
     "ENGINE_API_VERSION",

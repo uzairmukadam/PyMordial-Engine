@@ -43,6 +43,7 @@ class CameraRig:
     fly_sprint_speed: float = 16.0
     fly_position: np.ndarray | None = None
     move_action: str = "move"
+    look_action: str = "camera"
     fly_up_action: str = "jump"
     fly_down_action: str = "descend"
     fly_sprint_action: str | None = "sprint"
@@ -112,7 +113,7 @@ class CameraRig:
     def update(self, dt: float) -> None:
         step_dt = max(0.0, float(dt)) if math.isfinite(dt) else 0.0
         if self.actions is not None:
-            look_x, look_y = self.actions.axis2d("camera")
+            look_x, look_y = self.actions.axis2d(self.look_action)
             if not (math.isfinite(look_x) and math.isfinite(look_y)):
                 look_x, look_y = 0.0, 0.0
             scheme = getattr(self.actions, "active_control_scheme", None)

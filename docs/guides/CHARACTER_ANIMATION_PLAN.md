@@ -27,6 +27,11 @@ and clips; the player and NPC controllers share one runtime.
   skin palette.
 - `load_gltf_animations(path)`: imports skeleton hierarchy, skin joint order,
   inverse bind matrices and animation clips from GLB/glTF (Mesh2Motion exports).
+- `load_gltf_character(path)`: imports the above plus a **skinned CPU mesh**
+  (positions/normals/uvs/joints/weights remapped to the imported skeleton
+  order). Skinned meshes upload with a bone-index/weight vertex layout and the
+  renderer draws them through skinned G-buffer and shadow programs driven by
+  `Pose.skin_palette()` (`u_SkinPalette[64]`).
 
 ## Data-driven character format (next phases)
 

@@ -647,6 +647,31 @@ class Graphics:
     # ------------------------------------------------------------------ CPU mesh layout
     @staticmethod
     def _cpu_mesh_layout(cpu_mesh: CpuMesh) -> VertexLayout:
+        # Skinned meshes carry bone indices/weights as float4 attributes.
+        names = getattr(cpu_mesh.vertices.dtype, "names", None) or ()
+        if "boneIndices" in names and "boneWeights" in names:
+            fields = cpu_mesh.vertices.dtype.fields
+            attrs = []
+            mapping = {
+                "position": ("position", VertexFormat.FLOAT3),
+                "normal": ("normal", VertexFormat.FLOAT3),
+                "uv": ("uv0", VertexFormat.FLOAT2),
+                "boneIndices": ("boneIndices", VertexFormat.FLOAT4),
+                "boneWeights": ("boneWeights", VertexFormat.FLOAT4),
+            }
+            for field_name, (attr_name, fmt) in mapping.items():
+                if field_name in fields:
+                    attrs.append(
+                        VertexAttribute(
+                            name=attr_name,
+                            format=fmt,
+                            slot=len(attrs),
+                            offset=int(fields[field_name][1]),
+                        )
+                    )
+            return VertexLayout(
+                attributes=tuple(attrs), stride=int(cpu_mesh.vertices.dtype.itemsize)
+            )
         # Default Core CPU mesh layout: position float3, normal float3, uv float2
         global _DEFAULT_CPU_MESH_LAYOUT
         if _DEFAULT_CPU_MESH_LAYOUT is None:

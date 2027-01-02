@@ -41,6 +41,8 @@ class CpuMesh:
     vertices: np.ndarray
     indices: Optional[np.ndarray] = None
     bounds: Optional[MeshBounds] = None
+    skin_indices: Optional[np.ndarray] = None
+    skin_weights: Optional[np.ndarray] = None
 
     def __post_init__(self) -> None:
         if self.vertices.ndim != 1:

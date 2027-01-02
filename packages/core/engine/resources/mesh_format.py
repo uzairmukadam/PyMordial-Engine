@@ -32,6 +32,18 @@ VERTEX_DTYPE = np.dtype(
 VERTEX_STRIDE = VERTEX_DTYPE.itemsize  # 32
 
 
+# Skinned vertex layout: adds 4 float bone indices + 4 float weights (64 bytes).
+SKINNED_VERTEX_DTYPE = np.dtype(
+    [
+        ("position", np.float32, 3),
+        ("normal", np.float32, 3),
+        ("uv", np.float32, 2),
+        ("boneIndices", np.float32, 4),
+        ("boneWeights", np.float32, 4),
+    ]
+)
+
+
 @dataclass(frozen=True, slots=True)
 class CpuMeshHeader:
     version: int
@@ -162,7 +174,47 @@ def build_cpu_mesh(
     )
 
 
+def build_skinned_cpu_mesh(
+    positions: np.ndarray,
+    normals: np.ndarray,
+    uvs: np.ndarray,
+    indices: Optional[np.ndarray],
+    bone_indices: np.ndarray,
+    bone_weights: np.ndarray,
+    vertex_format: str = "p3n3t2b4w4",
+) -> CpuMesh:
+    """Build a CpuMesh carrying per-vertex skin indices and weights."""
+    positions = np.asarray(positions, dtype=np.float32).reshape(-1, 3)
+    normals = np.asarray(normals, dtype=np.float32).reshape(-1, 3)
+    uvs = np.asarray(uvs, dtype=np.float32).reshape(-1, 2)
+    count = len(positions)
+    bone_indices = np.asarray(bone_indices, dtype=np.float32).reshape(-1, 4)
+    bone_weights = np.asarray(bone_weights, dtype=np.float32).reshape(-1, 4)
+    weights_sum = bone_weights.sum(axis=1, keepdims=True)
+    weights_sum[weights_sum < 1e-8] = 1.0
+    bone_weights = bone_weights / weights_sum
+    vertices = np.zeros(count, dtype=SKINNED_VERTEX_DTYPE)
+    vertices["position"] = positions
+    vertices["normal"] = normals
+    vertices["uv"] = uvs
+    vertices["boneIndices"] = bone_indices
+    vertices["boneWeights"] = bone_weights
+    idx = None if indices is None else np.asarray(indices, dtype=np.uint32).reshape(-1)
+    return CpuMesh(
+        vertex_count=count,
+        index_count=len(idx) if idx is not None else 0,
+        vertex_format=vertex_format,
+        vertices=vertices,
+        indices=idx,
+        bounds=compute_bounds(positions),
+        skin_indices=bone_indices.astype(np.uint32),
+        skin_weights=bone_weights,
+    )
+
+
 __all__ = [
+    "SKINNED_VERTEX_DTYPE",
+    "build_skinned_cpu_mesh",
     "CPU_MESH_MAGIC",
     "CPU_MESH_VERSION",
     "VERTEX_DTYPE",

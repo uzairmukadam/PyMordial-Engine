@@ -1,17 +1,20 @@
-"""Simple 3D gameplay state: streamed test map with a fly camera."""
+"""Gameplay state: streamed showcase map with a third-person test character."""
 
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
 
 import engine
 from engine.graphics.renderer import RendererMaterial
+from pymordial_camera import CameraRig
 from pymordial_map import GridNeighborhoodPolicy, MapAnchor
 from pymordial_menu import Menu, MenuItem
 
+from game_template.skinned_demo import build_basic_clips, build_procedural_character
 from game_template.states.base import GameState
 from game_template.world import build_template_map
 
@@ -20,18 +23,26 @@ if TYPE_CHECKING:
 
 
 _COMPONENT = "template:box"
+_CHARACTER_ASSET = Path(__file__).resolve().parent.parent / "assets" / "character.glb"
 
 
 class GameplayState(GameState):
-    """Streamed grid map viewed with a simple fly camera."""
+    """Streamed grid map explored with a third-person character."""
 
     def __init__(self) -> None:
         self._shell: "GameShell | None" = None
         self._streamer = None
         self._box_mesh = None
         self._materials: dict[tuple, RendererMaterial] = {}
-        self._yaw = 0.0
-        self._pitch = -0.35
+        # Character + FK animation state
+        self._entity = None
+        self._character_mesh = None
+        self._character_material: RendererMaterial | None = None
+        self._skeleton = None
+        self._clips: dict = {}
+        self._anim_time = 0.0
+        self._facing_yaw = 0.0
+        self._rig: CameraRig | None = None
 
     # ------------------------------------------------------------------ setup
     def enter(self, shell: "GameShell") -> None:
@@ -43,6 +54,7 @@ class GameplayState(GameState):
             shell.atmosphere.set_sky_enabled(True)
         shell.app.start_world()
         renderer = shell.renderer
+        gfx = shell.gfx
         self._materials = {}
         self._box_mesh = renderer.create_box_mesh()
 
@@ -75,9 +87,7 @@ class GameplayState(GameState):
         )
 
         definition = build_template_map()
-        anchor = MapAnchor(
-            lambda: tuple(float(v) for v in shell.camera.position)
-        )
+        anchor = MapAnchor(lambda: tuple(float(v) for v in shell.camera.position))
         policy = GridNeighborhoodPolicy(
             anchors=[anchor],
             load_radius_cells=1,
@@ -92,7 +102,6 @@ class GameplayState(GameState):
         )
         self._streamer.pin_chunk("0_0")
 
-        # Biomes drive the atmosphere: cell biomes + trigger biome overrides.
         def _apply_biome(event=None, trigger=None, streamer=None) -> None:
             params = (streamer or self._streamer).biome_parameters()
             if params:
@@ -103,10 +112,68 @@ class GameplayState(GameState):
         self._streamer.add_event_listener("biome_changed", _apply_biome)
         _apply_biome()
 
-        self._yaw = 0.0
-        self._pitch = -0.12
-        shell.camera.position = np.array([0.0, 6.0, 12.0], dtype=np.float32)
-        self._sync_camera(shell)
+        # ---------------------------------------------------------- test character
+        # glTF humanoids (Mesh2Motion, Quaternius) face +Z; the procedural demo
+        # faces -Z. Use the matching yaw convention when rotating to movement.
+        self._model_faces_plus_z = False
+        if _CHARACTER_ASSET.exists():
+            imported = engine.load_gltf_character(_CHARACTER_ASSET)
+            skeleton = imported.skeleton
+            clips = dict(imported.clips)
+            if not clips:
+                clips = build_basic_clips(skeleton)
+            cpu_mesh = imported.mesh
+            self._model_faces_plus_z = True
+        else:
+            skeleton, clips, cpu_mesh = build_procedural_character()
+        self._skeleton = skeleton
+        self._clips = clips
+        self._character_mesh = gfx.create_mesh_from_cpu(cpu_mesh)
+        self._character_material = RendererMaterial(
+            "template_character",
+            base_color=(0.78, 0.60, 0.45, 1.0),
+            roughness=0.65,
+        )
+        self._anim_time = 0.0
+        self._facing_yaw = 0.0
+        character = shell.app.world.create_entity()
+        shell.app.ecs.add_transform(character)
+        # Spawn facing away from the camera (towards -Z).
+        initial_yaw = math.pi if self._model_faces_plus_z else 0.0
+        initial_half = initial_yaw * 0.5
+        shell.app.ecs.set_trs(
+            character,
+            (0.0, 0.0, 0.0),
+            (0.0, math.sin(initial_half), 0.0, math.cos(initial_half)),
+            (1.0, 1.0, 1.0),
+        )
+        initial_clip = clips.get("idle") or next(iter(clips.values()), None)
+        initial_palette = engine.Pose(
+            skeleton, engine.sample_pose(initial_clip, skeleton, 0.0)
+        ).skin_palette()
+        renderer.register_entity(
+            character,
+            self._character_mesh,
+            self._character_material,
+            skinned=True,
+            skin_palette=initial_palette,
+        )
+        self._entity = character
+
+        # Third-person camera rig follows the character.
+        self._rig = CameraRig(
+            camera=shell.camera,
+            ecs=shell.app.ecs,
+            target_entity=character,
+            focus_offset=(0.0, 1.2, 0.0),
+            distance=6.0,
+            yaw=0.0,
+            pitch=-0.25,
+            actions=shell.input_actions,
+            look_action="look",
+            sensitivity=1.0,
+        )
+        self._rig.snap_to_target()
 
         def _back_to_menu() -> None:
             shell.menu_module.close()
@@ -137,8 +204,14 @@ class GameplayState(GameState):
         shell.menu_module.set_toggle_menu(None)
         if shell.menu_module.is_open:
             shell.menu_module.close()
-        # Shut the streamer down first so detach hooks can still unbind the
-        # renderer before the component binder is removed.
+        if self._entity is not None:
+            shell.renderer.unregister_entity(self._entity)
+            if shell.app.ecs.is_alive(self._entity):
+                shell.app.world.destroy_entity(self._entity)
+            self._entity = None
+        if self._character_mesh is not None:
+            shell.gfx.destroy_mesh(self._character_mesh)
+            self._character_mesh = None
         if self._streamer is not None:
             map_id = self._streamer.definition.map_id
             self._streamer.shutdown()
@@ -149,26 +222,16 @@ class GameplayState(GameState):
             shell.gfx.destroy_mesh(self._box_mesh)
             self._box_mesh = None
         self._materials = {}
+        self._rig = None
         self._shell = None
 
     # ------------------------------------------------------------------ update
-    @staticmethod
-    def _forward(yaw: float, pitch: float) -> np.ndarray:
-        cp = math.cos(pitch)
-        return np.array(
-            [
-                math.sin(yaw) * cp,
-                math.sin(pitch),
-                -math.cos(yaw) * cp,
-            ],
-            dtype=np.float32,
-        )
-
-    def _sync_camera(self, shell: "GameShell") -> None:
-        forward = self._forward(self._yaw, self._pitch)
-        shell.camera.target = (
-            np.asarray(shell.camera.position, dtype=np.float32) + forward
-        )
+    def _select_clip(self, moving: bool):
+        if moving and "walk" in self._clips:
+            return self._clips["walk"]
+        if not moving and "idle" in self._clips:
+            return self._clips["idle"]
+        return next(iter(self._clips.values()), None)
 
     def update(self, shell: "GameShell", dt: float) -> None:
         actions = shell.input_actions
@@ -186,37 +249,55 @@ class GameplayState(GameState):
         if input_service is None:
             return
 
-        look_x, look_y = actions.axis2d("look")
-        if not shell.config.headless and not input_service.mouse_captured:
-            # Window unfocused or a debug menu temporarily released capture.
-            look_x = 0.0
-            look_y = 0.0
-        self._yaw += float(look_x)
-        self._pitch = max(-1.4, min(1.4, self._pitch - float(look_y)))
+        # Camera look/rig update (look action already scaled for mouse sensitivity).
+        if self._rig is not None:
+            self._rig.update(dt)
 
-        forward = self._forward(self._yaw, self._pitch)
-        right = np.array(
-            [math.cos(self._yaw), 0.0, math.sin(self._yaw)],
-            dtype=np.float32,
-        )
         move_x, move_y = actions.axis2d("move")
-        move_up = actions.axis("up_down")
-        direction = (
-            forward * move_y
-            + right * move_x
-            + np.array([0.0, move_up, 0.0], dtype=np.float32)
-        )
-        length = float(np.linalg.norm(direction))
-        if length > 0.0:
-            direction = direction / length
-            speed = 12.0
-            if actions.held("sprint"):
-                speed *= 1.8
-            shell.camera.position = (
-                np.asarray(shell.camera.position, dtype=np.float32)
-                + direction * (speed * max(0.0, float(dt)))
+        yaw = self._rig.yaw if self._rig is not None else self._facing_yaw
+        forward_x = math.sin(yaw)
+        forward_z = -math.cos(yaw)
+        right_x = math.cos(yaw)
+        right_z = math.sin(yaw)
+        dir_x = right_x * move_x + forward_x * move_y
+        dir_z = right_z * move_x + forward_z * move_y
+        mag = math.hypot(dir_x, dir_z)
+        if mag > 1.0:
+            dir_x /= mag
+            dir_z /= mag
+            mag = 1.0
+
+        if self._entity is not None and mag > 1e-4:
+            speed = 6.0 * (1.6 if actions.held("sprint") else 1.0)
+            transform = shell.app.ecs.get_transform(self._entity)
+            if transform is not None:
+                pos = np.asarray(transform.position, dtype=np.float32)
+                pos[0] += dir_x * speed * max(0.0, float(dt))
+                pos[2] += dir_z * speed * max(0.0, float(dt))
+                if self._model_faces_plus_z:
+                    entity_yaw = math.atan2(dir_x, dir_z)
+                else:
+                    entity_yaw = math.atan2(dir_x, -dir_z)
+                self._facing_yaw = entity_yaw
+                half = entity_yaw * 0.5
+                shell.app.ecs.set_trs(
+                    self._entity,
+                    tuple(float(v) for v in pos),
+                    (0.0, math.sin(half), 0.0, math.cos(half)),
+                    (1.0, 1.0, 1.0),
+                )
+
+        # FK animation update + skin palette upload.
+        if self._entity is not None and self._skeleton is not None and self._clips:
+            self._anim_time += max(0.0, float(dt))
+            clip = self._select_clip(mag > 0.05)
+            pose = engine.Pose(
+                self._skeleton,
+                engine.sample_pose(clip, self._skeleton, self._anim_time),
             )
-        self._sync_camera(shell)
+            registration = shell.renderer.registrations.get(self._entity)
+            if registration is not None:
+                registration["skin_palette"] = pose.skin_palette()
 
     # ------------------------------------------------------------------ render
     def render(self, shell: "GameShell", dt: float) -> None:

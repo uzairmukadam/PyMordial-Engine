@@ -842,6 +842,31 @@ void main() {
 }
 """
 
+SKINNED_SHADOW_VERTEX = """
+#version 450 core
+in vec3 position;
+in vec3 normal;
+in vec2 uv0;
+in vec4 boneIndices;
+in vec4 boneWeights;
+uniform mat4 u_Model;
+uniform mat4 u_LightViewProjection;
+uniform mat4 u_SkinPalette[64];
+void main() {
+    int b0 = int(boneIndices.x + 0.5);
+    int b1 = int(boneIndices.y + 0.5);
+    int b2 = int(boneIndices.z + 0.5);
+    int b3 = int(boneIndices.w + 0.5);
+    mat4 skin =
+        u_SkinPalette[b0]*boneWeights.x +
+        u_SkinPalette[b1]*boneWeights.y +
+        u_SkinPalette[b2]*boneWeights.z +
+        u_SkinPalette[b3]*boneWeights.w;
+    mat4 world_transform = u_Model * skin;
+    gl_Position = u_LightViewProjection * world_transform * vec4(position, 1.0);
+}
+"""
+
 INSTANCED_SURFACE_VERTEX = """#version 450 core
 in vec3 position;
 in vec3 normal;
@@ -916,7 +941,7 @@ SKINNED_VERTEX = """
 in vec3 position;
 in vec3 normal;
 in vec2 uv0;
-in ivec4 boneIndices;
+in vec4 boneIndices;
 in vec4 boneWeights;
 uniform mat4 u_Model;
 uniform mat4 u_ViewProjection;
@@ -925,11 +950,15 @@ out vec3 v_WorldPosition;
 out vec3 v_Normal;
 out vec2 v_UV;
 void main() {
+    int b0 = int(boneIndices.x + 0.5);
+    int b1 = int(boneIndices.y + 0.5);
+    int b2 = int(boneIndices.z + 0.5);
+    int b3 = int(boneIndices.w + 0.5);
     mat4 skin =
-        u_SkinPalette[boneIndices.x]*boneWeights.x +
-        u_SkinPalette[boneIndices.y]*boneWeights.y +
-        u_SkinPalette[boneIndices.z]*boneWeights.z +
-        u_SkinPalette[boneIndices.w]*boneWeights.w;
+        u_SkinPalette[b0]*boneWeights.x +
+        u_SkinPalette[b1]*boneWeights.y +
+        u_SkinPalette[b2]*boneWeights.z +
+        u_SkinPalette[b3]*boneWeights.w;
     vec4 skinned=skin*vec4(position,1.0);
     mat4 world_transform=u_Model*skin;
     vec4 world=world_transform*vec4(position,1.0);
@@ -1881,6 +1910,20 @@ void main(){ out_Tint=vec4(u_AbsorptionColor, u_AbsorptionDistance); }""")
 uniform vec3 u_Emissive; layout(location=0) out vec4 out_Emission; void main(){ out_Emission=vec4(u_Emissive,1); }""")
         self._surface_identity_program=self._compile("renderer_surface_identity",PBR_VERTEX,"""#version 450 core
 uniform float u_Identity; layout(location=0) out vec4 out_Identity; void main(){ out_Identity=vec4(u_Identity,0,0,1); }""")
+        # Skinned variants of the G-buffer programs.
+        self._skinned_surface_normal_program=self._compile("renderer_skinned_surface_normal",SKINNED_VERTEX,"""#version 450 core
+in vec3 v_Normal; layout(location=0) out vec4 out_Normal; void main(){ out_Normal=vec4(normalize(v_Normal)*0.5+0.5,1); }""")
+        self._skinned_surface_base_program=self._compile("renderer_skinned_surface_base",SKINNED_VERTEX,"""#version 450 core
+in vec2 v_UV; uniform vec4 u_BaseColor; layout(location=0) out vec4 out_Base; void main(){ out_Base=u_BaseColor; }""")
+        self._skinned_surface_material_program=self._compile("renderer_skinned_surface_material",SKINNED_VERTEX,"""#version 450 core
+uniform float u_Metallic; uniform float u_Roughness; uniform float u_Unlit; uniform float u_ReceiveShadow;
+layout(location=0) out vec4 out_Material;
+void main(){ out_Material=vec4(u_Metallic, u_Roughness, 1.0, (u_Unlit > 0.5 ? 1.0 : 0.0) + (u_ReceiveShadow > 0.5 ? 2.0 : 0.0)); }""")
+        self._skinned_surface_emission_program=self._compile("renderer_skinned_surface_emission",SKINNED_VERTEX,"""#version 450 core
+uniform vec3 u_Emissive; layout(location=0) out vec4 out_Emission; void main(){ out_Emission=vec4(u_Emissive,1); }""")
+        self._skinned_surface_identity_program=self._compile("renderer_skinned_surface_identity",SKINNED_VERTEX,"""#version 450 core
+uniform float u_Identity; layout(location=0) out vec4 out_Identity; void main(){ out_Identity=vec4(u_Identity,0,0,1); }""")
+        self._skinned_shadow_program=self._compile("renderer_skinned_shadow",SKINNED_SHADOW_VERTEX,SHADOW_FRAGMENT)
         self._hiz_downsample_program=self._compile("renderer_hiz_downsample",
             """
 #version 450 core
@@ -2942,49 +2985,83 @@ void main() {
                     self.graphics.device.draw_indexed(instance.mesh, self._transmission_tint_program, count, 1)
             self.graphics.device.end_pass()
 
+    @staticmethod
+    def _skin_palette_data(palette) -> np.ndarray:
+        identity = np.eye(4, dtype=np.float32)
+        if palette is None:
+            mats = np.repeat(identity[None, :, :], 64, axis=0)
+        else:
+            mats = np.asarray(palette, dtype=np.float32).reshape(-1, 4, 4).copy()
+            if len(mats) < 64:
+                mats = np.concatenate(
+                    [mats, np.repeat(identity[None, :, :], 64 - len(mats), axis=0)],
+                    axis=0,
+                )
+            else:
+                mats = mats[:64]
+        # moderngl expects a sequence of rows, each a column-major mat4 (16).
+        return [
+            tuple(float(v) for v in mat.T.reshape(16)) for mat in mats
+        ]
+
     def _render_opaque_instances(self, occluder_instances, vp) -> None:
-        """Legacy per-instance G-buffer path for dynamic/unsupported instances."""
+        """Per-instance G-buffer path for dynamic and skinned instances."""
         self.graphics.device.begin_pass(self._surface_targets.depth, clear=True)
         for instance in occluder_instances:
-            self.graphics.device.set_uniform(self._unlit_program, "u_Model", instance.transform)
-            self.graphics.device.set_uniform(self._unlit_program, "u_ViewProjection", vp)
-            self.graphics.device.set_uniform(self._unlit_program, "u_BaseColor", (1.0, 1.0, 1.0, 1.0))
-            self.graphics.device.set_uniform(self._unlit_program, "u_Emissive", (0.0, 0.0, 0.0))
+            skinned = bool(getattr(instance, "skinned", False))
+            program = self._skinned_program if skinned else self._unlit_program
+            self.graphics.device.set_uniform(program, "u_Model", instance.transform)
+            self.graphics.device.set_uniform(program, "u_ViewProjection", vp)
+            if skinned:
+                self.graphics.device.set_uniform(
+                    program, "u_SkinPalette", self._skin_palette_data(getattr(instance, "skin_palette", None))
+                )
+            self.graphics.device.set_uniform(program, "u_BaseColor", (1.0, 1.0, 1.0, 1.0))
+            self.graphics.device.set_uniform(program, "u_Emissive", (0.0, 0.0, 0.0))
             count = self.graphics.device.mesh_index_count(instance.mesh)
             if count > 0:
-                self.graphics.device.draw_indexed(instance.mesh, self._unlit_program, count, 1)
+                self.graphics.device.draw_indexed(instance.mesh, program, count, 1)
         self.graphics.device.end_pass()
-        for target, program, kind in (
-            (self._surface_targets.normal, self._surface_normal_program, "normal"),
-            (self._surface_targets.base_color, self._surface_base_program, "base"),
-            (self._surface_targets.material, self._surface_material_program, "material"),
-            (self._surface_targets.emission, self._surface_emission_program, "emission"),
-            (self._surface_targets.identity, self._surface_identity_program, "identity"),
-        ):
+        targets = (
+            (self._surface_targets.normal, self._surface_normal_program, self._skinned_surface_normal_program, "normal"),
+            (self._surface_targets.base_color, self._surface_base_program, self._skinned_surface_base_program, "base"),
+            (self._surface_targets.material, self._surface_material_program, self._skinned_surface_material_program, "material"),
+            (self._surface_targets.emission, self._surface_emission_program, self._skinned_surface_emission_program, "emission"),
+            (self._surface_targets.identity, self._surface_identity_program, self._skinned_surface_identity_program, "identity"),
+        )
+        for target, program, skinned_program, kind in targets:
             self.graphics.device.begin_pass(target, clear=True)
             for index, instance in enumerate(occluder_instances, 1):
-                self.graphics.device.set_uniform(program, "u_Model", instance.transform)
-                self.graphics.device.set_uniform(program, "u_ViewProjection", vp)
-                if kind == "base":
-                    self.graphics.device.set_uniform(program, "u_BaseColor", instance.material.base_color)
-                elif kind == "material":
-                    self.graphics.device.set_uniform(program, "u_Metallic", instance.material.metallic)
-                    self.graphics.device.set_uniform(program, "u_Roughness", instance.material.roughness)
+                skinned = bool(getattr(instance, "skinned", False))
+                active_program = skinned_program if skinned else program
+                self.graphics.device.set_uniform(active_program, "u_Model", instance.transform)
+                self.graphics.device.set_uniform(active_program, "u_ViewProjection", vp)
+                if skinned:
                     self.graphics.device.set_uniform(
-                        program, "u_Unlit",
+                        active_program,
+                        "u_SkinPalette",
+                        self._skin_palette_data(getattr(instance, "skin_palette", None)),
+                    )
+                if kind == "base":
+                    self.graphics.device.set_uniform(active_program, "u_BaseColor", instance.material.base_color)
+                elif kind == "material":
+                    self.graphics.device.set_uniform(active_program, "u_Metallic", instance.material.metallic)
+                    self.graphics.device.set_uniform(active_program, "u_Roughness", instance.material.roughness)
+                    self.graphics.device.set_uniform(
+                        active_program, "u_Unlit",
                         1.0 if instance.material.shading_model is ShadingModel.UNLIT else 0.0,
                     )
                     self.graphics.device.set_uniform(
-                        program, "u_ReceiveShadow",
+                        active_program, "u_ReceiveShadow",
                         1.0 if getattr(instance, "receive_shadow", True) else 0.0,
                     )
                 elif kind == "emission":
-                    self.graphics.device.set_uniform(program, "u_Emissive", instance.material.emissive)
+                    self.graphics.device.set_uniform(active_program, "u_Emissive", instance.material.emissive)
                 elif kind == "identity":
-                    self.graphics.device.set_uniform(program, "u_Identity", float(index))
+                    self.graphics.device.set_uniform(active_program, "u_Identity", float(index))
                 count = self.graphics.device.mesh_index_count(instance.mesh)
                 if count > 0:
-                    self.graphics.device.draw_indexed(instance.mesh, program, count, 1)
+                    self.graphics.device.draw_indexed(instance.mesh, active_program, count, 1)
             self.graphics.device.end_pass()
 
     def _render_static_batch(self, vp, *, clear: bool) -> None:
@@ -3766,13 +3843,23 @@ void main() {
             index_count = device.mesh_index_count(caster.mesh)
             if index_count <= 0:
                 continue
-            device.set_uniform(self._shadow_program, "u_Model", caster.transform)
-            device.set_uniform(
-                self._shadow_program, "u_LightViewProjection", light_vp
+            skinned = bool(getattr(caster, "skinned", False))
+            shadow_program = (
+                self._skinned_shadow_program if skinned else self._shadow_program
             )
+            device.set_uniform(shadow_program, "u_Model", caster.transform)
+            device.set_uniform(
+                shadow_program, "u_LightViewProjection", light_vp
+            )
+            if skinned:
+                device.set_uniform(
+                    shadow_program,
+                    "u_SkinPalette",
+                    self._skin_palette_data(getattr(caster, "skin_palette", None)),
+                )
             device.draw_indexed(
                 mesh=caster.mesh,
-                program=self._shadow_program,
+                program=shadow_program,
                 index_count=index_count,
             )
             draw_count += 1

@@ -27,6 +27,17 @@ class GltfAnimationData:
 
     skeleton: Skeleton
     clips: dict[str, AnimationClip] = field(default_factory=dict)
+    node_to_bone: dict[int, int] = field(default_factory=dict)
+    raw_joint_nodes: list[int] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class GltfCharacter:
+    """Imported skinned character: skeleton, clips and skinned CPU mesh."""
+
+    skeleton: Skeleton
+    clips: dict[str, AnimationClip] = field(default_factory=dict)
+    mesh: object | None = None
 
 
 def _load_gltf_json(data: bytes):
@@ -64,12 +75,14 @@ def parse_gltf_animation(gltf: dict[str, Any], bin_chunk: bytes | None) -> GltfA
 
     skins = gltf.get("skins") or []
     if skins:
-        joint_nodes = [int(j) for j in (skins[0].get("joints") or ())]
+        raw_joint_nodes = [int(j) for j in (skins[0].get("joints") or ())]
+        joint_nodes = list(raw_joint_nodes)
     else:
-        joint_nodes = [
+        raw_joint_nodes = [
             i for i, node in enumerate(nodes)
             if node.get("mesh") is None
         ]
+        joint_nodes = list(raw_joint_nodes)
 
     # Depth ordering so parents precede children.
     def depth(node_index: int) -> int:
@@ -100,12 +113,22 @@ def parse_gltf_animation(gltf: dict[str, Any], bin_chunk: bytes | None) -> GltfA
     if skins:
         ibm_index = skins[0].get("inverseBindMatrices")
         if ibm_index is not None:
-            raw = _read_accessor(gltf, int(ibm_index), bin_chunk)
-            matrices = np.asarray(raw, dtype=np.float32).reshape(-1, 4, 4)
-            # glTF matrix storage is column-major.
-            skeleton.inverse_bind_matrices = [
-                np.transpose(m).copy() for m in matrices
-            ]
+            try:
+                raw = _read_accessor(gltf, int(ibm_index), bin_chunk)
+                matrices = np.asarray(raw, dtype=np.float32).reshape(-1, 4, 4)
+                # glTF stores matrices column-major and in skin.joints order.
+                # Our bones were depth-sorted, so remap by joint node -> bone.
+                ordered = [np.eye(4, dtype=np.float32) for _ in skeleton.bones]
+                for raw_index, node_index in enumerate(raw_joint_nodes):
+                    if raw_index >= len(matrices):
+                        break
+                    bone_index = node_to_bone.get(node_index)
+                    if bone_index is not None:
+                        ordered[bone_index] = np.transpose(matrices[raw_index]).copy()
+                skeleton.inverse_bind_matrices = ordered
+            except Exception:
+                # Animation-only GLBs may not embed skin data; keep rest matrices.
+                skeleton.inverse_bind_matrices = []
 
     clips: dict[str, AnimationClip] = {}
     for anim_index, animation in enumerate(gltf.get("animations") or ()):
@@ -171,7 +194,12 @@ def parse_gltf_animation(gltf: dict[str, Any], bin_chunk: bytes | None) -> GltfA
             channels=bone_channels,
         )
 
-    return GltfAnimationData(skeleton=skeleton, clips=clips)
+    return GltfAnimationData(
+        skeleton=skeleton,
+        clips=clips,
+        node_to_bone=node_to_bone,
+        raw_joint_nodes=raw_joint_nodes,
+    )
 
 
 def load_gltf_animations(source: bytes | str | Path) -> GltfAnimationData:
@@ -184,4 +212,105 @@ def load_gltf_animations(source: bytes | str | Path) -> GltfAnimationData:
     return parse_gltf_animation(gltf, bin_chunk)
 
 
-__all__ = ["GltfAnimationData", "parse_gltf_animation", "load_gltf_animations"]
+def load_gltf_character(source: bytes | str | Path) -> GltfCharacter:
+    """Load skeleton, clips and a skinned mesh from a GLB/glTF character."""
+    from engine.resources.mesh_format import build_skinned_cpu_mesh
+
+    if isinstance(source, (str, Path)):
+        data = Path(source).read_bytes()
+    else:
+        data = bytes(source)
+    gltf, bin_chunk = _load_gltf_json(data)
+    animation = parse_gltf_animation(gltf, bin_chunk)
+    raw_joints = animation.raw_joint_nodes
+    node_to_bone = animation.node_to_bone
+
+    positions: list[np.ndarray] = []
+    normals: list[np.ndarray] = []
+    uvs: list[np.ndarray] = []
+    indices: list[np.ndarray] = []
+    joints_all: list[np.ndarray] = []
+    weights_all: list[np.ndarray] = []
+    vertex_offset = 0
+    for mesh in gltf.get("meshes") or ():
+        for prim in mesh.get("primitives") or ():
+            attributes = prim.get("attributes") or {}
+            if "POSITION" not in attributes:
+                continue
+            pos = np.asarray(
+                _read_accessor(gltf, attributes["POSITION"], bin_chunk), dtype=np.float32
+            ).reshape(-1, 3)
+            count = len(pos)
+            if "NORMAL" in attributes:
+                nor = np.asarray(
+                    _read_accessor(gltf, attributes["NORMAL"], bin_chunk), dtype=np.float32
+                ).reshape(-1, 3)
+            else:
+                nor = np.zeros((count, 3), dtype=np.float32)
+            if "TEXCOORD_0" in attributes:
+                uv = np.asarray(
+                    _read_accessor(gltf, attributes["TEXCOORD_0"], bin_chunk), dtype=np.float32
+                ).reshape(-1, 2)
+            else:
+                uv = np.zeros((count, 2), dtype=np.float32)
+            if "JOINTS_0" in attributes:
+                joint_raw = np.asarray(
+                    _read_accessor(gltf, attributes["JOINTS_0"], bin_chunk), dtype=np.float32
+                ).reshape(count, 4)
+            else:
+                joint_raw = np.zeros((count, 4), dtype=np.float32)
+            if "WEIGHTS_0" in attributes:
+                weight = np.asarray(
+                    _read_accessor(gltf, attributes["WEIGHTS_0"], bin_chunk), dtype=np.float32
+                ).reshape(count, 4)
+            else:
+                weight = np.zeros((count, 4), dtype=np.float32)
+                weight[:, 0] = 1.0
+            remapped = np.zeros_like(joint_raw)
+            for slot in range(4):
+                raw_idx = joint_raw[:, slot].astype(np.int64)
+                node_indices = np.where(
+                    (raw_idx >= 0) & (raw_idx < len(raw_joints)),
+                    raw_idx,
+                    0,
+                )
+                if raw_joints:
+                    node_ids = np.asarray(raw_joints, dtype=np.int64)[node_indices]
+                    for i in range(count):
+                        remapped[i, slot] = float(node_to_bone.get(int(node_ids[i]), 0))
+                else:
+                    remapped[:, slot] = 0.0
+            if "indices" in prim:
+                idx = np.asarray(
+                    _read_accessor(gltf, prim["indices"], bin_chunk), dtype=np.uint32
+                ).reshape(-1)
+            else:
+                idx = np.arange(count, dtype=np.uint32)
+            positions.append(pos)
+            normals.append(nor[:count])
+            uvs.append(uv[:count])
+            indices.append(idx + vertex_offset)
+            joints_all.append(remapped)
+            weights_all.append(weight)
+            vertex_offset += count
+
+    mesh = None
+    if positions:
+        mesh = build_skinned_cpu_mesh(
+            np.concatenate(positions, axis=0),
+            np.concatenate(normals, axis=0),
+            np.concatenate(uvs, axis=0),
+            np.concatenate(indices, axis=0),
+            np.concatenate(joints_all, axis=0),
+            np.concatenate(weights_all, axis=0),
+        )
+    return GltfCharacter(skeleton=animation.skeleton, clips=animation.clips, mesh=mesh)
+
+
+__all__ = [
+    "GltfAnimationData",
+    "GltfCharacter",
+    "parse_gltf_animation",
+    "load_gltf_animations",
+    "load_gltf_character",
+]
